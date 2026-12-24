@@ -38,7 +38,9 @@ test("rejects generation inputs that are not image, video, audio, or a 3D model"
 });
 
 test("session images accept raster images and reject XML image types", () => {
-  assert.doesNotThrow(() => assertPublicAssetUploadFile({ purpose: "session_image", file: file("image/png") }));
+  for (const mimeType of ["image/png", "image/bmp", "image/tiff", "image/avif"]) {
+    assert.doesNotThrow(() => assertPublicAssetUploadFile({ purpose: "session_image", file: file(mimeType) }), mimeType);
+  }
   for (const mimeType of ["image/svg+xml", "image/x+xml", "text/html"]) {
     assert.throws(
       () => assertPublicAssetUploadFile({ purpose: "session_image", file: file(mimeType) }),

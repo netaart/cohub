@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { SpaceFsFileResponse, SpaceFsTreeResponse } from "@neta-art/cohub";
+import { isTextMime, type SpaceFile, type SpaceFsTreeResponse } from "@neta-art/cohub";
 import { ChevronLeft, Download, File, Folder, FolderOpen } from "lucide-svelte";
 import { onMount } from "svelte";
 import { m } from "$messages";
@@ -21,7 +21,8 @@ let path = $state("");
 let tree = $state<SpaceFsTreeResponse | null>(null);
 let treeLoading = $state(false);
 let treeError = $state(false);
-let file = $state<SpaceFsFileResponse | null>(null);
+let file = $state<SpaceFile | null>(null);
+let text = $state<string | null>(null);
 let fileLoading = $state(false);
 let fileError = $state(false);
 let selected = $state<string | null>(null);
@@ -35,9 +36,9 @@ const entries = $derived(
     a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1,
   ),
 );
-const lines = $derived(file?.kind === "text" ? file.content.split("\n") : []);
+const lines = $derived(text?.split("\n") ?? []);
 const preview = $derived(
-  file && file.kind !== "text" && file.url && file.mimeType?.startsWith("image/") ? file.url : null,
+  file && text === null && file.url && file.mimeType?.startsWith("image/") ? file.url : null,
 );
 
 async function openDir(next: string) {
@@ -64,14 +65,12 @@ async function openFile(next: string) {
   fileLoading = true;
   fileError = false;
   file = null;
+  text = null;
   try {
-    const result = await api.files.read(next);
-    if (result.kind === "text" && result.delivery === "url" && result.url) {
-      const response = await fetch(result.url);
-      if (!response.ok) throw new Error("Failed to read snapshot file");
-      result.content = await response.text();
-    }
-    if (request === fileRequest) file = result;
+    const result = await api.files.get(next);
+    if (!result) throw new Error("Snapshot file not found");
+    const content = isTextMime(result.mimeType) ? await result.text() : null;
+    if (request === fileRequest) [file, text] = [result, content];
   } catch {
     if (request === fileRequest) fileError = true;
   } finally {
@@ -83,6 +82,7 @@ function closeFile() {
   fileRequest += 1;
   selected = null;
   file = null;
+  text = null;
   fileError = false;
 }
 
@@ -132,7 +132,7 @@ const rowClass =
         <h2 class="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary" title={selected}>{selected}</h2>
         {#if file}
           <span class="shrink-0 font-mono text-[11px] text-text-placeholder">{formatDiffBytes(file.size)}</span>
-          {#if file.kind === "text"}<CopyButton variant="action" value={file.content} label={m.copy({}, { locale })} />{/if}
+          {#if text !== null}<CopyButton variant="action" value={text} label={m.copy({}, { locale })} />{/if}
           {#if file.url}<Button variant="ghost" icon={Download} href={file.url}>{m.resource_app_download({}, { locale })}</Button>{/if}
         {/if}
       </header>
@@ -140,7 +140,7 @@ const rowClass =
         <Notice>{m.resource_app_error({}, { locale })}</Notice>
       {:else if fileLoading || !file}
         <div class="h-64 animate-pulse rounded-[7px] bg-bg-elevated/40" aria-busy="true"></div>
-      {:else if file.kind === "text"}
+      {:else if text !== null}
         <div class="flex max-h-[70dvh] overflow-auto overscroll-contain rounded-[7px] bg-bg-elevated/30 font-mono text-[12px] leading-[1.6] [scrollbar-width:thin]">
           <pre class="sticky left-0 shrink-0 bg-bg-elevated/60 px-2.5 py-2.5 text-right text-text-placeholder select-none" aria-hidden="true">{lines.slice(0, MAX_LINES).map((_, index) => index + 1).join("\n")}</pre>
           <pre class="min-w-0 flex-1 px-3 py-2.5 whitespace-pre text-text-secondary">{lines.slice(0, MAX_LINES).join("\n")}</pre>

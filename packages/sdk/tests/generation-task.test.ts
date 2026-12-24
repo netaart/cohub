@@ -164,3 +164,17 @@ test("resolves remote and inline output sources", () => {
 	);
 	assert.equal(generationOutputSource(null, 0), null);
 });
+
+test("groups sibling 3D formats under the GLB and keeps distinct models", () => {
+	const block = (type: string, file: string, field?: string) => ({
+		type, source: { url: `https://cdn.example.com/${file}` }, meta: { field, task_id: "task_m" },
+	});
+	const output = [
+		block("3d", "model.fbx"), block("3d", "model.glb"), block("3d", "walk.glb"),
+		block("image", "preview.png", "thumbnail_url"), block("image", "texture.png", "texture_urls[0].base_color"),
+	];
+	const view = toGenerationTaskView(taskRun({ result: { output } }));
+	assert.deepEqual(view.outputs.map(({ index, type, previewUrl }) => [index, type, previewUrl]), [
+		[1, "3d", "https://cdn.example.com/preview.png"], [2, "3d", null],
+	]);
+});

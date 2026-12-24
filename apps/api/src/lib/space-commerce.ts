@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { notSuspended } from "@cohub/core/permissions";
 import { spaceCommerceBusinesses, spaces, apps } from "@cohub/db";
 import { db } from "../db/index.js";
 import {
@@ -153,7 +154,6 @@ export async function ensureSpaceCommerceBusiness(spaceId: string) {
     await sdk.admin.businesses.create({
       key: businessKey,
       name: buildBillingBusinessName({ spaceName: space.name, spaceId: space.id }),
-      status: "active",
     });
   } catch (error) {
     if (!isBillingApiError(error) || error.status !== 409) throw error;
@@ -207,7 +207,7 @@ export async function getAppCommerceContextById(appId: string) {
       spaceId: apps.spaceId,
     })
     .from(apps)
-    .where(eq(apps.id, appId))
+    .where(and(eq(apps.id, appId), notSuspended(apps.spaceId)))
     .limit(1);
   if (!row) return null;
   return row;
@@ -227,7 +227,7 @@ export async function getAppCommerceContextBySpaceAndSlug(input: {
       spaceId: apps.spaceId,
     })
     .from(apps)
-    .where(and(eq(apps.spaceId, input.spaceId), eq(apps.slug, input.appSlug)))
+    .where(and(eq(apps.spaceId, input.spaceId), eq(apps.slug, input.appSlug), notSuspended(apps.spaceId)))
     .limit(1);
   return row ?? null;
 }

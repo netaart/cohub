@@ -38,6 +38,12 @@ export const gatewayConfig = {
     resourceId: "volc.seedasr.sauc.duration",
     url: "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",
   },
+  volcVoiceCall: {
+    apiKey: process.env.VOLC_ASR_API_KEY ?? "",
+    url: "wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue",
+    model: "1.2.6.1",
+    voice: "zh_female_vv_jupiter_bigtts",
+  },
 };
 
 export type GatewayAuthUser = {

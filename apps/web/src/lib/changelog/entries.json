@@ -1,5 +1,327 @@
 [
 	{
+		"version": "2.142",
+		"date": "2026-12-23",
+		"tags": ["v2.142.0"],
+		"highlights": [
+			"**Local Harnesses on machine Spaces**: Spaces served by a paired machine now run the Harnesses installed on it — Claude Code, Codex, Pi and others appear in the composer's model picker with their own logins and models, as under `cohub runtime up`. The CLI runs one Runtime worker per served Space, signing in with a short-lived Space-scoped `runtime-token`; files and terminals stay on the relay, and Spaces of people a machine is shared with stay on Cohub.",
+			"**One-command machine setup**: `cohub machine up` now pairs, installs the login service (systemd user unit with lingering on Linux, login start on macOS and Windows), runs sandboxd in the background, returns once the machine is serving, and turns on screen viewing. `--foreground`, `-d` and `--no-display` opt out of each part, and `cohub machine logs [-f]` reads what sandboxd logged.",
+			"**Remote port and folder management**: owners can add a preview port or pick any folder to serve a Space from Library → Machines, with `-m` support in the CLI (`allow-port`, `allow`, `disallow-port`) and new SDK calls `machines.allowPort`, `disallowPort` and `allowFolder`. The API asks the machine over the relay via a new owner-only `settings:write` scope and sandboxd rewrites `machine.json` atomically, preserving fields written by newer CLIs.",
+			"**Machine-aware Runtime status**: a Space served by a machine now reports `machine` (OS and online state) in its Runtime status instead of looking like an outdated Runtime. The status panel shows the serving machine, its folder, ID, sandboxd version and the `cohub machine logs` command, pushes changes to open clients immediately, and the composer offers only Cohub for Spaces that run on Cohub.",
+			"**Machine page and CLI polish**: machines show an OS icon, runs expose their full command and output when selected, and the folder picker can browse an owner's whole filesystem (`all=true`, `folders:browse`), while still limiting grantees to folders the owner allowed."
+		],
+		"fixes": [
+			"A Space served by a paired machine no longer displays as an outdated Runtime or keeps stale Harnesses from an earlier local Runtime; its status, capabilities and folder are reported accurately and live-updated.",
+			"Chats in a machine Space stay on the Harness they were started with rather than silently switching to Cohub.",
+			"Local Harness workers keep retrying when a machine's API returns 404 or a launch fails, instead of giving up until the next machine restart.",
+			"Machines running an older sandboxd get actionable guidance to update the CLI (`npm install -g @neta-art/cohub-cli@latest`, then `cohub machine down && cohub machine up`) instead of an opaque failure."
+		]
+	},
+	{
+		"version": "2.141",
+		"date": "2026-12-22",
+		"tags": ["v2.141.0"],
+		"highlights": [
+			"**Machines**: Pair a computer with `cohub machine up` and use `cohub machine serve` to turn a local folder into a Space. Files stay on the computer. A single outbound WebSocket connects all its Spaces to Cohub's Cloudflare Workers relay without opening an inbound port.",
+			"**Machine mentions and commands**: Type `@` in chat to select your own machine or one shared with you. Run commands from Library → Machines, `cohub run -m` or `client.machines` and watch their output live. Only share with people you trust: commands run as your local user, not just inside the folders you serve.",
+			"**File transfers and previews**: Copy individual files to and from allowed folders without overwriting existing files. Owners can also enable HTTP port previews or grant temporary access to screen snapshots, clicks and typing.",
+			"**Generation cost checks**: Platform and Space `generation.submit` hooks can now consider model costs, completed charges and pending quotes for the current Turn before allowing a request or asking for confirmation.",
+			"**Localized hook questions**: Prompt and generation hooks receive the user's language and the environment sent with the prompt. Generation hooks also report whether someone can answer."
+		],
+		"fixes": [
+			"After repeated disconnects, a local Turn that is still running shows as active again and can be stopped from Cohub.",
+			"Agent heartbeats no longer overwrite a local Space's online status. It now follows the computer's connection to the relay or Gateway."
+		]
+	},
+	{
+		"version": "2.140",
+		"date": "2026-12-22",
+		"tags": ["v2.140.0"],
+		"highlights": [
+			"**App voice calls**: Apps can start full-duplex calls with `client.voice.startCall()`, choose a voice, supply context and run their own tools. Omit `sessionId` to keep only usage records.",
+			"**Space secrets**: The web app and `cohub spaces env` mark new variables as secrets by default and hide their values in Agent command output. Existing variables stay plain until you mark them as secrets. Multiline values can be up to 64 KiB each.",
+			"**Questions from local agents**: Claude Code, Codex and `cohub ask` can ask the person who sent the message and wait for their reply in the same chat. Questions can include option descriptions and allow multiple selections.",
+			"**Generation cost estimates**: Check the price after discounts and remaining quota in the web composer, with `client.generations.estimate()` or with `cohub generate --estimate`. You don't need to upload media or spend quota to get an estimate.",
+			"**Board camera shots**: Open the timeline to see the camera frame at the playhead. Scripts can place captions and credits relative to the shot so they line up across windows and camera exports.",
+			"**Chat organization**: When someone writes in a chat started by an Agent or Automation, it moves to the Human list on every client and stays there. The original Agent badge remains visible."
+		],
+		"fixes": [
+			"Gifts and Space wallet transfers now accept paid subscription credits as well as purchased credits.",
+			"A temporary token verification failure no longer ends a voice call immediately.",
+			"Claude Code's \"Allow for this chat\" now remembers the rule shown on the approval card, so matching commands don't prompt again.",
+			"Nested `.board` cards open as Boards instead of JSON. Markdown now renders `file:///workspace` links and images.",
+			"Open questions close when their Turn ends. Retrying a rejected generation asks again instead of reusing an old answer.",
+			"The API streams large multimodal requests in chunks to reduce peak memory use.",
+			"Gemini model IDs without a version now respect the configured tool call and thinking settings."
+		]
+	},
+	{
+		"version": "2.139",
+		"date": "2026-12-18",
+		"tags": ["v2.139.0", "v2.139.1", "v2.139.2"],
+		"highlights": [
+			"**App Store IAP shelf visibility filtering**: Cohub's Apple App Store catalog now filters public shelves to active products with `public` visibility (cached in Redis with a 60s TTL), while purchase preparation and receipt restoration keep honoring grandfathered private or archived IAP SKUs.",
+			"**Space Commerce staging and catalog isolation**: Space Balance products now stage benefit bindings as drafts before going active (compensating back to `draft` if setup fails), store-channel IAP SKUs and gift-card products are isolated from web subscription/pack shelves and first-purchase discount rules, archived commerce products become permanently retired across API and Settings UI, and gift redemption verifies live upstream product status.",
+			"**Kling 4.5 Preview and parameter-only generations**: Generation validation upgrades to `@neta-art/generation` 0.2.26 with Kling 4.5 Preview declarations, letting model schemas decide when an operation requires content while `cohub generate` (`@neta-art/cohub-cli` 10.54.1) and the web composer accept empty content for named parameter-only operations.",
+			"**Turn suspension on asks**: an agent's `cohub ask` now pauses its Turn at that tool call — checkpointed and resumed in place once the ask is answered, dismissed, expired, or replaced by a steer, with paused time excluded from Turn duration; `cohub generate` suspends the same way, and `cohub spaces sessions turns wait` reports a Turn waiting for an answer.",
+			"**Generation submit hooks with permits**: a Space `generation.submit` hook can block a generation or ask first, and a confirmation covers one run of the same person's exact request at the quoted price across all hooks that asked, spent all or none.",
+			"**Discord mobile authorization**: `connections.authorize({ mobile: true })` starts a consent that returns to Discord's mobile app, and `connections.grant(id, code)` completes it with the code the Discord Social SDK received.",
+			"**Faster session switching**: older turns mount in idle time with one viewport of preload, message height comes from ResizeObserver instead of a mount-time layout read, turn index loads for a left Space are skipped, and the debugger captures metadata only by default (`cohubCaptureBodies()` turns body capture on, now also gating WebSocket and EventSource payloads)."
+		],
+		"fixes": [
+			"Suspension now happens only for an Ask from a call that is still running: a command backgrounded with `&` could ask after its call returned and leave nothing to resume.",
+			"Local mount reads are parallelized and sync timeouts isolated so one stalled mount no longer delays the rest."
+		]
+	},
+	{
+		"version": "2.138",
+		"date": "2026-12-17",
+		"tags": ["v2.138.0"],
+		"highlights": [
+			"**Discord slash commands**: Define native commands in a channel's `config.commands` with options, choices, attachments, private replies and admin-only defaults. Space hooks receive a `command` event and can reply with text or files. The bot updates its commands without reconnecting.",
+			"**Automatic context compaction**: When a long chat's prompt cache expires, the web app now compacts the context before sending your next message. Choose \"Send as is\" to skip compaction. Cache estimates now respect one-hour cache requests even when only the turn index is loaded.",
+			"**Chat image preparation**: The SDK's `prepareImage` in `@neta-art/cohub/media` corrects image orientation, resizes large images and encodes them as WebP or JPEG before upload. The CLI now accepts BMP, TIFF and AVIF with `cohub spaces prompt --image`, and the server converts these formats before sending them to a model."
+		],
+		"fixes": [
+			"Mixed-case public Space and App links now redirect to the lowercase address instead of returning a 404. Space Apps also follow redirects during in-app navigation.",
+			"Audio transcription now accepts valid empty results for music and silence. Validation errors no longer include raw transcript text in task records.",
+			"The worker Docker build now includes `@cohub/media`, fixing a missing dependency introduced by image conversion."
+		]
+	},
+	{
+		"version": "2.137",
+		"date": "2026-12-17",
+		"tags": ["v2.137.0"],
+		"highlights": [
+			"**Offline-first app shell**: Every app route now boots instantly from a precached SPA shell with its statically imported chunks (budget-enforced at build time), while reachability-aware sync keeps cached screens and sessions on screen through network failures, shows one shared \"Waiting for network…\" state, and only signs a user out on a rejected credential rather than an unanswered refresh.",
+			"**Native self-update and download page**: A new `app.update` host capability reports current and ready versions and installs them — Velopack feeds on Windows/Linux, a channel-checked, verified APK installer on direct Android builds — alongside localized `/download` pages backed by CDN stable links, structured data, share images, and paired sitemap entries.",
+			"**Per-turn generation stats**: Each generation task a turn starts (generation tools, read-aloud) is recorded on that turn and surfaced per model with category, cost, and failures; turn timelines mark tool time spent waiting on generations, and session stats count each task once including read-aloud and direct-generation failures, with a backfill script for historical tasks.",
+			"**Live board playback scrubbing**: Dragging the playback bar previews the scrub on the local playhead so the Board follows the pointer, then sends a single seek on release that preserves shared speed and seed; the bar adds marker ticks with snapping, a back button to step through markers, total time, and a replay state.",
+			"**Server-side local Harness cost estimates**: Local Harness usage is now priced on the server from model catalogs and marked uncharged rather than relying on the client, with a reprice script for existing records so cost metrics stay consistent across local and hosted runs."
+		],
+		"fixes": [
+			"Board images stay sharp when zoomed: texels map exactly to screen pixels, full-resolution sources are sampled with nearest filtering once magnified, and the canvas pixel budget rises to 4096² outside low-tier devices.",
+			"Account deactivation now cancels personal renewals and resets always-on sandboxes instead of leaving them running.",
+			"Windows Local Runtimes can start as administrator, and realtime no longer waits on network checks once the connection is back."
+		]
+	},
+	{
+		"version": "2.136",
+		"date": "2026-12-16",
+		"tags": ["v2.136.0"],
+		"highlights": [
+			"**Asks in chats**: ask a person directly inside a Session and get a follow-up message when they answer; questions use the existing decision-model shape and support option picks or free-form replies. The API, SDK and new `cohub ask` CLI cover the full lifecycle, while prompt hooks can hold a message until its sender confirms and submit or retry the continuation. Approval and ask cards now share one unified surface above the composer, and `awaitingInput` replaces `pendingApproval` in session records.",
+			"**Voice calls hand work to the session agent**: the voice model gains `ask_agent` and `check_agent` tools, turning spoken requests into ordinary agent Turns and reading the first reply segment aloud when the agent finishes. The SDK reports these tasks through `onAgent(turnId, status)`.",
+			"**Chat navigation and reading entry**: the turn rail returns as the desktop scrollbar with one measured scale for turns, thumb and drag, paired with a hover turn panel and a session skyline sized by token usage in the panel and mobile sheet. Read-only sessions now open at the first turn instead of the tail, with explicit saved anchors and tail records preserving return positions.",
+			"**Board authoring cleanup**: toolbars, zoom, color and align controls are consolidated with one popover open at a time, outside-press and Escape dismissal, separate item and canvas context menus, and lock, unlock-all and grouping actions.",
+			"**Riot theme media and illustrated interactions**: themed audio and video controls with a custom video deck, local media preview controls, and illustrated interaction states across the Riot theme.",
+			"**Removals**: the `neta-studio` theme is gone; people who picked it follow the system theme, and `cohub boards export --theme neta-studio` is rejected. In the SDK, `client.desktop.open()` and `get()` replace `create()`, `run()` and `wait()`, and the hidden `cohub ui` command and `work://` scheme are removed."
+		],
+		"fixes": [
+			"Clicking a locked Board item now selects it so it can be unlocked, while dragging across it still draws a selection box and never moves it.",
+			"Sandbox release prewarming now reads scheduling targets published by the worker in a ConfigMap, preserves the last valid projection, and reports degraded coverage instead of executing commands inside API Pods.",
+			"Decorative Riot SVG artwork is correctly hidden from assistive technology."
+		]
+	},
+	{
+		"version": "2.135",
+		"date": "2026-12-15",
+		"tags": ["v2.135.0"],
+		"highlights": [
+			"**Full-duplex voice calls in Sessions**: Hold the microphone button to start a call with Doubao Seeduplex. You can interrupt replies, mute the microphone and follow live captions. Each round becomes a `voice` Turn that agents can read later. Calls end after 30 minutes or 5 minutes of silence.",
+			"**Space suspension**: a database flag now suspends a Space's access and execution, revoking scoped connections and hosted room access, cancelling queued generations with their billing reservations released, refreshing cloud Mod mounts, and blocking cached navigation and deep links to suspended content.",
+			"**Agent concurrency and queues**: Platform Config can now limit concurrent Agent turns per Space or globally. Both limits are off by default. In `.cohub/agent.json`, `agentFollowupDelivery` lets you batch messages from Agents separately from human messages.",
+			"**Reworked chat navigation and readability**: the desktop turn rail is replaced by a floating turn list button with a searchable turn list and jump-to-bottom arrow on all screen sizes, long replies and user messages collapse inline, and a new Riot theme restyles shared controls and Board exports.",
+			"**GitHub repository access on connections**: the connection page shows live whether the GitHub App installation covers all or selected repositories, how many repositories the user can reach, and links to its GitHub settings; exposed via `GET /api/me/connections/:id/repository-access` and `connections.repositoryAccess()` in the SDK."
+		],
+		"fixes": [
+			"Local Space media keeps playing across filesystem resyncs by comparing Runtime read versions before replacing stream URLs.",
+			"Local Runtimes can now receive skills and Mods larger than 16 MiB through staged uploads.",
+			"Disconnected sandbox RPCs no longer block turn preparation, and stopped inputs are excluded when resuming.",
+			"Atomic uploads are staged relative to the bound workspace, preventing misplaced files."
+		]
+	},
+	{
+		"version": "2.134",
+		"date": "2026-12-15",
+		"tags": ["v2.134.0"],
+		"highlights": [
+			"**Feishu media uploads**: The Feishu bot's new `upload_file` action uploads an image or file without sending it and returns its `imageKey` or `fileKey`, so one rich-text message can carry several images or a video. `cohub connections run` lists the action in its help.",
+			"**Text filters for connection hooks**: `connection.message` hooks accept `on.contains`, a list of text fragments matched ignoring case. Messages that match none of them are skipped without writing a task run.",
+			"**Connection avatars**: The mention menu, Space channel rows and the new-Space channel picker show the connected account's picture with a service badge. Token renewal refreshes a changed avatar, and Google connections now request the profile scope to carry one."
+		],
+		"fixes": [
+			"Feishu no longer requests the nonexistent `auth:user.id:read` scope, which the platform rejected and which blocked scope import and the missing-scope check.",
+			"The turn rail in long sessions places markers, the thumb and thumb dragging on one scale, so older turns no longer appear below the highlighted one.",
+			"Switching to Note in the composer mode picker keeps the dialog open at the same size, like every other mode.",
+			"A tab left open across a deploy now opens the destination instead of reloading the current page mid-navigation, never leaves a stale build while App or file work is unsaved, and prompts before unload."
+		]
+	},
+	{
+		"version": "2.133",
+		"date": "2026-12-14",
+		"tags": ["v2.133.0"],
+		"highlights": [
+			"**New connectors**: Add Slack, Telegram and DingTalk bots as Space channels. Connect a GitHub App to receive repository events in Space hooks without opening Chats. Choose Google access separately for Drive, Docs, Sheets, Calendar and Gmail. Feishu now checks permissions before authorization and guides you through enabling missing scopes for both users and bots.",
+			"**Channel context and turn control**: Channel turns now pass typed sender and chat context, including `chatKind` and Discord sender roles, to prompt hooks. Hooks can narrow access to read-only, set `APP_` environment variables, attach limited generation policies or system messages, and opt Discord turns into specific reply actions such as `send_file`.",
+			"**3D generation previews**: Generation outputs now group model formats so each 3D asset appears once in its best viewable format (GLB, glTF, then STL), with provider thumbnails, cached still images, lazy preview loading and per-format downloads in chat and task details.",
+			"**Shared Chat reader**: Signed-out visitors and people with access only to the shared Chat can read it without loading the full workspace. Shared links now grant at most read-only guest access, including older links that previously granted builder access.",
+			"**Gateway failover for queued work**: Webhook deliveries from Slack and GitHub are signature-verified, deduplicated and routed to the node listening for the connection. When a listener moves, queued outbound commands and webhook work follow it with atomic routing and periodic recovery of interrupted migrations."
+		],
+		"fixes": [
+			"Remote input on macOS now declares user activity through IOKit, so clicks and keystrokes wake the lock screen instead of being ignored after it appears.",
+			"Trace export now redacts bot tokens embedded in Telegram file paths and signed query parameters from URL attributes before spans leave the process.",
+			"Discord final replies send up to ten images or media links as attachments with stable nonces, split oversized attachment groups safely, and keep links usable when an upload fails."
+		]
+	},
+	{
+		"version": "2.132",
+		"date": "2026-12-14",
+		"tags": ["v2.132.0"],
+		"highlights": [
+			"**Feishu access by capability**: Choose read or write access for each capability in Settings or with `cohub connections connect --access docs:write`. One import configures both the user and bot, and Cohub checks for missing permissions before sign-in. With Messages access, agents can search conversations, read direct and group chats, download attachments, and send or reply on your behalf.",
+			"**Streamed Local Space files**: Remote media previews and downloads now stream through signed, versioned URLs with byte-range support. The API no longer buffers entire files. If an older Runtime cannot stream a large file, Cohub prompts you to update and restart it.",
+			"**App Store purchases on StoreKit 2**: iOS and macOS subscriptions and balance packs now go through StoreKit 2 and server-validated App Store receipts, with a transaction-updates listener, retry and recovery for pending deliveries, and subscription history shown in the original transaction currency.",
+			"**Composer shortcuts**: Pin a model together with its thinking level for quick reuse. The @ menu now groups Spaces, Connections and Members into tabs. Cycle through them with `Shift+Tab` or swipe on mobile. Mention a connection to tell the agent which one to use.",
+			"**Remote displays**: The viewer automatically retries dropped connections when the Runtime, display, permissions or network become available again. Full-screen mode in Chromium can forward Escape and system shortcuts to the remote machine."
+		],
+		"fixes": [
+			"**Realtime recovery**: The SDK now recovers after stalled WebSockets and transient authentication failures, and `client.resumeRealtime()` lets an app probe or reconnect immediately when it returns to the foreground instead of waiting out reconnect backoff.",
+			"**macOS key events**: Display input now sets modifiers per event, so Shift shortcuts fire, typed case is correct, arrows no longer leave Fn pressed on later keys, and text is withheld while Command, Control or Option is held.",
+			"**Windows consoles**: Background Local Runtimes no longer open a terminal or take focus when unpacking sandboxd or stopping a tool process, including when launched from Git Bash.",
+			"**Same-Space links**: Plain clicks on links, `@Session` and `@Space` mentions that point at the current Space now navigate in place and locate `?turn=N`, while cross-Space, off-site or modified clicks still open a new tab."
+		]
+	},
+	{
+		"version": "2.131",
+		"date": "2026-12-13",
+		"tags": ["v2.131.0"],
+		"highlights": [
+			"**Parallel generations**: One generation request can now fan out into up to 16 independent tasks via `count` on `POST /generations`, create-mode prompts, `cohub generate --count`, and the SDK, each admitted, billed and failing on its own. Admission prices once and rolls back atomically if any task is rejected; the turn settles only when every task finishes, summing costs and stats per task through a new shared `@cohub/core` generation-turn module used by both API and worker.",
+			"**Shared audio player**: Rewritten around a single media element with cover art, compact mode, and in-place retry on failure, so chat, task details, lightbox, and Board share the same transport, seek, volume, and playback-rate behavior; generated audio and video now surface their own cover art and posters.",
+			"**Unified motion system**: Motion durations and easing now come from one scale shared by CSS custom properties (`--motion-touch`, `--motion-fast`, `--motion-standard`) and TypeScript, replacing scattered ad-hoc timings across chat, overlays, toasts, lists, navigation, and the pixel theme, with consistent reduced-motion and keyboard-focus handling.",
+			"**Collapsing pinned chats**: On mobile Chats, pinned chats and the filter bar now form one layer that scrolls away 1:1 with the active list, with each pane reserving the layer's measured height and filter changes aligning only panes near the top while deeper panes keep their remembered position."
+		],
+		"fixes": [
+			"Generation tiles now open their own task: pending and failed tiles link to the task they represent, the lightbox exposes task details for each output, and the turn footer keeps a single link only when the turn holds one task.",
+			"Pinned chat tiles animate only during a drag reorder, so live session updates and column-count changes no longer send tiles flying; the grid was tightened to fit six avatars per row at ~0.63 of column pitch without changing avatar sizes or row heights.",
+			"Scroll memory no longer saves a position before restoring one, so alignment scrolls on a still-loading pane cannot overwrite its saved offset."
+		]
+	},
+	{
+		"version": "2.130",
+		"date": "2026-12-12",
+		"tags": ["v2.130.0"],
+		"highlights": [
+			"**Unified composer picker**: Agent, Chat, Generate and Note modes, harness tabs and model selection now live behind one borderless trigger that opens a centered dialog (sheet on phones); switching modes applies instantly, keeps the draft, and leaves the composer height stable.",
+			"**Sandbox toolchain upgrade**: Blender 5.3.1 now comes from the official build with Cycles denoising restored, alongside Godot 4.8, Chrome for Testing 159, Go 1.27.5, Bun 1.4.5, pnpm 12.29.0, fd 10.5.2 and ripgrep 16.0.0, with build-time checksum verification and per-layer version ARGs that stop a bump from invalidating the apt cache.",
+			"**Sandbox build reliability**: a pull-request workflow now builds the sandbox image and runs a smoke test that prints every tool version, while the Blender layer drops unused CUDA/HIP/SYCL kernels and static Python archives for a ~109 MiB smaller image.",
+			"**Plural public routes**: gift and invite pages moved to `/gifts/:id` and `/invites/:token` with permanent redirects from the old paths, and `cohub gifts claim` accepts both link forms so previously shared links keep working.",
+			"**Model list refactor**: the ~1,500-line model selector was split into reusable list, runtime and generation components shared by the session, channel, scheduled-task and Board composers, removing empty tabs and the duplicate generation settings dialog."
+		],
+		"fixes": [
+			"Pinned chat avatars now reuse chat list density sizing, matching 40px list avatars and keeping names from clipping on iOS.",
+			"Switching between Agent and Chat no longer shifts the surrounding session layout, since the Chat system prompt moved into the composer toolbar.",
+			"The sandbox image restores DejaVu fonts and gpg after the move to the official Blender build, fixing FreeSans fallback and ImageMagick font resolution."
+		]
+	},
+	{
+		"version": "2.129",
+		"date": "2026-12-12",
+		"tags": ["v2.129.0"],
+		"highlights": [
+			"**Unified generation composer**: Generation runs now render as chat turns — each prompt carries its own result gallery with real aspect ratios, inline audio, and a footer showing model, requested parameters, run and completion time, with retry, edit-and-rerun, reuse and use-as-reference actions. The parameter strip becomes a settings chip opening a popover (a bottom sheet on narrow screens) with the model card, featured choices and advanced fields, parameters are remembered per model, sends are snapshotted as optimistic turns so the composer frees up immediately, and the Board generation composer reuses the same `SessionComposer` and shared generation store.",
+			"**Pinned chats**: Pin any chat to the top of Chats as a grid of Space avatars and names that sits above the Space filters and ignores them, reorderable by drag (long-press on touch) and pinnable from every chat menu and header. Phones fold pins to one row and pull down to reveal all, while desktop keeps three. Pins build on the personal `user:pinned` system label, add `GET /api/me/sessions/pinned` and a generic label resource-order endpoint, with `user.pins` in the SDK and `spaces sessions pin/unpin` plus `me sessions --pinned` in the CLI.",
+			"**Connector events and file actions**: Space hooks gain a `connection.event` event — reactions, card and button presses, members and bots joining or leaving, direct chats opening, and subscribed Feishu documents, Bases and calendars changing — with types shared across connectors and filtered through `on.types` under the same outside-Cohub limits. Connector actions can take a file (multipart) or return one (streamed, up to 50 MB), with the caller's `Accept` checked before the action runs, exposed as `run()` and `download()` in the SDK and `--file`/`--output` in the CLI.",
+			"**Feishu connector expansion**: The Feishu connector is split into one module per product and its action catalog now covers calendar events and replies, tasks, sheets, Drive upload and download, document edits and comments, wiki page creation and moves, and Minutes, alongside bot features like editing and recalling messages, reactions, chat members, and downloading incoming files, voice and video. `cohub connections actions <connector> [action]` prints one line per action and shows a single action's input, scopes and limits on demand.",
+			"**Instant voice input**: Voice input no longer opens a gateway socket and re-authenticates on every mic click — the SDK keeps one authenticated connection with heartbeat and stale-socket reconnect, adds `prepare()` for prewarming, fetches the token while the socket opens, buffers audio until the session starts, reports `onListening` and `onLevel`, and tags sessions by `requestId`. The gateway scopes stop, cancel and audio to each request, and the composer prewarms on hover, press and focus, drives a level ring, cancels on session switch, and restarts the mic immediately after stop."
+		],
+		"fixes": [
+			"Space search now ranks by the viewer's own latest session in each Space (created or shared with them), with Space-wide activity only breaking ties; a new `(user_uuid, space_id, last_message_at)` index keeps the per-Space lookup to a single probe, and results carry `isPinned`/`isArchived`.",
+			"The command palette and `@` menu keep the previous results on screen while a query loads, refresh and append rows within a query but never reorder them, and apply Enter once the result lands, so the list no longer jumps as caches and the server answer arrive.",
+			"Trackpad back/forward swipes work over chat messages again by scoping `overscroll-behavior-x` to coarse pointers, keeping the iOS sideways-bounce fix.",
+			"The generation settings button no longer overflows onto the mic on narrow screens; only the featured parameter strip shrinks and the mode pill gives up space first, and the gifts page stays within the viewport on mobile by using a `minmax(0, 1fr)` column.",
+			"The CLI supports Node.js 22.21+ with a clear version error instead of a module `SyntaxError`, keeps 24.x self-updates working, and exits with a version error rather than `bad option: --use-env-proxy` when a proxy is configured; the workspace dev toolchain moves to Node 26 and the sandbox default image bundles Godot, Blender, Mesa, Vulkan, SDL, CMake and Ninja with a 256 MiB `/dev/shm`."
+		]
+	},
+	{
+		"version": "2.128",
+		"date": "2026-12-11",
+		"tags": ["v2.128.0"],
+		"highlights": [
+			"**Gift balance**: Users can now give purchased balance to another Cohub user or as a shareable gift card link anyone can claim. The `/gifts` page takes an amount and note and pays from balance or card, `/gift/<id>` claims it, and Settings → Billing → Gifts copies links and takes unclaimed gifts back. Take-backs reverse the original debit into the grants it came from, keeping their expiry, and a recovery job completes or refunds gifts interrupted mid-way without touching a debit that paid for another code. Gift rows appear in the balance ledger, gift notices reach push and email through a new worker notification job, and the SDK/CLI expose `gifts` (`catalog`, `list`, `create`, `get`, `claim`, `reclaim`) plus a `gift` notification kind.",
+			"**Connection management**: Connections are now nameable and inspectable on dedicated detail pages that show where each is used, its listener's health, state history and recent Chats, with a catalog grouped into bots and accounts. Owners can unbind a connection from one Space, disconnect it everywhere, or reconnect for missed scopes while refusing a different account, including on a QR re-scan. Space settings add channels through a wizard with a picker of chats the bot has already seen. The gateway keeps listener state in capped Redis keys and pushes `connections.health.changed` and `space.channels.changed` in realtime instead of polling, and recent Chats come from a single indexed range per channel with no counting queries. SDK and CLI gain rename, unbind, chats and activity.",
+			"**SDK breaking cleanup**: `@neta-art/cohub` 13.42 removes the Work-era aliases and deprecated surfaces long promised for removal: `Work*`, `UiCommand*` and `RealtimeWork*` types, `client.works`/`workCommerce`/`ui`, `createWorkRuntime`, `parseWorkRef`, the `work` client option and legacy call shapes now have only their `App*`/`Desktop*` equivalents. Old `work://` refs and `cohub.work.*` bridge messages are kept so already-published Apps keep working.",
+			"**Compatibility sweep**: Compatibility paths verified unused in production were removed across the API, worker, gateway and web — legacy space-hook partitioning fallbacks, unversioned billing retry payloads, dead API query aliases (`/api/ui/commands`, `balance-activities ?page=`, references aliases), singular config fallbacks and the pre-May recent-space key — trimming fallback logic from the hot paths."
+		],
+		"fixes": [
+			"Usage limit resets always show date and time, with a minute-refreshing countdown in the tooltip, so a reset tomorrow morning is no longer confused with one later today.",
+			"Taking back an unclaimed gift no longer fails with a 409: the take-back is recorded as the redemption code's revoke reason, so credit reliably returns to its source grants."
+		]
+	},
+	{
+		"version": "2.127",
+		"date": "2026-12-11",
+		"tags": ["v2.127.1", "v2.127.0"],
+		"highlights": [
+			"**Connections power Space channels**: Connect Discord Bot, Feishu/Lark Bot, QQ Bot, or WeChat (by QR code) in the Library, then add the connection to one or more Spaces and choose which external chats each Space handles. Discord and Feishu/Lark accounts can also connect independently of channels.",
+			"**Channel hooks and actions**: Space hooks can react to `connection.message`, filter by connection or external chat, and run only the bot actions the connection owner has explicitly allowed. Set `inbound.chat` to `false` to handle messages without opening a Chat or sending an automatic reply.",
+			"**Breaking: channel API and CLI**: Replace `client.channels` with `client.space(id).channels` and `cohub channels` with `cohub connections` and `cohub spaces channels`. Self-hosted deployments must migrate legacy channels immediately after deploying this release to restore listening.",
+			"**Completion prompt caching**: Completion requests can reuse provider prompt caches across turns with conversation-level routing affinity and configurable cache controls.",
+			"**Foldable layouts**: The web app adapts to short viewports, medium-width windows, and supported hinge layouts."
+		],
+		"fixes": [
+			"WeChat sends no longer report a failure when a successful reply omits the result code, so follow-up images and attachments are sent.",
+			"Board generation validates inputs against the selected model's declared constraints.",
+			"Merged agent runs send replies to the external conversations whose incoming turns they contain."
+		]
+	},
+	{
+		"version": "2.126",
+		"date": "2026-12-10",
+		"tags": ["v2.126.0"],
+		"highlights": [
+			"**Lower referral threshold**: The first-payment minimum for referral rewards drops from $10 to $8, so more invitees qualify and both sides still receive $5 in Cohub credits within the 30-day window.",
+			"**Explained CLI auth failures**: `cohub auth` now names the real cause of a failed sign-in — an expired `COHUB_EXECUTION_TOKEN`, a Logto refresh rejection, or an ordinary API 401 — instead of a bare \"not authenticated\", and points to the matching next step.",
+			"**Session-safe token refresh**: Only an explicit `invalid_grant` or `invalid_token` from Logto clears the stored login; transient 401s and concurrent logins preserve it, refresh errors rethrow their actual reason, and automatic clears are recorded in a non-sensitive `auth-error*.json` with a timestamp."
+		],
+		"fixes": [
+			"`cohub auth login` and `whoami` now report the newly stored session even when `COHUB_EXECUTION_TOKEN` shadows it, exposing a `storedLoginShadowed` flag; login also falls back to the configured scope when Logto returns an empty one.",
+			"Token refresh no longer sends an empty `scope` parameter, avoiding scope-related refresh failures."
+		]
+	},
+	{
+		"version": "2.125",
+		"date": "2026-12-09",
+		"tags": ["v2.125.0"],
+		"highlights": [
+			"**Generate mode**: The composer's \"Create\" mode is now \"Generate\" end to end — `:generate` commands, placeholders, the \"Generation model\" selector, `generationModelId` state, and the persisted `cohub:composer-generation-model` preference all follow the direct-generation Turns it drives.",
+			"**Inline mode command menu**: Typing `:` in the composer now opens a live suggestion list that filters modes by name or localized label in any case, navigates with arrows, Home/End and Emacs `Ctrl+N`/`Ctrl+P`, accepts with Enter/Tab, and dismisses with Escape.",
+			"**Shared keyboard navigation for composer menus**: Menu navigation is extracted into reusable `getMenuNavAction`/`moveMenuIndex` helpers and a new `ComposerModeMenu` component, so mentions, prompt templates and mode suggestions share one keyboard model and ignore IME composition events.",
+			"**Localized generation model errors**: Generation model catalog failures now surface a proper localized \"Generation models could not be loaded.\" state instead of a hard-coded English string."
+		],
+		"fixes": [
+			"Composer mode commands accept localized, case-insensitive labels while timestamps like `10:30` no longer parse as a mode switch."
+		]
+	},
+	{
+		"version": "2.124",
+		"date": "2026-12-09",
+		"tags": ["v2.124.0"],
+		"highlights": [
+			"**Prompt hooks**: A new synchronous `session.prompt.submit` hook event lets Space hooks and platform-level hooks inspect, rewrite (content, model, thinking level), or block a prompt before it becomes a Turn. Blocked prompts return `422 prompt_blocked`, and Web, CLI, channels, turn statistics and task runs all record what was sent versus what the user wrote.",
+			"**Chat mode with per-Chat system prompts**: Any message can now run as `:chat` — the model is called on Cohub without tools, under the Chat's own system prompt instead of the Agent's, with optional `temperature` and `maxTokens`. System prompts are stored as their own `system_prompt` Turns, stay in effect until replaced, and are exposed in the prompt API, `cohub prompt --chat/--system-prompt/--temperature/--max-tokens`, and the Web composer.",
+			"**One-call Space file reads** (`files.get` / `files.stat`): The SDK now collapses symlink, preparing, CDN, base64 and 404 handling into `files.get(path)` with `text()`, `json()` and `bytes()`, plus `files.stat()` backed by the new `GET /fs/stat`. Web editors, board cards, file Apps and CLI `cat --json` all share one `FileView`, replacing divergent per-call retry loops.",
+			"**Checkpoint files served from a bounded in-process cache**: Checkpoint reads no longer store blobs in shared Redis, a leak that could fill it with gigabytes of images and OOM gateway/API writes. An immutable-content LRU (128 MB per process) keyed by git object id now serves files, with single `ls-tree` lookups, shared concurrent misses and parsed directory listings.",
+			"**Model request timing for local harness Turns**: Claude Code, WorkBuddy, Codex, Pi, Cursor and Antigravity now report per-request start, first token, model and usage, so session statistics show real model time, output speed and per-model breakdowns instead of lumping execution into \"Other.\""
+		],
+		"fixes": [
+			"Checkpoint pending diffs no longer report every unchanged file as modified right after a save; copies preserve source mtimes and identical text or links yield no status.",
+			"Local harness Turns recover from \"No conversation found\" when a native session file moved out of reach (for example after a `CLAUDE_CONFIG_DIR` switch), falling back to the archive or projected history.",
+			"Mobile drawer edge swipes are reliable while a chat streams: buttons and links can start swipes, detached nodes relay touch events, and velocity uses the pager's sample window."
+		]
+	},
+	{
 		"version": "2.122",
 		"date": "2026-12-07",
 		"tags": ["v2.122.0"],

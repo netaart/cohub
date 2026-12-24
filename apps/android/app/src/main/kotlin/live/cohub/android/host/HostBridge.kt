@@ -34,6 +34,7 @@ import live.cohub.android.runtime.LocalWorkspaces
 import live.cohub.android.runtime.RuntimeInstance
 import live.cohub.android.runtime.WorkspaceUnavailable
 import live.cohub.android.runtime.toJson
+import live.cohub.android.update.AppUpdates
 import java.util.UUID
 
 /**
@@ -56,6 +57,7 @@ class HostBridge(
     private val display: DeviceDisplay? = null,
     private val workspaces: LocalWorkspaces? = null,
     private val pushToken: (suspend () -> String?)? = null,
+    private val updates: AppUpdates? = null,
 ) {
     private val streaming = lazy {
         if (files != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) FileStreams(files) else null
@@ -69,7 +71,8 @@ class HostBridge(
             (if (runtime != null && display != null) DISPLAY_METHODS else emptySet()) +
             (if (files != null) setOf(HostProtocol.Methods.FILES_SAVE, HostProtocol.Methods.FILES_REVEAL) else emptySet()) +
             (if (streams != null) STREAM_METHODS else emptySet()) +
-            (if (pushToken != null) setOf(HostProtocol.Methods.NOTIFICATIONS_SUBSCRIBE) else emptySet())
+            (if (pushToken != null) setOf(HostProtocol.Methods.NOTIFICATIONS_SUBSCRIBE) else emptySet()) +
+            (if (updates != null) UPDATE_METHODS else emptySet())
     }
 
     @Volatile
@@ -150,7 +153,7 @@ class HostBridge(
             put(
                 "capabilities",
                 buildJsonArray {
-                    HostCapabilities.advertised(runtime = runtime != null, files = files != null, display = display != null, fileStream = streams != null, push = pushToken != null)
+                    HostCapabilities.advertised(runtime = runtime != null, files = files != null, display = display != null, fileStream = streams != null, push = pushToken != null, update = updates != null)
                         .forEach { add(JsonPrimitive(it)) }
                 },
             )
@@ -225,6 +228,10 @@ class HostBridge(
             actions.showAbout(params.string("web"))
             JsonPrimitive(true)
         }
+
+        HostProtocol.Methods.APP_UPDATE_STATUS -> requireUpdates().status.value.toJson()
+
+        HostProtocol.Methods.APP_UPDATE_APPLY -> JsonPrimitive(actions.applyUpdate())
 
         HostProtocol.Methods.HAPTICS_PERFORM -> {
             val kind = HostValues.Haptic.of(params.string("kind"))
@@ -426,6 +433,8 @@ class HostBridge(
     private fun isRunning(state: RuntimeInstance.State) =
         state == RuntimeInstance.State.READY || state == RuntimeInstance.State.CONNECTING
 
+    private fun requireUpdates(): AppUpdates = updates ?: throw IllegalStateException("This build does not update itself")
+
     private fun requireRuntime(): DeviceRuntime = runtime ?: throw IllegalStateException("This device cannot serve a Space")
 
     private suspend fun requireStorageAccess() {
@@ -466,6 +475,7 @@ class HostBridge(
             HostProtocol.Methods.DISPLAY_PRESENTING,
             HostProtocol.Methods.DISPLAY_FLOAT,
         )
+        val UPDATE_METHODS = setOf(HostProtocol.Methods.APP_UPDATE_STATUS, HostProtocol.Methods.APP_UPDATE_APPLY)
         val DISPLAY_ID = Regex("^[A-Za-z0-9._-]{1,64}$")
         val PAIRING_CODE = Regex("^\\d{6}$")
         val RUNTIME_METHODS = setOf(
@@ -523,6 +533,8 @@ interface HostActions {
     fun appReady()
 
     fun showAbout(web: String?)
+
+    suspend fun applyUpdate(): Boolean
 
     fun performHaptic(kind: HostValues.Haptic): Boolean
 

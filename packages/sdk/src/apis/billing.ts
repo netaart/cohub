@@ -49,6 +49,13 @@ export class BillingApi {
     );
   }
 
+  async getAppleCatalog() {
+    return this.transport.request<{
+      accountToken: string | null;
+      products: { id: string; sku: string; months: number | null; purchasable: boolean }[];
+    }>("/api/billing/apple", { method: "POST", body: JSON.stringify({ action: "catalog" }) });
+  }
+
   async getCatalog() {
     return this.transport.request<{ catalog: BillingCatalog }>(
       "/api/billing/catalog",

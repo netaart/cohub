@@ -14,9 +14,9 @@ const PROBE_TTL_MS = 5 * 60_000;
 type Probe = { key: string; at: number; version: Promise<string | null> };
 let probe: Probe | null = null;
 
-export async function describeCli(env: NodeJS.ProcessEnv, identity: string | null): Promise<CliAbout> {
+export async function describeCli(env: NodeJS.ProcessEnv, identity: string | null, pathKnown = true): Promise<CliAbout> {
   const [path, runtimes] = await Promise.all([pathCli(env), identity ? runningRuntimes(identity) : []]);
-  return { version: CLI_VERSION, commit: cliCommit(), node: process.versions.node, path, runtimes };
+  return { version: CLI_VERSION, commit: cliCommit(), node: process.versions.node, path, pathKnown, runtimes };
 }
 
 async function pathCli(env: NodeJS.ProcessEnv): Promise<CliAbout["path"]> {

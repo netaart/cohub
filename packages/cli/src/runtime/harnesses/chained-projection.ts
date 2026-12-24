@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  fingerprintProjectionTurns, isProjectionCompaction, isProjectionPendingGeneration, projectNativeMessageMeta, trimProjectionTurnsToCompaction,
+  fingerprintProjectionTurns, isProjectionCompaction, isProjectionPendingGeneration, projectNativeMessageMeta, projectionContextMessage, trimProjectionTurnsToCompaction,
   type CanonicalProjectionMessage, type ContentBlock, type LocalHarness, type NativeProjection, type ProjectionInput, type ProjectionRecord, type ProjectionWarning,
 } from "@neta-art/cohub";
 
@@ -92,8 +92,9 @@ export function projectChainedSession(
   const records: ProjectionRecord[] = [];
   let parentId: string | null = null;
   for (const turn of trimProjectionTurnsToCompaction(input.turns)) {
-    for (const message of turn.messages) {
-      if (isProjectionPendingGeneration(message)) continue;
+    for (const raw of turn.messages) {
+      if (isProjectionPendingGeneration(raw)) continue;
+      const message = projectionContextMessage(raw);
       const parts: Array<Omit<ProjectedSegment, "message">> = isProjectionCompaction(message)
         ? compactionText(message) ? [{ role: "user", blocks: [{ type: "text", text: compactionText(message) }], compactSummary: true }] : []
         : message.role === "system" ? [] : segments(message, warnings, replayThinking).map((segment) => ({ ...segment, compactSummary: false }));

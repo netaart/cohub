@@ -35,6 +35,7 @@ export class NativeSessions {
     archives: RuntimeArchiveStore;
     ingest: NativeIngest;
     onRestoreFailed?: (error: unknown, context: { sessionId: string; harness: LocalHarness; unrestorable: boolean }) => void;
+    onUnreachable?: (context: { sessionId: string; harness: LocalHarness; path: string }) => void;
     onProjectionLoss?: (loss: ProjectionLoss) => void;
   }) {
     this.projections = new ProjectionStore(options.projectionSource);
@@ -52,7 +53,9 @@ export class NativeSessions {
   }): Promise<PreparedSession> {
     const existing = this.options.ingest.transcriptFor(input.sessionId, input.harness, input.context.throughTurnId);
     if (existing && input.resumable(existing)) {
-      return { session: { harness: existing.harness, nativeSessionId: existing.nativeSessionId, path: existing.path, cwd: existing.cwd }, resume: "native" };
+      const session = { harness: existing.harness, nativeSessionId: existing.nativeSessionId, path: existing.path, cwd: existing.cwd };
+      if ((await harnessAdapter(input.harness).session.resumes?.(session)) ?? true) return { session, resume: "native" };
+      this.options.onUnreachable?.({ sessionId: input.sessionId, harness: input.harness, path: existing.path });
     }
     const archive = input.context.archive;
     if (archive && archive.harness === input.harness && archive.sessionId === input.sessionId && archive.turnId === input.context.throughTurnId) {

@@ -1,4 +1,4 @@
-import { resolveHarness } from "@cohub/protocol";
+import { readPromptCacheControl, resolveHarness } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type {
 	SessionTurnAuthorProfile,
@@ -217,6 +217,9 @@ export function turnRecordToIndexItem(
 		status: turn.status,
 		intent: turn.intent,
 		harness: resolveHarness(turn.meta),
+		...(readPromptCacheControl(turn.meta)?.ttl === "1h"
+			? { cacheTtl: "1h" as const }
+			: {}),
 		userUuid: turn.userUuid,
 		authorProfile: turn.authorProfile ?? null,
 		startedAt: turn.startedAt,

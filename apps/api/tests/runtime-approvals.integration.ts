@@ -30,7 +30,7 @@ const select = () => ({ from: () => ({
 }) });
 mock.module("../src/db/index.js", { namedExports: { db: { select } } });
 mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis, redisBestEffortCommandClient: redis } });
-mock.module("../src/realtime-events.js", { namedExports: { dispatchSessionUpdated: async (input: unknown) => { updates.push(input); } } });
+mock.module("../src/awaiting-input.js", { namedExports: { publishSessionAwaitingInput: async (input: unknown) => { updates.push(input); } } });
 const { ApprovalError, closeRuntimeApproval, decideRuntimeApproval, listRuntimeApprovals, openRuntimeApproval } = await import("../src/runtime-approvals.js");
 
 const spaceId = randomUUID(), sessionId = randomUUID(), turnId = randomUUID();

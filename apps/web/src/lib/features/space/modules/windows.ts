@@ -1,7 +1,6 @@
 import type { AppWindowState } from "@cohub/protocol/app-runtime";
-import { isBoardFile } from "#lib/board/board-file.ts";
 import { parseAppWindowKey } from "./app-window-key.ts";
-import type { WindowKind } from "./window-route.ts";
+import { type WindowKind, workspaceFileWindow } from "./window-route.ts";
 import type { WindowSyncStatus } from "./window-sync-status.ts";
 
 export type Window = {
@@ -26,7 +25,7 @@ export function activeWindowFilePath(
 }
 
 export function workspaceFilePreviewKind(path: string): "file" | "board" {
-	return isBoardFile(path) ? "board" : "file";
+	return workspaceFileWindow(path).kind;
 }
 
 /** What an App tab shows for the state its App reported. */

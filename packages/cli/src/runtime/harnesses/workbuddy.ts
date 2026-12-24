@@ -5,7 +5,7 @@ import { copyNativeArchive } from "../native/archive.js";
 import { projectChainedSession, projectionMeta, projectionToolId, rebindSessionId, toolResultText } from "./chained-projection.js";
 import { chainedSessionHeader, projectDirectory as projectFolder, projectTranscript } from "./chained-transcript.js";
 import { readWorkbuddyTranscript, WORKBUDDY_REPLY_ENDED } from "./workbuddy-transcript.js";
-import { DEFAULT_MODEL, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
+import { DEFAULT_MODEL, resumesFromProjects, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
 import { configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import { array } from "./process.js";
 import type { LocalHarnessAdapter } from "./types.js";
@@ -80,6 +80,7 @@ export const workbuddyHarness: LocalHarnessAdapter = {
   session: {
     path: (nativeSessionId, cwd) => join(projectDirectory(cwd), `${nativeSessionId}.jsonl`),
     startsWithoutFile: true,
+    resumes: (session) => resumesFromProjects(profile, session),
     // CodeBuddy stores Responses-style items: one record per message, call or result.
     project: (input) => {
       const names = new Map<string, string>();

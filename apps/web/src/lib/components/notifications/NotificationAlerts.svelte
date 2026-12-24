@@ -6,6 +6,7 @@ import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import { swipeDismiss } from "#lib/gestures/swipe-dismiss.ts";
 import { syncHostBadge } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { overlay } from "#lib/motion.ts";
 import {
 	type NotificationToast,
 	notificationAlerts,
@@ -60,6 +61,7 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 			<div
 				role="button"
 				tabindex="0"
+				transition:overlay|global={{ kind: "toast" }}
 				class="notification-toast toast-surface pointer-events-auto flex gap-2.5 text-left"
 				data-drawer-swipe-ignore
 				use:swipeDismiss={{ onDismiss: () => notificationAlerts.dismiss(toast.notice.id) }}
@@ -88,7 +90,7 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 		{/each}
 
 		{#if notificationAlerts.showPrompt}
-			<div class="push-prompt pointer-events-auto">
+			<div transition:overlay|global={{ kind: "toast" }} class="push-prompt pointer-events-auto">
 				<span class="min-w-0 flex-1 truncate">{m.notif_enable_prompt({}, { locale })}</span>
 				<button type="button" onclick={() => void notificationAlerts.enablePush()}>{m.notif_enable({}, { locale })}</button>
 				<button type="button" onclick={() => notificationAlerts.dismissPrompt()}>{m.notif_not_now({}, { locale })}</button>
@@ -101,9 +103,7 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 	.notification-toast {
 		padding: 8px 8px 8px 10px;
 		touch-action: pan-y;
-		transition:
-			border-color 140ms ease,
-			transform 140ms ease;
+		transition: border-color var(--motion-fast) var(--ease-out);
 	}
 
 	.notification-toast:hover,
@@ -113,7 +113,7 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 	}
 
 	.notification-toast:active {
-		transform: translateY(1px);
+		background: var(--bg-hover-strong);
 	}
 
 	.push-prompt {
@@ -136,8 +136,8 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 		padding: 3px 6px;
 		color: var(--text-tertiary);
 		transition:
-			background-color 120ms ease,
-			color 120ms ease;
+			background-color var(--motion-fast) var(--ease-out),
+			color var(--motion-fast) var(--ease-out);
 	}
 
 	.push-prompt button:first-of-type {
@@ -149,24 +149,10 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 		color: var(--text-primary);
 	}
 
-	@media (prefers-reduced-motion: no-preference) {
-		.notification-region {
-			animation: notification-enter 140ms ease-out;
-		}
-	}
-
-	@keyframes notification-enter {
-		from {
-			opacity: 0;
-			transform: translateY(6px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
 	@media (max-width: 639px) {
+		.notification-region {
+			--toast-offset: -4px;
+		}
 		.notification-toast {
 			box-shadow: 0 6px 18px rgb(0 0 0 / 0.08);
 		}

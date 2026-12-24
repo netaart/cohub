@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.webkit.PermissionRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
-import live.cohub.android.host.WebOrigin
 
 class MediaCapture(private val activity: ComponentActivity) {
     private var pending: Pending? = null
@@ -17,9 +16,10 @@ class MediaCapture(private val activity: ComponentActivity) {
         if (granted.isEmpty()) request.webRequest.deny() else request.webRequest.grant(granted.toTypedArray())
     }
 
+    // The main frame never leaves the web origin; App frames can only ask once the web app's `allow` lets them.
     fun onRequest(request: PermissionRequest) {
         val resources = request.resources.filter { it in CAPTURE_RESOURCES }
-        if (resources.isEmpty() || !WebOrigin.isFirstParty(request.origin)) return request.deny()
+        if (resources.isEmpty()) return request.deny()
         val missing = resources.filterNot(::hasPermission)
         if (missing.isEmpty()) return request.grant(resources.toTypedArray())
         pending?.webRequest?.deny()

@@ -7,6 +7,7 @@ const cacheKey = (spaceId: string) => `${getCacheUserKey()}:${spaceId}`;
 </script>
 
 <script lang="ts">
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import {
 	HttpError,
 	type SpaceWalletFundingTier,
@@ -30,11 +31,13 @@ import {
 
 const {
 	spaceId,
+	appId,
 	identity = "row",
 	signInPath,
 	onFunded,
 }: {
 	spaceId: string;
+	appId?: string;
 	identity?: "row" | "heading" | "none";
 	signInPath?: string;
 	onFunded?: () => void;
@@ -59,6 +62,7 @@ let customInput = $state<HTMLInputElement | null>(null);
 let disposed = false;
 
 const signedIn = $derived(authStore.isAuthenticated);
+const allowCheckout = $derived(storefront() === "web" && funding?.checkout);
 const tiers = $derived(funding?.tiers ?? []);
 const transfer = $derived(funding?.transfer ?? null);
 const custom = $derived(customOpen || tiers.length === 0);
@@ -98,12 +102,12 @@ const method = $derived.by<"balance" | "checkout" | null>(() => {
 	if (!signedIn) return null;
 	if (!tier) return customError || customAmount === null ? null : "balance";
 	const balance = coversBalance(tier.amountUsd);
-	if (funding?.checkout && (preferCheckout || !balance)) return "checkout";
+	if (allowCheckout && (preferCheckout || !balance)) return "checkout";
 	return balance ? "balance" : null;
 });
 const alternate = $derived.by<"balance" | "checkout" | null>(() => {
 	if (!tier) return null;
-	if (method === "balance" && funding?.checkout) return "checkout";
+	if (method === "balance" && allowCheckout) return "checkout";
 	if (method === "checkout" && coversBalance(tier.amountUsd))
 		return "balance";
 	return null;
@@ -163,7 +167,7 @@ async function payFromBalance(value: number) {
 	const ref = String(value);
 	const id = takeRequestId("transfer", spaceId, ref);
 	try {
-		const status = await api.transfer({ id, amountUsd: value });
+		const status = await api.transfer({ id, amountUsd: value, appId });
 		if (status.state !== "processing")
 			clearRequestId("transfer", spaceId, ref);
 		result = status;
@@ -208,23 +212,25 @@ async function watch(id: string, value: number) {
 }
 
 async function payOnline(item: SpaceWalletFundingTier) {
-	let id = takeRequestId("checkout", spaceId, item.productKey);
+	const ref = appId ? `${item.productKey}:${appId}` : item.productKey;
+	let id = takeRequestId("checkout", spaceId, ref);
 	const previous = await api.confirmOrder(id).catch(() => null);
 	if (previous && (previous.settled || !previous.pending)) {
-		clearRequestId("checkout", spaceId, item.productKey);
-		id = takeRequestId("checkout", spaceId, item.productKey);
+		clearRequestId("checkout", spaceId, ref);
+		id = takeRequestId("checkout", spaceId, ref);
 	}
 	try {
 		const { checkout } = await api.createOrder({
 			id,
 			productKey: item.productKey,
 			returnPath: currentReturnPath(),
+			appId,
 		});
 		const url = checkout.checkoutUsable && checkout.checkoutUrl
 			? new URL(checkout.checkoutUrl)
 			: null;
 		if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
-			if (checkout.orderId) clearRequestId("checkout", spaceId, item.productKey);
+			if (checkout.orderId) clearRequestId("checkout", spaceId, ref);
 			throw new Error("Checkout unavailable");
 		}
 		window.location.assign(url.toString());
@@ -325,7 +331,7 @@ onMount(() => {
 						onclick={() => selectTier(item)}
 					>
 						<span class="font-mono text-[15px] font-medium tabular-nums text-text-primary">{money(item.amountUsd)}</span>
-						{#if signedIn && (coversBalance(item.amountUsd) || funding?.checkout)}
+						{#if signedIn && (coversBalance(item.amountUsd) || allowCheckout)}
 							<span class="text-[11px] text-text-tertiary">{coversBalance(item.amountUsd) ? m.wallet_fund_via_balance({}, { locale }) : m.wallet_fund_via_checkout({}, { locale })}</span>
 						{/if}
 					</button>

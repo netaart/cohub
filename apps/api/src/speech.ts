@@ -184,6 +184,7 @@ export async function speakTurn(input: {
             userId: input.userId,
             spaceId: input.spaceId,
             sessionId: input.sessionId,
+            turnId: (turn.sourceSessionId ?? turn.sessionId) === input.sessionId ? turn.id : null,
             taskRunId: segment.taskId,
             requestSource: input.requestSource,
             appId: input.appId ?? null,

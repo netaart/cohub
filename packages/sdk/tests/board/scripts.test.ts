@@ -80,3 +80,20 @@ test("JSON imports with type json and assets with type bytes, each within its li
   await assert.rejects(loadBoardScriptSources("main.js", { module: readers().module, asset: async () => new Uint8Array(32_000_001) }), /32 MB/);
   await assert.rejects(loadBoardScriptSources("main.js", { module: readers().module }), /cannot load assets/);
 });
+
+test("a shot scene sits in the animation camera's shot, only while there is one", () => {
+  const document = boardDocument({ items: { owner: { type: "shape", position: { x: 300, y: 300 }, script: { src: "main.js" } } } });
+  const caption = { type: "text", position: { x: 800, y: 820 }, props: { text: "1993" } };
+  const outputs = (shot: boolean) => new Map<string, BoardScriptOutput>([["owner", { patches: {}, world: {}, screen: { caption }, ...(shot ? { shot: true } : {}), hits: {}, listens: [], animated: false, version: 1 }]]);
+  const root = `${scriptTemporaryPrefix("owner")}~screen`;
+  const camera = { x: -100, y: 40, zoom: 2 };
+  const compose = (shot: boolean, screen: Parameters<typeof composeBoardScriptItems>[4]) => composeBoardScriptItems(document, buildBoardScene(document), outputs(shot), new Map(), screen).get(root);
+
+  const shown = compose(true, { ...camera, shot: { x: 200, y: 0, scale: 0.5 } });
+  assert.deepEqual(shown?.position, { x: 150, y: -20 });
+  assert.equal(shown?.scale, 0.25);
+  assert.equal(compose(true, { ...camera, shot: null }), undefined);
+  assert.ok(compose(true, { ...camera, shot: { x: 0, y: 0, scale: 1 }, hud: false }));
+  assert.equal(compose(false, { ...camera, shot: { x: 0, y: 0, scale: 1 }, hud: false }), undefined);
+  assert.ok(compose(false, camera));
+});

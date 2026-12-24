@@ -6,7 +6,7 @@ seoDescription: 安装 @neta-art/cohub-cli 并登录后，按 -s 或 COHUB_SPACE
 
 这页解决一件事：不打开网页，在终端把 Cohub 里的活干完——让 Chat 做事、往 Space 里传文件、发布 App、读 Board、生成媒体。下面依次是安装、登录、CLI 如何确定目标 Space、每个顶层命令组，以及最容易遇到的报错。完整示例见[在终端里驱动 Space 里的 AI Agent](/zh/guides/ai-agent-cli)。
 
-包名：`@neta-art/cohub-cli`（需要 Node.js 24 或更新版本）。
+包名：`@neta-art/cohub-cli`（需要 Node.js 22.21+（22.x）或 24+；在 24.x 上使用 HTTP(S) 代理需要 24.5+）。
 
 ## 安装
 
@@ -111,15 +111,17 @@ COHUB_SPACE_ID=<spaceId> cohub spaces get
 | `cohub auth` | 登录、打印令牌、刷新、退出 |
 | `cohub profile` | 查看公开资料、更新自己的资料、上传头像 |
 | `cohub me` | 跨所有 Space 的会话、账单、钱包流水与用量 |
-| `cohub spaces` | Space 本身、文件、会话与 Turn、成员、访问控制、邀请、Checkpoint、标签、屏幕、webhook、商业、钱包、用量 |
+| `cohub spaces` | Space 本身、文件、会话与 Turn、成员、访问控制、邀请、Checkpoint、标签、屏幕、渠道、webhook、商业、钱包、用量 |
 | `cohub labels` | 个人标签的列表、创建、重命名、删除、排序 |
 | `cohub prompt` | 在 Space 里发送或定时一条 prompt |
 | `cohub completion` | 完全自定义消息的原始 LLM 补全 |
 | `cohub decision` | 针对文本或图片的肯定否定、单选、打分问题 |
+| `cohub ask` | 在 Chat 里向人提问，查看或给出回答 |
 | `cohub run` | 在 Space 工作区执行 shell 命令 |
 | `cohub generate` | 生成图片、视频、音频、音乐与 3D |
 | `cohub models` | 列出 LLM 与多模态模型及价格 |
 | `cohub byok` | 接入并共享自己的模型订阅 |
+| `cohub connections` | 连接第三方账号与机器人（Discord、飞书 / Lark、QQ、微信）并运行其动作 |
 | `cohub apps` | 发布与管理 App、版本、域名、授权与 App Actions |
 | `cohub boards` | 读取、写入、播放、演示和导出 Board |
 | `cohub rooms` | 进入 App 的实时房间、收发事件、RTC 媒体 |
@@ -153,7 +155,7 @@ cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
 
 `--wait`（以及隐含 `--wait` 的 `--stream`）通过实时连接加 HTTP 校准等待 Turn 结束，遇到 `merged` 会自动跟到合并后的 Turn。`--timeout` 和 Ctrl-C 只停止本地等待，云端 Turn 继续跑，随时用 `spaces sessions turns wait` 接回来。加 `--abort-on-timeout` 才会在超时时停止 Turn；Ctrl-C 始终不会停它。不传 `--timeout` 就一直等到 Turn 结束。
 
-`cohub prompt` 其他常用参数：`-m/--model`、`-p/--provider`、`--harness`（`cohub`、`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`）、`--thinking-level`、`--context-window`、`--compact-first`、`--read-only`、`--steer`、`--image`、`--note`（只记录、不触发回复）、`--reply`（把结果发回发起它的 Chat）、`--env key=value` 和 `--label`。
+`cohub prompt` 其他常用参数：`-m/--model`、`-p/--provider`、`--harness`（`cohub`、`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`）、`--thinking-level`、`--context-window`、`--compact-first`、`--read-only`、`--steer`、`--image`、`--note`（只记录、不触发回复）、`--chat`（不带工具直接与模型对话；可配合 `--system-prompt <path>`、只对本轮生效的 `--system-message <text>`、`--temperature`、`--max-tokens` 和 `--cache-ttl`）、`--reply`（把结果发回发起它的 Chat）、`--env key=value` 和 `--label`。
 
 定时一次或周期执行：
 
@@ -164,9 +166,25 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 
 之后用 `cohub cron-jobs` 管理：`ls`、`get <id>`、`update <id>`、`toggle <id> on|off`、`runs <id>`、`delete <id>`。
 
+## 向人提问
+
+`cohub ask` 在 Chat 里向你提问，并在那里等你回答。问题格式与 `cohub decision` 相同（`noul`、`choice`、`score`，最多 10 个）；每个问题也都可以用自己的话回答。选择题可以为每个选项附说明（`details`），也可以允许多选（`multiple: true`）。
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+cohub ask ls --all
+cohub ask get <askId> --wait
+cohub ask answer <askId> go=cheaper --text go="draft quality is fine"
+cohub ask retry <askId>
+cohub ask cancel <askId>
+```
+
+问题发给用自己凭据提问的那个人，默认发在当前 Chat（另一个 Chat 用 `--session`）。在 Agent 的 Turn 里，`cohub ask` 会立即返回，Agent 结束这一轮，或先做不依赖回答的事；回答稍后作为一条后续消息到达，并再次运行 Agent。`--wait` 则原地等待回答（默认 60 秒，在 Turn 里用 `--timeout-ms` 最多等 30 分钟）；如果这个 Turn 随后正常完成，回答不会再作为后续消息发送。回答后未能继续的问题（发送者失去权限，或 Hook 拦下了暂存的消息）会留在列表里：`cohub ask retry` 重试，`cohub ask cancel` 放弃。问题默认保留 24 小时，可用 `--expires` 调整（最长 `7d`）；一个 Chat 最多同时有 20 个未回答的问题。只有被问的人能回答，在 Cohub 里或用 `cohub ask answer`；Agent 和 App 都不能代答。由频道消息发起的 Turn 不能提问。Prompt Hook 在发送前提问时，`cohub prompt` 会打印发出这条消息所需的 `cohub ask answer` 命令。`cohub spaces ask` 是同一个命令。
+
 ## 其他模型调用
 
-`cohub completion` 由你自己给出消息列表，拿原始 LLM 回复。支持 `-m/--model`、`-p/--provider`、`--system-prompt <path>`（Space 里的文件）、`--stream`、`--temperature`、`--max-tokens`、`--thinking-level`。
+`cohub completion` 由你自己给出消息列表，拿原始 LLM 回复。支持 `-m/--model`、`-p/--provider`、`--system-prompt <path>`（Space 里的文件）、`--stream`、`--temperature`、`--max-tokens`、`--thinking-level`、`--prompt-cache-key`、`--cache-ttl`。
 
 `cohub decision` 针对文本或图片回答结构化问题。问题写成内联 JSON 或 JSON 文件；本地图片先转 WebP 再上传。
 
@@ -187,9 +205,22 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub generate` 接受 `-m/--model`、可重复的 `--text <role>=<text>`、`--image/--video/--audio/--3d`、可重复的 `--param key=value`、`--parameters <json>`、`-o/--output`、`--inline`、`--async`、`--json`。本地输入文件默认上传成一个不公开的 URL，加 `--inline` 则留在任务内部。先用 `cohub models ls --model-type multimodal` 找模型，再用 `cohub models show <model>` 看它的文本输入角色。
 
-`cohub models ls` 展示每个 LLM 的百万 token 价格，并隐藏标记为 `hidden` 的模型；`--model-type multimodal` 按 `image`、`video`、`audio`、`3d` 分类列出生成模型，`--json` 返回原始 `pricing`；`--model-type decision` 列出 `cohub decision` 可用的模型并标注默认模型。
+`cohub models ls` 展示每个 LLM 的百万 token 价格，并隐藏标记为 `hidden` 的模型；`--model-type multimodal` 按 `image`、`video`、`audio`、`3d` 分类列出生成模型，`--json` 返回原始 `pricing`；`--model-type decision` 列出 `cohub decision` 可用的模型并标注默认模型。`models ls` 与 `models show` 未登录也能使用，此时列出平台公开目录。
 
 `cohub byok` 用设备码接入你自己的订阅并支持共享；`cohub byok list`、`show <name>`、`share`、`unshare`、`leave`、`rm` 负责日常管理。凭证与共享规则见 [BYOK](/zh/docs/account/byok)。
+
+`cohub connections` 有三种连接方式：在浏览器中连接第三方账号（`connect discord`）；用你自己的应用或机器人的凭证连接（`connect feishu`、`feishu_bot`、`discord_bot` 或 `qq_bot`，例如 `connect feishu_bot --field appId=cli_…`；Secret 以不回显方式读取或从 stdin 读入，不能用 `--field` 传）；扫码连接（`connect wechat` 打印扫码页链接并等待扫码，微信要求校验时会提示输入手机上显示的验证码）。此外可以列出连接和各连接器的动作，每个动作一行（`ls`、`actions <connector>`），查看某个动作的输入参数（`actions <connector> <action>`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`；仍被某个 Space 用作渠道的连接，需先在该 Space 中移除渠道）。飞书按能力授权：`connect feishu --connection <id> --access docs:write calendar:read` 为已有连接追加授权（`actions feishu` 列出全部能力）；应用尚未开通所需权限时，连接会以 `connection_scopes_not_enabled` 停下并列出缺少的权限。Agent 也用这些命令代你使用已连接的账号。机器人与微信连接可以通过下文的 `cohub spaces channels` 添加为 Space 的渠道。
+
+```bash
+cohub connections connect slack_bot
+cohub connections connect github
+cohub connections connect telegram_bot < token.txt
+cohub connections connect dingtalk_bot --field clientId=dingxxxxxxxx < secret.txt
+cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
+cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
+```
+
+需要传入文件的动作（`actions` 中标为 `takes --file`）从 `--file <path>` 读取文件；返回文件的动作（标为 `saves to --output`）把文件写到 `--output <path>`：可以是新文件，也可以是目录（以 `/` 结尾或已存在），此时沿用原文件名；不会覆盖已有文件。文件上限 50 MB。飞书 · 我的身份（`feishu`）可以查找联系人，读取和搜索你的单聊与群聊消息、以你的身份发送和回复消息，搜索、读取和编辑云文档（Markdown、单个块、评论）、多维表格与电子表格，上传和下载云空间文件，创建和移动知识库页面，管理日程与任务，读取妙记文字记录，并为文档和日历订阅事件；飞书 · 机器人（`feishu_bot`）可以获取、编辑和撤回消息，添加表情回复，列出群成员，发送和下载文件；Discord 机器人（`discord_bot`）可以列出消息和频道，添加表情回复，编辑和删除消息，创建子区，发送和下载文件。完整列表及各连接器的事件以 `cohub connections actions <connector>` 为准。
 
 ## 文件
 
@@ -232,7 +263,11 @@ cohub -s <spaceId> spaces sessions ls --json
 cohub -s <spaceId> spaces sessions create "Planning"
 cohub -s <spaceId> spaces checkpoints create "Before refactor"
 cohub -s <spaceId> spaces checkpoints ls
+cohub -s <spaceId> spaces sessions approvals ls <sessionId>
+cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept
 ```
+
+`sessions approvals` 列出 [本地 Harness](/zh/docs/workspace/local-runtime) 在某个 Chat 里等待批准的请求，并用 `accept`、`accept_for_session` 或 `decline` 作出决定，与输入框上方的卡片相同。作出决定需要该 Chat 的完全访问权限。
 
 邀请与访问控制：
 
@@ -248,6 +283,21 @@ cohub spaces config <spaceId> --guest-app welcome
 链接有效期 1–30 天，加 `--never-expires` 则长期有效；host 链接必须设有效期。`invites ls` 只列有效链接，`--all` 会带上已撤销、已用完和已过期的记录。`access set` 只改传入的选项。`config --guest-app` 指定一个已发布的公开 App，作为无权限访客（包括通过邀请链接进入的访客）看到的页面；传 `none` 恢复默认页。
 
 角色用 `spaces members ls`、`spaces members update <userId> <role>`、`spaces members remove <userId>` 管理，角色为 `host`、`builder`、`guest`。`spaces labels` 给 Space、Chat 等资源挂标签；`cohub labels` 管理你的个人标签。
+
+渠道，即把外部平台的消息接入 Space、为其创建 Chat 的机器人与账号：
+
+```bash
+cohub -s <spaceId> spaces channels ls
+cohub -s <spaceId> spaces channels bind github --repo owner/project --action get_pull_request
+cohub -s <spaceId> spaces channels bind feishu_bot
+cohub -s <spaceId> spaces channels bind feishu_bot --chat oc_1a2b3c
+cohub -s <spaceId> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+cohub -s <spaceId> spaces channels set feishu_bot --action send_message reply_message
+cohub -s <spaceId> spaces channels run feishu_bot reply_message --input '{"messageId":"om_x","text":"On it"}'
+cohub -s <spaceId> spaces channels unbind feishu_bot
+```
+
+`<connection>` 是 `cohub connections ls` 中你自己的连接：写连接 ID，同类连接器只有一个连接时也可以写连接器名称。`bind` 把它添加为 Space 的渠道，默认应答全部外部会话（群聊、单聊等），加 `--chat <id...>` 则只应答指定的外部会话，因此一个连接可以服务多个 Space。`set` 修改应答范围（`--chat`、`--all-chats`）、合并配置字段（`--config <json>`，传 `null` 清空），并替换 Space 可以对机器人运行的动作（`--action <name...>`、`--no-actions`）。`run` 以连接所有者的身份运行一个已允许的动作并输出 JSON 结果，与 `cohub connections run` 一样支持 `--file` 和 `--output`；`unbind`（别名 `rm`）移除渠道。只有连接的所有者才能绑定它或修改它的应答范围与动作。详见 [外部消息渠道](/zh/docs/collaborate/channels)。
 
 ## Apps
 
@@ -326,9 +376,11 @@ cohub spaces displays record start
 cohub desktop open app://alice/studio/launch
 cohub desktop open <appId|url|username/space/app> --as overlay
 cohub desktop open <app-or-file> --call selection.get
+cohub desktop open <app> --call picker.choose --reply
+cohub desktop get <commandId> --wait
 ```
 
-命令只会到达发起当前工作的那个前端实例（由请求 provenance 决定），不提供 DOM 访问或脚本执行。
+命令只会到达发起当前工作的那个前端实例（由请求 provenance 决定），不提供 DOM 访问或脚本执行。App 需要等人操作时用 `--reply`：在 Agent 的 Turn 里命令会立即返回，结果（或超过 `--timeout-ms` 后的超时）作为一条后续消息回到 Chat。`cohub desktop get` 查看命令的结果。目标用 `app://` 或 `file://` 写明。
 
 `cohub runtime up` 把本地目录绑定到一个 Space，让它的文件和本地 Harness 由这台机器提供（详见 [本地 Runtime](/zh/docs/workspace/local-runtime)）：
 
@@ -357,7 +409,7 @@ cohub me sessions --limit 20
 cohub me billing
 ```
 
-`search` 搜 Space、Chat（标题或聊天内容）和标签条目；`--types chat,space,label` 限定类型，`--space-id` 限定单个 Space。`tasks ls` 支持 `--cron-job`、`--space`、`--session`、`--type`、`--status`（详见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)）。`inbox` 存放留给稍后读的通知；`notifications prefs` 按通知类型（`mention`、`turn.finished`）设置渠道（`inbox`、`push`、`email`），详见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)。
+`search` 搜 Space、Chat（标题或聊天内容）和标签条目；`--types chat,space,label` 限定类型，`--space-id` 限定单个 Space。`tasks ls` 支持 `--cron-job`、`--space`、`--session`、`--type`、`--status`（详见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)）。`inbox` 存放留给稍后读的通知；`notifications prefs` 按通知类型（`mention`、`turn.finished`、`input.requested`）设置渠道（`inbox`、`push`、`email`），详见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)。
 
 `cohub me` 汇总跨 Space 的账号数据：`sessions`、`billing`、`billing-activity`、`activity --days 7`。`cohub profile get <username>`、`cohub profile update`、`cohub profile avatar <path>` 管理公开资料。`cohub referrals ls` 和 `cohub referrals rotate` 管理邀请链接（详见 [个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)）。`cohub references query <turn:|session:|space:|checkpoint:...>` 查看 fork、提及、工具调用和文件访问关系。
 
@@ -405,6 +457,7 @@ cohub -s <spaceId> spaces sessions ls --json
 - [Chats](/zh/docs/workspace/chats) —— Session、Turn 与 prompt 如何执行
 - [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 工作区、上传与 Checkpoint
 - [Saves](/zh/docs/workspace/saves) —— 用 Checkpoint 发布 Space 配置
+- [外部消息渠道](/zh/docs/collaborate/channels) —— 接入机器人并把它添加为 Space 的渠道
 - [Apps](/zh/docs/create/apps) —— 发布产物是什么，访客如何打开
 - [SDK](/zh/docs/developers/sdk) —— 在 TypeScript 里调用同一套 API
 - [BYOK](/zh/docs/account/byok) —— 接入自己的模型订阅

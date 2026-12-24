@@ -4,10 +4,12 @@ import {
 	normalizeCohubRuntimeEnv,
 } from "@cohub/protocol";
 import type { DeviceFolderListing } from "@cohub/protocol/host-bridge";
+import { SPACE_ENV_SECRET_MIN_LENGTH } from "@cohub/protocol/sandbox";
 import {
-	type Channel,
 	type ChannelConfig,
+	type Connection,
 	type CreateSpaceModInput,
+	connectionTitle,
 	type DiscordChannelConfig,
 	HttpError,
 	type SpaceChannelBindingInput,
@@ -29,6 +31,21 @@ import {
 	reportDeviceConnectIssue,
 	startDeviceRuntime,
 } from "#lib/device-runtime.svelte.ts";
+import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
+import { CONNECTIONS_HREF } from "#lib/features/connections/connection-status.ts";
+import { connectionName } from "#lib/features/connections/connector-copy.ts";
+import ChatScopePicker from "#lib/features/space-settings/ChatScopePicker.svelte";
+import EnvKindSelect from "#lib/features/space-settings/EnvKindSelect.svelte";
+import { channelProblemText } from "#lib/features/space-settings/space-channel-copy.ts";
+import {
+	type ChannelOffer,
+	channelOffers,
+	channelProblem,
+	readScope,
+	type ScopeDraft,
+	type ScopeProblem,
+	scopeDraft,
+} from "#lib/features/space-settings/space-channels.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -46,7 +63,7 @@ import { cacheSpaceRecordSoon } from "#lib/stores/space-record-cache.ts";
 const currentPath = $derived(page.url.pathname);
 const currentSearch = $derived(page.url.search);
 
-let channels = $state<Channel[]>([]);
+let channels = $state<ChannelOffer[]>([]);
 let isLoading = $state(true);
 let isSubmitting = $state(false);
 let loadError = $state("");
@@ -58,6 +75,8 @@ let description = $state("");
 let selectedChannelIds = $state<string[]>([]);
 let extraEnv = $state<SpaceEnvInput[]>([]);
 let channelConfigById = $state<Record<string, ChannelConfig>>({});
+let channelScopeById = $state<Record<string, ScopeDraft>>({});
+let channelScopeProblemById = $state<Record<string, ScopeProblem>>({});
 const initialCheckpointId =
 	page.url.searchParams.get("checkpointId")?.trim() ?? "";
 let selectedBootstrapType = $state<"blank" | "git_repo" | "checkpoint">(
@@ -117,8 +136,8 @@ let modName = $state("");
 let modMountSlug = $state("");
 let modError = $state("");
 
-const getDefaultChannelConfig = (channel: Channel): ChannelConfig => {
-	if (channel.provider === "discord") {
+const getDefaultChannelConfig = (connection: Connection): ChannelConfig => {
+	if (connection.connector === "discord_bot") {
 		return {
 			inbound: { requireMentionInGuild: false },
 			outbound: { showThinking: true, showToolCalls: true },
@@ -134,14 +153,20 @@ async function loadPage() {
 	loadError = "";
 
 	try {
-		const [channelsData, supported] = await Promise.all([
-			sdk.channels.list(),
+		const [owned, supported] = await Promise.all([
+			sdk.connections.list(),
 			deviceRuntimeSupported(),
 		]);
 		deviceSupported = supported;
-		channels = channelsData;
+		channels = channelOffers(owned.connections, []);
 		channelConfigById = Object.fromEntries(
-			channelsData.map((ch) => [ch.id, getDefaultChannelConfig(ch)]),
+			channels.map(({ connection }) => [
+				connection.id,
+				getDefaultChannelConfig(connection),
+			]),
+		);
+		channelScopeById = Object.fromEntries(
+			channels.map(({ connection }) => [connection.id, scopeDraft(null)]),
 		);
 	} catch (error) {
 		loadError =
@@ -166,7 +191,7 @@ function toggleChannel(channelId: string, checked: boolean) {
 }
 
 function addEnvRow() {
-	extraEnv = [...extraEnv, { name: "", value: "" }];
+	extraEnv = [...extraEnv, { name: "", value: "", secret: true }];
 }
 
 function removeEnvRow(index: number) {
@@ -182,6 +207,12 @@ function updateEnvName(index: number, value: string) {
 function updateEnvValue(index: number, value: string) {
 	extraEnv = extraEnv.map((item, idx) =>
 		idx === index ? { ...item, value: value } : item,
+	);
+}
+
+function updateEnvSecret(index: number, secret: boolean) {
+	extraEnv = extraEnv.map((item, idx) =>
+		idx === index ? { ...item, secret } : item,
 	);
 }
 
@@ -269,15 +300,35 @@ async function handleSubmit(event: SubmitEvent) {
 	isSubmitting = true;
 
 	try {
-		const channelBindings: SpaceChannelBindingInput[] = selectedChannelIds.map(
-			(channelId) => ({
-				channelId,
-				config: channelConfigById[channelId] ?? null,
-			}),
-		);
+		const channelBindings: SpaceChannelBindingInput[] = [];
+		const scopeProblems: Record<string, ScopeProblem> = {};
+		for (const connectionId of selectedChannelIds) {
+			const scope = readScope(
+				channelScopeById[connectionId] ?? scopeDraft(null),
+			);
+			if (!scope.ok) {
+				scopeProblems[connectionId] = scope.problem;
+				continue;
+			}
+			channelBindings.push({
+				connectionId,
+				config: channelConfigById[connectionId] ?? null,
+				scope: scope.scope,
+			});
+		}
+		channelScopeProblemById = scopeProblems;
+		if (Object.keys(scopeProblems).length > 0) return;
 		const normalizedExtraEnv: SpaceEnvInput[] = extraEnv
-			.map((item) => ({ name: item.name.trim(), value: item.value }))
+			.map((item) => ({ ...item, name: item.name.trim() }))
 			.filter((item) => item.name.length > 0);
+		const shortSecret = normalizedExtraEnv.find(
+			(item) =>
+				item.secret && item.value.trim().length < SPACE_ENV_SECRET_MIN_LENGTH,
+		);
+		if (shortSecret) {
+			submitError = `${shortSecret.name}: ${m.space_env_secret_short({ count: SPACE_ENV_SECRET_MIN_LENGTH }, { locale })}`;
+			return;
+		}
 
 		const onDevice = placement === "device";
 		const bootstrapSource =
@@ -332,7 +383,10 @@ async function handleSubmit(event: SubmitEvent) {
 		await goto(buildSpaceLandingRoute(result.space.id));
 	} catch (error) {
 		if (billingConversion.handleHttpError(error)) return;
-		if (error instanceof HttpError) {
+		const problem = channelProblem(error);
+		if (problem.kind !== "unknown" && problem.kind !== "forbidden") {
+			submitError = channelProblemText(problem, "", locale);
+		} else if (error instanceof HttpError) {
 			submitError = error.message;
 		} else {
 			submitError =
@@ -539,7 +593,7 @@ async function handleSubmit(event: SubmitEvent) {
         <div class="border border-border-subtle rounded-md bg-bg-surface p-4 space-y-3">
           <div>
             <div class="text-[10px] uppercase tracking-wider text-text-placeholder font-medium">{m.space_new_env_vars({}, { locale })}</div>
-            <p class="text-[13px] text-text-tertiary mt-1">Optional env vars injected into the space environment.</p>
+            <p class="text-[13px] text-text-tertiary mt-1">{m.space_available_to_process({}, { locale })}</p>
           </div>
 
           {#if extraEnv.length === 0}
@@ -562,6 +616,7 @@ async function handleSubmit(event: SubmitEvent) {
                     oninput={(event) => updateEnvValue(index, (event.currentTarget as HTMLInputElement).value)}
                     class="flex-1 px-3 py-[6px] rounded-[5px] bg-bg-input border border-border-subtle text-[13px] text-text-primary placeholder:text-text-placeholder focus:border-brand/40 focus:outline-none font-mono transition-colors"
                   />
+                  <EnvKindSelect class="h-8" name={envItem.name.trim()} secret={envItem.secret === true} onchange={(secret) => updateEnvSecret(index, secret)} />
                   <button type="button" class="w-full sm:w-auto px-3 py-[6px] rounded-[5px] bg-bg-input border border-border-subtle text-[12px] text-text-tertiary hover:text-error-soft hover:border-error-soft/20 transition-colors" onclick={() => removeEnvRow(index)}>
                     Remove
                   </button>
@@ -578,46 +633,51 @@ async function handleSubmit(event: SubmitEvent) {
 
         <div class="border border-border-subtle rounded-md bg-bg-surface p-4 space-y-3">
           <div>
-            <div class="text-[10px] uppercase tracking-wider text-text-placeholder font-medium">Channels</div>
-            <p class="text-[13px] text-text-tertiary mt-1">Optional channels to bind to this space.</p>
+            <div class="text-[10px] uppercase tracking-wider text-text-placeholder font-medium">{m.space_section_channels({}, { locale })}</div>
+            <p class="text-[13px] text-text-tertiary mt-1">{m.space_channels_desc({}, { locale })}</p>
           </div>
 
           {#if channels.length === 0}
-            <div class="text-[13px] text-text-placeholder py-1">{m.space_new_no_channels({}, { locale })}</div>
+            <a href={CONNECTIONS_HREF} target="_blank" rel="noopener" class="inline-flex min-h-8 items-center text-[13px] text-text-secondary underline underline-offset-2 hover:text-text-primary">{m.space_channel_connect({}, { locale })}</a>
           {:else}
             <div class="space-y-2">
-              {#each channels as channel (channel.id)}
+              {#each channels as { connection, ready } (connection.id)}
+                {@const selected = selectedChannelIds.includes(connection.id)}
                 <div class="block rounded-[6px] border border-border-subtle bg-bg-code p-3 transition-colors hover:border-border-primary">
                   <div class="flex items-start gap-3">
                     <input
+                      id="new-channel-{connection.id}"
                       type="checkbox"
-                      checked={selectedChannelIds.includes(channel.id)}
-                      onchange={(event) => toggleChannel(channel.id, (event.currentTarget as HTMLInputElement).checked)}
-                      class="mt-0.5 shrink-0"
+                      checked={selected}
+                      disabled={!ready}
+                      onchange={(event) => toggleChannel(connection.id, (event.currentTarget as HTMLInputElement).checked)}
+                      class="mt-1.5 shrink-0 disabled:opacity-50"
                     />
                     <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-[13px] font-medium text-text-primary truncate">{channel.name}</span>
-                        <span class="text-[10px] uppercase tracking-wider text-text-tertiary shrink-0">{channel.provider}</span>
-                      </div>
+                      <label for="new-channel-{connection.id}" class="flex items-center gap-2 min-w-0">
+                        <ConnectionAvatar connector={connection.connector} name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.id} ring="ring-bg-code" />
+                        <span class="text-[13px] font-medium text-text-primary truncate">{connectionTitle(connection)}</span>
+                        <span class="text-[12px] text-text-tertiary shrink-0">{connectionName(connection, locale)}</span>
+                        {#if !ready}<span class="tag shrink-0 whitespace-nowrap" data-tone="warning">{m.connections_status_needs_reauth({}, { locale })}</span>{/if}
+                      </label>
 
-                      {#if selectedChannelIds.includes(channel.id)}
+                      {#if selected}
                         <div class="mt-3">
                           <ChannelModelPicker
-                            model={channelConfigById[channel.id]?.model ?? null}
-                            onSelect={(model) => setChannelModel(channel.id, model)}
+                            model={channelConfigById[connection.id]?.model ?? null}
+                            onSelect={(model) => setChannelModel(connection.id, model)}
                           />
                         </div>
                       {/if}
 
-                      {#if selectedChannelIds.includes(channel.id) && channel.provider === "discord"}
-                        {@const config = (channelConfigById[channel.id] ?? {}) as DiscordChannelConfig}
+                      {#if selected && connection.connector === "discord_bot"}
+                        {@const config = (channelConfigById[connection.id] ?? {}) as DiscordChannelConfig}
                         <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-border-subtle pt-3">
                           <label class="flex items-center gap-2 text-[12px] text-text-secondary">
                             <input
                               type="checkbox"
                               checked={config.inbound?.requireMentionInGuild ?? false}
-                              onchange={(event) => updateDiscordConfig(channel.id, (current) => ({
+                              onchange={(event) => updateDiscordConfig(connection.id, (current) => ({
                                 ...current,
                                 inbound: {
                                   ...(current.inbound ?? {}),
@@ -625,13 +685,13 @@ async function handleSubmit(event: SubmitEvent) {
                                 },
                               }))}
                             />
-                            Require mention in guild
+                            {m.space_require_discord_mention({}, { locale })}
                           </label>
                           <label class="flex items-center gap-2 text-[12px] text-text-secondary">
                             <input
                               type="checkbox"
                               checked={config.outbound?.showThinking ?? true}
-                              onchange={(event) => updateDiscordConfig(channel.id, (current) => ({
+                              onchange={(event) => updateDiscordConfig(connection.id, (current) => ({
                                 ...current,
                                 outbound: {
                                   ...(current.outbound ?? {}),
@@ -639,8 +699,14 @@ async function handleSubmit(event: SubmitEvent) {
                                 },
                               }))}
                             />
-                            Show thinking
+                            {m.space_channel_show_thinking({}, { locale })}
                           </label>
+                        </div>
+                      {/if}
+
+                      {#if selected && channelScopeById[connection.id]}
+                        <div class="mt-3 border-t border-border-subtle pt-3">
+                          <ChatScopePicker id="new-channel-{connection.id}" connectionId={connection.id} spaceId="" bind:scope={channelScopeById[connection.id]} problem={channelScopeProblemById[connection.id] ?? null} {locale} />
                         </div>
                       {/if}
                     </div>

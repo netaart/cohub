@@ -6,7 +6,7 @@ seoDescription: Install @neta-art/cohub-cli, sign in with cohub auth login, set 
 
 This page is for running Cohub work from a terminal instead of the web app: asking a Chat to do something, moving files in and out of a Space, publishing an App, reading a Board, or generating media. It covers installation, sign-in, how the CLI decides which Space a command acts on, every top-level command group, and the errors you are most likely to hit. For a worked example, see [drive an AI agent in a Space from your terminal](/guides/ai-agent-cli).
 
-Package: `@neta-art/cohub-cli` (Node.js 24 or newer).
+Package: `@neta-art/cohub-cli` (Node.js 22.21+ (22.x) or 24+; 24.5+ on 24.x when using an HTTP(S) proxy).
 
 ## Install
 
@@ -111,15 +111,17 @@ Every top-level command from `cohub --help`:
 | `cohub auth` | Sign in, print a token, refresh, sign out |
 | `cohub profile` | Read a public profile, update yours, upload an avatar |
 | `cohub me` | Sessions, billing, wallet activity and usage across all your Spaces |
-| `cohub spaces` | Spaces, files, sessions and turns, members, access, invites, checkpoints, labels, displays, webhooks, commerce, wallet, usage |
+| `cohub spaces` | Spaces, files, sessions and turns, members, access, invites, checkpoints, labels, displays, channels, webhooks, commerce, wallet, usage |
 | `cohub labels` | Personal labels: list, create, rename, delete, reorder |
 | `cohub prompt` | Send or schedule a prompt in a Space |
 | `cohub completion` | Raw LLM completion with full message control |
 | `cohub decision` | Yes/no, choice and score questions about text or images |
+| `cohub ask` | Ask a person in a Chat and read or give the answer |
 | `cohub run` | Run a shell command in the Space workspace |
 | `cohub generate` | Generate images, video, audio, music and 3D |
 | `cohub models` | List LLM and multimodal models and their prices |
 | `cohub byok` | Connect and share your own model subscription |
+| `cohub connections` | Connect third-party accounts and bots (Discord, Feishu / Lark, QQ, WeChat) and run their actions |
 | `cohub apps` | Publish and manage Apps, versions, domains, grants and App Actions |
 | `cohub boards` | Read, write, animate, present and export Boards |
 | `cohub rooms` | Join an App's realtime room, read and publish events, RTC media |
@@ -153,7 +155,7 @@ cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
 
 `--wait` (and `--stream`, which implies it) listens on the realtime connection with HTTP reconciliation until the Turn settles, following `merged` turns automatically. `--timeout` and Ctrl-C only stop waiting; the cloud Turn keeps running, and `spaces sessions turns wait` re-attaches. Add `--abort-on-timeout` to stop the Turn at the timeout; Ctrl-C never stops it. Without `--timeout` it waits until the Turn settles.
 
-Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
+Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--chat` (talk to the model without tools; with `--system-prompt <path>`, `--system-message <text>` for this turn only, `--temperature`, `--max-tokens` and `--cache-ttl`), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
 
 Schedule one run or a repeat:
 
@@ -164,9 +166,25 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 
 `cohub cron-jobs` then manages those schedules: `ls`, `get <id>`, `update <id>`, `toggle <id> on|off`, `runs <id>`, `delete <id>`.
 
+## Ask a person
+
+`cohub ask` puts questions to you in a Chat and waits for your answer there. Questions use the `cohub decision` shape (`noul`, `choice`, `score`; at most 10); any question can also be answered in your own words. Choice questions may describe each option (`details`) and take several picks (`multiple: true`).
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+cohub ask ls --all
+cohub ask get <askId> --wait
+cohub ask answer <askId> go=cheaper --text go="draft quality is fine"
+cohub ask retry <askId>
+cohub ask cancel <askId>
+```
+
+The question goes to the person whose credentials ask it and targets the current Chat (`--session` for another). Inside an Agent's Turn, `cohub ask` returns at once and the Agent ends its Turn or does work that does not depend on the answer; the answer arrives later as a follow-up message that runs it again. `--wait` waits for the answer instead (60 seconds by default, `--timeout-ms` up to 30 minutes inside a Turn); if that Turn then completes, the answer is not sent again. If an answer cannot continue (the sender lost access, or a hook blocked the held message), the question stays listed: `cohub ask retry` tries again and `cohub ask cancel` lets it go. Questions stay open 24 hours unless `--expires` says otherwise (up to `7d`), and a Chat holds at most 20 open questions. Only the person asked can answer, in Cohub or with `cohub ask answer`; Agents and Apps cannot. A Turn started by a channel message cannot ask. When a prompt hook asks before sending, `cohub prompt` prints the `cohub ask answer` command that sends the message. `cohub spaces ask` is the same command.
+
 ## Other model calls
 
-`cohub completion` sends your own message list and returns a raw LLM response. It accepts `-m/--model`, `-p/--provider`, `--system-prompt <path>` (a Space file), `--stream`, `--temperature`, `--max-tokens` and `--thinking-level`.
+`cohub completion` sends your own message list and returns a raw LLM response. It accepts `-m/--model`, `-p/--provider`, `--system-prompt <path>` (a Space file), `--stream`, `--temperature`, `--max-tokens`, `--thinking-level`, `--prompt-cache-key` and `--cache-ttl`.
 
 `cohub decision` answers structured questions about text or images. Questions are inline JSON or a JSON file; local images are uploaded as WebP first.
 
@@ -187,9 +205,22 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub generate` takes `-m/--model`, repeatable `--text <role>=<text>`, `--image/--video/--audio/--3d`, repeatable `--param key=value`, `--parameters <json>`, `-o/--output`, `--inline`, `--async` and `--json`. Local input files are uploaded to an unlisted public URL unless you pass `--inline`. Use `cohub models ls --model-type multimodal` to find a model and `cohub models show <model>` for its text input roles.
 
-`cohub models ls` prints each LLM's per-million-token price and hides hidden models; `--model-type multimodal` lists generation models by category (`image`, `video`, `audio`, `3d`), with `--json` for the raw `pricing` object; `--model-type decision` lists the models `cohub decision` accepts and marks the default.
+`cohub models ls` prints each LLM's per-million-token price and hides hidden models; `--model-type multimodal` lists generation models by category (`image`, `video`, `audio`, `3d`), with `--json` for the raw `pricing` object; `--model-type decision` lists the models `cohub decision` accepts and marks the default. `models ls` and `models show` work signed out and then list the public platform catalog.
 
 `cohub byok` connects your own subscription with a device code and shares it with others; `cohub byok list`, `show <name>`, `share`, `unshare`, `leave` and `rm` manage it. See [BYOK](/docs/account/byok) for the credential and sharing model.
+
+`cohub connections` connects a third-party account in your browser (`connect discord`), with your own app's or bot's credentials (`connect feishu`, `feishu_bot`, `discord_bot` or `qq_bot`, for example `connect feishu_bot --field appId=cli_…`; secrets are read without echo or from stdin, never from `--field`), or by scanning a QR code (`connect wechat` prints a link to the scan page, waits for the scan and asks for the code WeChat shows on the phone when one is required). It lists connections and each connector's actions, one line each (`ls`, `actions <connector>`), shows one action's input (`actions <connector> <action>`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`; a connection that a Space still uses as a channel must be removed from that Space first). Feishu grants by capability: `connect feishu --connection <id> --access docs:write calendar:read` adds access to an existing connection (`actions feishu` lists the capabilities), and connecting stops with `connection_scopes_not_enabled` and the missing scopes when the app has not turned them on yet. Agents use the same commands to act with your connected accounts. A bot or WeChat connection becomes a Space channel with `cohub spaces channels`, below.
+
+```bash
+cohub connections connect slack_bot
+cohub connections connect github
+cohub connections connect telegram_bot < token.txt
+cohub connections connect dingtalk_bot --field clientId=dingxxxxxxxx < secret.txt
+cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
+cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
+```
+
+An action that takes a file (`takes --file` in `actions`) reads it from `--file <path>`; one that returns a file (`saves to --output`) writes it to `--output <path>`: a new file, or a directory (ending with `/` or already there) to keep its name; an existing file is never overwritten. Files are capped at 50 MB. Feishu · As you (`feishu`) finds people, reads and searches your one-to-one and group messages and sends or replies as you, searches, reads and edits docs (Markdown, single blocks, comments), Bases and sheets, uploads and downloads Drive files, creates and moves wiki pages, manages calendar events and tasks, reads Minutes transcripts, and subscribes documents and calendars to events; Feishu · Bot (`feishu_bot`) gets, edits and recalls messages, reacts, lists chat members, and sends and downloads files; Discord Bot (`discord_bot`) lists messages and channels, reacts, edits and deletes messages, starts threads, and sends and downloads files. `cohub connections actions <connector>` is the full list, with each connector's events.
 
 ## Files
 
@@ -232,7 +263,11 @@ cohub -s <spaceId> spaces sessions ls --json
 cohub -s <spaceId> spaces sessions create "Planning"
 cohub -s <spaceId> spaces checkpoints create "Before refactor"
 cohub -s <spaceId> spaces checkpoints ls
+cohub -s <spaceId> spaces sessions approvals ls <sessionId>
+cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept
 ```
+
+`sessions approvals` lists what a [local Harness](/docs/workspace/local-runtime) waits on in a Chat and decides it with `accept`, `accept_for_session` or `decline`, like the card in the composer. Deciding needs full access to the Chat.
 
 Invites and access:
 
@@ -248,6 +283,21 @@ cohub spaces config <spaceId> --guest-app welcome
 Links last 1–30 days, or never expire with `--never-expires`; host links always expire. `invites ls` shows active links, and `--all` adds revoked, used-up and expired ones. `access set` only changes the options you pass. `config --guest-app` names a published public App that visitors without access see, including on invite links; `none` restores the default page.
 
 `spaces members ls`, `spaces members update <userId> <role>` and `spaces members remove <userId>` manage roles (`host`, `builder`, `guest`). `spaces labels` attaches labels to Spaces, Chats and other resources; `cohub labels` manages your personal labels.
+
+Channels — bots and accounts whose chats open Chats in the Space:
+
+```bash
+cohub -s <spaceId> spaces channels ls
+cohub -s <spaceId> spaces channels bind github --repo owner/project --action get_pull_request
+cohub -s <spaceId> spaces channels bind feishu_bot
+cohub -s <spaceId> spaces channels bind feishu_bot --chat oc_1a2b3c
+cohub -s <spaceId> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+cohub -s <spaceId> spaces channels set feishu_bot --action send_message reply_message
+cohub -s <spaceId> spaces channels run feishu_bot reply_message --input '{"messageId":"om_x","text":"On it"}'
+cohub -s <spaceId> spaces channels unbind feishu_bot
+```
+
+`<connection>` is one of your connections from `cohub connections ls`: its id, or the connector name when there is only one of it. `bind` makes it a channel of the Space, for every chat or only the ones named with `--chat <id...>`, so one connection can serve several Spaces. `set` changes the chats (`--chat`, `--all-chats`), merges config keys (`--config <json>`, or `null` to clear) and replaces the actions the Space may run on the bot (`--action <name...>`, `--no-actions`). `run` runs an allowed action as the connection's owner and prints its JSON result, taking `--file` and `--output` like `cohub connections run`; `unbind` (alias `rm`) removes the channel. Only the connection's owner can bind it or change its chats and actions. See [Channels](/docs/collaborate/channels).
 
 ## Apps
 
@@ -326,9 +376,11 @@ Coordinates are pixels of your latest `capture`. Where a display has an element 
 cohub desktop open app://alice/studio/launch
 cohub desktop open <appId|url|username/space/app> --as overlay
 cohub desktop open <app-or-file> --call selection.get
+cohub desktop open <app> --call picker.choose --reply
+cohub desktop get <commandId> --wait
 ```
 
-Commands reach only the frontend instance that originated the work, resolved from request provenance; there is no DOM access or script evaluation.
+Commands reach only the frontend instance that originated the work, resolved from request provenance; there is no DOM access or script evaluation. Use `--reply` when the App waits on a person: inside an Agent's Turn the command returns at once, and the outcome, or a timeout after `--timeout-ms`, arrives in the Chat as a follow-up message. `cohub desktop get` reads a command's outcome. Name targets with `app://` or `file://`.
 
 `cohub runtime up` binds a local folder to a Space so its files and local harnesses are served from this machine (see [Local Runtime](/docs/workspace/local-runtime)):
 
@@ -357,7 +409,7 @@ cohub me sessions --limit 20
 cohub me billing
 ```
 
-`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status` (see [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules)). `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`) per channel (`inbox`, `push`, `email`) — see [Inbox & Notifications](/docs/account/inbox-and-notifications).
+`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status` (see [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules)). `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`, `input.requested`) per channel (`inbox`, `push`, `email`) — see [Inbox & Notifications](/docs/account/inbox-and-notifications).
 
 `cohub me` covers account-level data across Spaces: `sessions`, `billing`, `billing-activity` and `activity --days 7`. `cohub profile get <username>`, `cohub profile update` and `cohub profile avatar <path>` handle your public profile. `cohub referrals ls` and `cohub referrals rotate` handle your referral link (see [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)). `cohub references query <turn:|session:|space:|checkpoint:...>` inspects forks, mentions, tool calls and file access.
 
@@ -405,6 +457,7 @@ Use `--json` whenever a script or Agent chains commands; human-readable output i
 - [Chats](/docs/workspace/chats) — Sessions, turns and how a prompt runs
 - [Files & Sandbox](/docs/workspace/files-and-sandbox) — the workspace, uploads and checkpoints
 - [Saves](/docs/workspace/saves) — publish Space configuration with a checkpoint
+- [Channels](/docs/collaborate/channels) — connect a bot and add it to a Space as a channel
 - [Apps](/docs/create/apps) — what publishing produces and how visitors reach it
 - [SDK](/docs/developers/sdk) — the same APIs from TypeScript
 - [BYOK](/docs/account/byok) — connect your own model subscription

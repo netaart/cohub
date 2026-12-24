@@ -4,6 +4,7 @@ import type { SpaceActivityResponse } from "@neta-art/cohub";
 import { Command } from "commander";
 import {
 	InvalidSpaceActivityDaysError,
+	llmModelCost,
 	parseActivityDays,
 	registerSpaceActivity,
 	toAppRankingRows,
@@ -148,4 +149,10 @@ test("spaces activity forwards days and json flag to the selected space", async 
 
 	assert.equal(calledSpaceId, "7c9e6679-7425-40de-944b-e07fc1f90ae7");
 	assert.equal(calledDays, 7);
+});
+
+test("a Local Harness model's cost reads as an estimate", () => {
+	const [cloud] = response.rankings.llmModels;
+	assert.equal(llmModelCost(cloud), "$2.10");
+	assert.equal(llmModelCost({ ...cloud, harness: "claude", credential: "user" }), "≈$2.10");
 });

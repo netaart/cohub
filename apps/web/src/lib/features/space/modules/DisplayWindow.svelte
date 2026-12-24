@@ -16,6 +16,8 @@ import {
 	Film,
 	Keyboard,
 	Loader2,
+	Maximize,
+	Minimize,
 	MonitorOff,
 	MousePointer2,
 	RefreshCw,
@@ -32,6 +34,7 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { claimKeyboard } from "#lib/keyboard.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
+import { cachedRuntimeStatus } from "../runtime-status.svelte.ts";
 import { displayUserName } from "../space-utils.ts";
 import DisplayCursors, {
 	type DisplayCursorMark,
@@ -55,6 +58,7 @@ import {
 	wheelFraction,
 } from "./display-input.ts";
 import { createDisplayRecording } from "./display-recording.svelte.ts";
+import { displayReadiness } from "./display-recovery.ts";
 import { formatClock } from "./display-replay.ts";
 import {
 	createDisplayTouch,
@@ -106,6 +110,15 @@ const FIELD_SLOP = 0.01;
 const TRACKPAD_GAIN = { base: 1, max: 2.5, from: 4, per: 12 } as const;
 const SCROLL_STEP = { notch: 1 / 20, fine: 1 / 500 } as const;
 
+type KeyboardLock = {
+	lock?: (codes?: string[]) => Promise<void>;
+	unlock?: () => void;
+};
+const keyboardLock = () =>
+	(globalThis.navigator as { keyboard?: KeyboardLock } | undefined)?.keyboard;
+const canFullscreen =
+	typeof document !== "undefined" && document.fullscreenEnabled === true;
+
 const locale = $derived(getLocale());
 const coarse = new MediaQuery("(pointer: coarse)");
 const view = createDisplayView(
@@ -125,6 +138,8 @@ const desktop = $derived(display?.desktop === true);
 const meta = $derived(remoteMeta(display?.platform));
 const remoteFocus = $derived(controllable ? view.focus : null);
 
+let root = $state<HTMLDivElement | null>(null);
+let fullscreen = $state(false);
 let video = $state<HTMLVideoElement | null>(null);
 let stage = $state<HTMLDivElement | null>(null);
 let surface = $state<HTMLDivElement | null>(null);
@@ -205,6 +220,32 @@ $effect(() => {
 
 $effect(() => {
 	if (active) return presentDeviceDisplay({ spaceId, display: displayId });
+});
+
+$effect(() => {
+	const next = displayReadiness(cachedRuntimeStatus(spaceId), displayId);
+	untrack(() => view.observe(next));
+});
+
+$effect(() => {
+	const sync = () => {
+		const was = fullscreen;
+		fullscreen = root !== null && document.fullscreenElement === root;
+		if (was && !fullscreen) keyboardLock()?.unlock?.();
+	};
+	document.addEventListener("fullscreenchange", sync);
+	return () => document.removeEventListener("fullscreenchange", sync);
+});
+
+$effect(() => {
+	if (!active && untrack(() => fullscreen))
+		void document.exitFullscreen().catch(() => undefined);
+});
+
+$effect(() => {
+	const nudge = () => view.nudge();
+	window.addEventListener("online", nudge);
+	return () => window.removeEventListener("online", nudge);
 });
 
 $effect(() => {
@@ -819,6 +860,24 @@ function setTouchMode(mode: DisplayTouchMode) {
 	writeDisplayTouchMode(mode);
 }
 
+async function toggleFullscreen() {
+	if (fullscreen) {
+		await document.exitFullscreen().catch(() => undefined);
+		return;
+	}
+	try {
+		await root?.requestFullscreen({ navigationUI: "hide" });
+	} catch {
+		return;
+	}
+	if (!controllable) return;
+	surface?.focus();
+	if (desktop)
+		await keyboardLock()
+			?.lock?.()
+			.catch(() => undefined);
+}
+
 function onVideoResize() {
 	cursor = null;
 	camera.reset();
@@ -971,6 +1030,17 @@ const headerActions = $derived.by((): PreviewHeaderAction[] => {
 			},
 		},
 		{
+			id: "fullscreen",
+			label: fullscreen
+				? m.display_exit_fullscreen({}, { locale })
+				: m.display_fullscreen({}, { locale }),
+			icon: fullscreen ? Minimize : Maximize,
+			primary: !coarse.current,
+			active: fullscreen,
+			hidden: !canFullscreen || (!fullscreen && phase.kind !== "live"),
+			run: () => void toggleFullscreen(),
+		},
+		{
 			id: "reconnect",
 			label: m.display_reconnect({}, { locale }),
 			icon: RefreshCw,
@@ -1032,7 +1102,7 @@ const problemCopy = $derived.by(() => {
 	<DisplayReplayDialog {spaceId} recording={replaying} onClose={() => (replaying = null)} />
 {/if}
 
-<div class="flex h-full min-w-0 flex-col bg-bg-content">
+<div bind:this={root} class="flex h-full min-w-0 flex-col bg-bg-content">
 	<PreviewHeader
 		{windows}
 		variant={isMobile ? "mobile" : "dock"}
@@ -1042,7 +1112,12 @@ const problemCopy = $derived.by(() => {
 		onClose={onCloseWindow}
 	>
 		{#snippet controls()}
-			<span class="display-dot" data-phase={phase.kind} aria-hidden="true"></span>
+			<span
+				class="display-dot"
+				data-phase={phase.kind}
+				data-relay={phase.kind === "live" && stats?.path === "relay"}
+				aria-hidden="true"
+			></span>
 			{#if statusLabel}
 				<button
 					type="button"
@@ -1203,6 +1278,9 @@ const problemCopy = $derived.by(() => {
 	}
 	.display-dot[data-phase="live"] {
 		background: var(--color-success-soft);
+	}
+	.display-dot[data-relay="true"] {
+		background: var(--color-warning-soft);
 	}
 	.display-dot[data-phase="problem"] {
 		background: var(--color-error-soft);

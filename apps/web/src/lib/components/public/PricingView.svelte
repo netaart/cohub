@@ -5,11 +5,13 @@ import PublicHeader from "#lib/components/PublicHeader.svelte";
 import { trackPurchase } from "#lib/features/billing/funnel.ts";
 import PurchasePanel from "#lib/features/billing/PurchasePanel.svelte";
 import { PurchaseFlow } from "#lib/features/billing/purchase.svelte.ts";
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import {
 	type PublicLocale,
 	resolvePublicLocale,
 } from "#lib/i18n/public-locale.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { sdk } from "#lib/sdk.ts";
 import { canonicalUrl } from "#lib/seo.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { goto } from "$app/navigation";
@@ -25,6 +27,7 @@ const returnPath = $derived(`${page.url.pathname}${page.url.search}`);
 
 const flow = new PurchaseFlow("pricing");
 let signedIn = $state(false);
+let giftsAvailable = $state(false);
 
 /** The strongest campaign on any plan — drives the headline eyebrow. */
 const promo = $derived.by(() => {
@@ -89,6 +92,10 @@ async function startFree() {
 }
 
 onMount(() => {
+	void sdk.gifts
+		.catalog()
+		.then((catalog) => (giftsAvailable = catalog.available))
+		.catch(() => undefined);
 	void (async () => {
 		// Catalog first so the grid paints from cache; auth only decides copy.
 		const catalogReady = flow.load();
@@ -132,7 +139,7 @@ onMount(() => {
 		<section class="hero">
 			<!-- Reserved: the offer arrives after the catalog loads and must not push the headline. -->
 			<div class="eyebrow-slot">
-				{#if promo}
+				{#if promo && storefront() === "web"}
 					<p class="eyebrow">
 						<span class="eyebrow-dot" aria-hidden="true"></span>
 						{signedIn
@@ -163,6 +170,16 @@ onMount(() => {
 					<p class="free-lede">{m.pricing_free_lede({}, { locale })}</p>
 				</div>
 				<button type="button" class="free-cta" onclick={startFree}>{m.pricing_get_started({}, { locale })} →</button>
+			</section>
+		{/if}
+
+		{#if giftsAvailable}
+			<section class="free">
+				<div class="free-text">
+					<h2 class="free-title">{m.pricing_gift_title({}, { locale })}</h2>
+					<p class="free-lede">{m.pricing_gift_lede({}, { locale })}</p>
+				</div>
+				<a href="/gifts" class="free-cta">{m.pricing_gift_cta({}, { locale })} →</a>
 			</section>
 		{/if}
 

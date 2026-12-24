@@ -96,6 +96,23 @@ export async function ensureSpaceWorkspaceReady(spaceId: string) {
   return { spaceBaseDir, workspaceDir };
 }
 
+const MISSING_PATH_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"]);
+
+function isMissingPath(error: unknown) {
+  return MISSING_PATH_CODES.has((error as NodeJS.ErrnoException | null)?.code ?? "");
+}
+
+const pathNotFound = () => new SpaceFsError(404, "path_not_found", "File or directory not found.");
+
+async function lstatTarget(target: string) {
+  try {
+    return await lstat(target);
+  } catch (error) {
+    if (isMissingPath(error)) throw pathNotFound();
+    throw error;
+  }
+}
+
 type CachedSpaceRealRoot = {
   root: string;
   rootReal: string;
@@ -113,8 +130,9 @@ async function resolveSpaceRealRoot(spaceId: string) {
     const rootReal = await realpath(root);
     spaceRealRootCache.set(spaceId, { root, rootReal, expiresAt: now + SPACE_REAL_ROOT_CACHE_TTL_MS });
     return { root, rootReal };
-  } catch {
+  } catch (error) {
     spaceRealRootCache.delete(spaceId);
+    if (!isMissingPath(error)) throw error;
     throw new SpaceFsError(404, "space_not_found", "Space directory not found.");
   }
 }
@@ -232,9 +250,15 @@ async function readOpenedFileWithStats(path: string, budget: ReadBudget) {
   }
 }
 
+// Node ends filesystem errors with the absolute server path, which clients must not see.
+function clientErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/ '\/.*/s, "");
+}
+
 function toFileReadError(error: NodeJS.ErrnoException) {
-  if (error?.code === "ENOENT") return new SpaceFsError(404, "file_read_failed", "File not found.");
-  return new SpaceFsError(500, "file_read_failed", error?.message ?? "Failed to read file.");
+  if (isMissingPath(error)) return pathNotFound();
+  return new SpaceFsError(500, "file_read_failed", clientErrorMessage(error));
 }
 
 // ENXIO: sockets cannot be opened; regular files never fail with it.
@@ -559,13 +583,7 @@ export async function listSpaceDirectory(
       observation,
       "target_stat",
       "Read filesystem metadata for the requested node; slow when the backing volume is cold or under IO pressure.",
-      async () => {
-        try {
-          return await lstat(target);
-        } catch {
-          throw new SpaceFsError(404, "path_not_found", "File or directory not found.");
-        }
-      },
+      () => lstatTarget(target),
       (stats) => ({
         nodeType: entryType(stats),
         fileSizeBytes: stats.size,
@@ -711,13 +729,7 @@ async function readSpaceFileMetadata(
   const stats = await observe(
     "target_stat",
     "Read filesystem metadata for the requested file; slow when the backing volume is cold or under IO pressure.",
-    async () => {
-      try {
-        return await lstat(target);
-      } catch {
-        throw new SpaceFsError(404, "path_not_found", "File or directory not found.");
-      }
-    },
+    () => lstatTarget(target),
     (result) => ({
       nodeType: entryType(result),
       fileSizeBytes: result.size,
@@ -805,8 +817,7 @@ function toReadFilesError(path: string, error: unknown): SpaceFsReadFilesError {
   if (error instanceof SpaceFsError) {
     return { path, code: error.code, message: error.message, status: error.status };
   }
-  const message = error instanceof Error ? error.message : "Failed to read file.";
-  return { path, code: "space_fs_error", message, status: 500 };
+  return { path, code: "space_fs_error", message: clientErrorMessage(error), status: 500 };
 }
 
 function toFsCdnMeta(spaceId: string, target: string, relativePath: string, stats: Stats, mimeType: string | null): FsCdnFileMeta {
@@ -837,7 +848,7 @@ function toInlineFileResponse(target: string, relativePath: string, stats: Stats
   };
 }
 
-type ReadSpaceFileOptions = { visibility?: SpaceFsVisibility; describeSymlink?: boolean };
+type ReadSpaceFileOptions = { visibility?: SpaceFsVisibility; describeSymlink?: boolean; waitMs?: number };
 
 /** Symlinks are rejected unless `describeSymlink` asks for their link text instead. */
 export function readSpaceFile(
@@ -856,6 +867,7 @@ export async function readSpaceFile(
   options?: ReadSpaceFileOptions,
 ): Promise<SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFsSymlink> {
   const visibility = options?.visibility ?? "full";
+  const waitMs = options?.waitMs ?? FS_CDN_READ_WAIT_TIMEOUT_MS;
   return observeSpaceFs("file", { spaceId, path, visibility }, async (observation) => {
     const { root, target, relativePath, stats } = await readSpaceFileMetadata(spaceId, path, {
       enforcePreviewLimit: false,
@@ -912,10 +924,10 @@ export async function readSpaceFile(
         observation,
         "cdn_manifest",
         "Read or wait for the CDN manifest; slow when object upload, manifest creation, Redis, or object storage is pending.",
-        () => ensureFsCdnManifest(cdnMeta, "read_miss", FS_CDN_READ_WAIT_TIMEOUT_MS),
+        () => ensureFsCdnManifest(cdnMeta, "read_miss", waitMs),
         (result) => ({
           manifestReady: result !== null,
-          waitTimeoutMs: FS_CDN_READ_WAIT_TIMEOUT_MS,
+          waitTimeoutMs: waitMs,
         }),
       );
       if (manifest) {
@@ -1070,7 +1082,7 @@ export async function readSpaceFiles(
 
     const readableResults = metadataResults.filter((result) => result.ok);
     const cdnItems: Array<{ target: string; relativePath: string; stats: Stats; meta: FsCdnFileMeta }> = [];
-    const inlineItems: Array<{ target: string; relativePath: string; stats: Stats; mimeType: string | null }> = [];
+    const inlineItems: Array<{ path: string; target: string; relativePath: string; stats: Stats; mimeType: string | null }> = [];
 
     await observeSpaceFsStage(
       observation,
@@ -1088,7 +1100,7 @@ export async function readSpaceFiles(
             if (shouldUseFsCdnForMeta(meta)) {
               void enqueueFsCdnWarmForMeta(meta, "read_many_miss").catch(() => undefined);
             }
-            inlineItems.push({ target, relativePath, stats, mimeType });
+            inlineItems.push({ path: result.path, target, relativePath, stats, mimeType });
           }
         }
       },
@@ -1171,20 +1183,41 @@ export async function readSpaceFiles(
     }
     for (const item of waited.pending) preparing.push(buildPreparingFile(item));
 
-    const inlineFiles = await observeSpaceFsStage(
+    const inlineResults = await observeSpaceFsStage(
       observation,
       "inline_read",
       "Read and encode inline files with bounded concurrency; slow when files are large or storage is cold.",
       () => {
         const budget = { remaining: MAX_BATCH_READ_TOTAL_BYTES, tooLarge: batchTooLarge };
         return mapWithConcurrency(inlineItems, MAX_BATCH_READ_CONCURRENCY, async (item) => {
-          const { stats, buffer } = await readFileWithStats(item.target, budget);
-          return toInlineFileResponse(item.target, item.relativePath, stats, buffer, item.mimeType);
+          try {
+            const { stats, buffer } = await readFileWithStats(item.target, budget);
+            return { ok: true as const, file: toInlineFileResponse(item.target, item.relativePath, stats, buffer, item.mimeType) };
+          } catch (error) {
+            if (error instanceof SpaceFsError && error.code === "batch_too_large") throw error;
+            return { ok: false as const, error: toReadFilesError(item.path, error) };
+          }
         });
       },
-      (result) => ({ inlineFiles: result.length, inlineTotalBytes, concurrency: MAX_BATCH_READ_CONCURRENCY }),
+      (result) => {
+        const failures = result.filter((item) => !item.ok);
+        return {
+          inlineFiles: result.length - failures.length,
+          missingFiles: failures.filter((item) => item.error.status === 404).length,
+          errorCount: failures.length,
+          inlineTotalBytes,
+          concurrency: MAX_BATCH_READ_CONCURRENCY,
+        };
+      },
     );
-    files.push(...inlineFiles);
+    for (const result of inlineResults) {
+      if (result.ok) files.push(result.file);
+      else errors.push(result.error);
+    }
+    const storageFailures = errors.filter((error) => error.status >= 500);
+    if (storageFailures.length > 0) {
+      logger.warn("[space-fs] batch read files failed", { spaceId, count: storageFailures.length, error: storageFailures[0]?.message });
+    }
 
     observation.result = { files: files.length, preparing: preparing.length, errors: errors.length, inlineTotalBytes };
     return { files, preparing, errors };
@@ -1211,13 +1244,7 @@ export async function streamSpaceFile(
       observation,
       "target_stat",
       "Read filesystem metadata for the requested stream file; slow when the backing volume is cold or under IO pressure.",
-      async () => {
-        try {
-          return await lstat(target);
-        } catch {
-          throw new SpaceFsError(404, "path_not_found", "File or directory not found.");
-        }
-      },
+      () => lstatTarget(target),
       (result) => ({ nodeType: entryType(result), fileSizeBytes: result.size, isFile: result.isFile(), isDirectory: result.isDirectory(), isSymlink: result.isSymbolicLink() }),
     );
 
@@ -1252,6 +1279,34 @@ export async function streamSpaceFile(
     observation.result = { fileSizeBytes: response.size, mimeType: response.mimeType };
     return response;
   });
+}
+
+export async function statSpaceEntry(
+  spaceId: string,
+  path: string,
+  options?: { visibility?: SpaceFsVisibility },
+): Promise<SpaceFsEntry | null> {
+  const { root, target, relativePath } = await resolveTarget(spaceId, path);
+  let stats: Stats;
+  try {
+    assertInsideRoot(await realpath(dirname(target)), root);
+    stats = await lstat(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+  const filter = await createVisibilityFilter(root, options?.visibility ?? "full");
+  if (filter?.isIgnored(relativePath, { isDirectory: stats.isDirectory() })) return null;
+  const type = entryType(stats);
+  return {
+    name: basename(relativePath),
+    path: relativePath,
+    type,
+    size: stats.size,
+    mimeType: type === "file" ? mimeTypeForPath(relativePath) : null,
+    mtimeMs: stats.mtimeMs,
+  };
 }
 
 export async function statSpaceFileVersion(spaceId: string, path: string): Promise<SpaceFsUploadTargetVersion> {
@@ -1400,7 +1455,7 @@ export function spaceFsJsonError(error: unknown) {
   if (error instanceof Error && error.name === "SandboxOfflineError") {
     return { status: 409, body: { code: "sandbox_offline", message: "local sandbox is offline" } };
   }
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = clientErrorMessage(error);
   const truncated = detail.length > 200 ? `${detail.slice(0, 200)}…` : detail;
   return { status: 500, body: { code: "space_fs_error", message: `space file operation failed: ${truncated}` } };
 }

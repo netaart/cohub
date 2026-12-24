@@ -5,7 +5,8 @@ import { createLogger } from "@cohub/infra/logging";
 import { randomUUID } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { SessionRunningError } from "@cohub/core/labels";
-import { hasPermission } from "../permissions.js";
+import { isSpaceSuspended, spaceSuspended } from "../space-suspension.js";
+import { hasPermission, resolvePermissionAccess } from "../permissions.js";
 import { getAppSessionAppId, getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
 import {
   attachActiveTurns,
@@ -162,6 +163,7 @@ router.get("/:id", async (c) => {
 
   const session = await getSpaceSessionById(sessionId);
   if (!session) return c.json({ message: "session not found" }, 404);
+  if (await isSpaceSuspended(session.spaceId)) return spaceSuspended(c, session.spaceId);
   if (!(await hasPermission(user, "session.view", { spaceId: session.spaceId, sessionId: session.id }))) {
     return authzDenied(c);
   }
@@ -252,12 +254,18 @@ router.get("/:id/turns", async (c) => {
   if (directionParam !== "older" && directionParam !== "newer") return c.json({ message: "invalid direction" }, 400);
   const direction = directionParam;
   const fetchLimit = Math.min(pageLimit + 1, 101);
-  const rows = await listSessionTurns(session.id, { cursor, limit: fetchLimit, direction });
+  const [rows, access] = await Promise.all([
+    listSessionTurns(session.id, { cursor, limit: fetchLimit, direction }),
+    cursor === undefined
+      ? resolvePermissionAccess(user, { spaceId: session.spaceId, sessionId: session.id })
+      : undefined,
+  ]);
   const hasMore = rows.length > pageLimit;
   const pageTurns = hasMore ? (direction === "newer" ? rows.slice(0, pageLimit) : rows.slice(1)) : rows;
   const turns = await hydrateTurnAuthorProfiles(pageTurns);
   return c.json({
     session,
+    access,
     turns,
     hasMore,
     nextCursor: turns.length > 0

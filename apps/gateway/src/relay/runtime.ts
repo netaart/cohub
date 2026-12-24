@@ -1,5 +1,5 @@
 import { createAgentTurnsQueue, enqueueRuntimeRecovery } from "@cohub/infra/agent-queue";
-import { AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, type TaskRunStopEvent, RUNTIME_APPROVAL_CHANNEL, RUNTIME_HANDOFF_GRACE_MS, runtimeHandoffKey, RUNTIME_CATALOG_REFRESH_CHANNEL, runtimeCatalogRefreshSchema, runtimeApprovalDecisionSchema, runtimeRegistrationKey, type RuntimeRegistration } from "@cohub/protocol";
+import { AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, type TaskRunStopEvent, RUNTIME_APPROVAL_CHANNEL, RUNTIME_ASK_CHANNEL, RUNTIME_TURN_SETTLED_CHANNEL, RUNTIME_HANDOFF_GRACE_MS, runtimeHandoffKey, RUNTIME_CATALOG_REFRESH_CHANNEL, runtimeCatalogRefreshSchema, runtimeApprovalDecisionSchema, runtimeAskSettledSchema, runtimeTurnSettledSchema, runtimeRegistrationKey, type RuntimeRegistration } from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
 import { authorizeLocalSandbox } from "../api-client.js";
 import { gatewayConfig } from "../config.js";
@@ -35,7 +35,7 @@ const relay = createRuntimeRelay({
     const host = gatewayConfig.podIp.includes(":") ? `[${gatewayConfig.podIp}]` : gatewayConfig.podIp;
     return `ws://${host}:${gatewayConfig.port}/internal/runtime-relay/${spaceId}?connection=${connectionId}`;
   },
-  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId }),
+  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId, purpose: "harness" }),
   claim: async (spaceId: string, record: RuntimeRegistration) => {
     const claimed = await redisCommandClient.eval(claimScript, 1, runtimeRegistrationKey(spaceId),
       JSON.stringify(record), record.runtimeId ?? "", record.ownerUserId) === 1;
@@ -63,7 +63,7 @@ export const handleRuntimePeer = relay.peer;
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
 /**
- * Stop requests and approval decisions reach a Runtime as a push, not by the Runtime polling: every Gateway listens and
+ * Stop requests, approval decisions and answers reach a Runtime as a push, not by the Runtime polling: every Gateway listens and
  * the one holding the Space's Runtime connection forwards the request.
  */
 let stopSubscriber: ReturnType<typeof createPubSubRedisClient> | null = null;
@@ -73,7 +73,7 @@ export async function startRuntimeStopSubscriber() {
   const client = createPubSubRedisClient();
   stopSubscriber = client;
   if (client.status === "wait") await client.connect();
-  await client.subscribe(AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_CATALOG_REFRESH_CHANNEL);
+  await client.subscribe(AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_ASK_CHANNEL, RUNTIME_TURN_SETTLED_CHANNEL, RUNTIME_CATALOG_REFRESH_CHANNEL);
   client.on("message", (channel, message) => {
     if (channel === TASK_RUN_STOP_CHANNEL) {
       try {
@@ -87,10 +87,16 @@ export async function startRuntimeStopSubscriber() {
       catch (error) { logger.warn("runtime.catalog.refresh_failed", { error }); }
       return;
     }
-    if (channel === RUNTIME_APPROVAL_CHANNEL) {
-      const decision = (() => { try { return runtimeApprovalDecisionSchema.safeParse(JSON.parse(message)); } catch { return null; } })();
+    if (channel === RUNTIME_TURN_SETTLED_CHANNEL) {
+      try { relay.settle(runtimeTurnSettledSchema.parse(JSON.parse(message))); }
+      catch (error) { logger.warn("runtime.turn.settled_invalid", { error }); }
+      return;
+    }
+    if (channel === RUNTIME_APPROVAL_CHANNEL || channel === RUNTIME_ASK_CHANNEL) {
+      const schema = channel === RUNTIME_ASK_CHANNEL ? runtimeAskSettledSchema : runtimeApprovalDecisionSchema;
+      const decision = (() => { try { return schema.safeParse(JSON.parse(message)); } catch { return null; } })();
       if (decision?.success) relay.decide(decision.data);
-      else logger.warn("runtime.approval.decision_invalid");
+      else logger.warn("runtime.decision_invalid", { channel });
       return;
     }
     if (channel !== AGENT_TURN_ABORT_CHANNEL) return;

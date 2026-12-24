@@ -66,12 +66,11 @@ chmod +x deploy.sh
 | `API_BASE_URL` | Cohub API 基础地址，用于鉴权 |
 | `POD_NAME` | K8s 自动注入的 Pod 名称 |
 | `ENV` | 环境标识 (dev/prod) |
-| `DEBUG_MODE` | 调试模式开关 |
-| `DEBUG_DISCORD_BOT_TOKEN` | 调试用的 Discord Bot Token |
+| `DEBUG_MODE` | 输出 discord.js 的调试日志 |
 
 ## Outbound 投递与恢复
 
-- 同会话按 `channelId + externalChatId` 串行，跨会话公平并发。节点总并发默认 16，单 provider 最多 8，媒体最多 4；全局预读上限 256，单会话最多驻留 8 条，其余留在 Redis pending。
+- 同会话按 `connectionId + externalChatId` 串行，跨会话公平并发。节点总并发默认 16，单 provider 最多 8，媒体最多 4；全局预读上限 256，单会话最多驻留 8 条，其余留在 Redis pending。
 - 微信视频仅发送原始 URL；图片保持原生发送，失败时用源 URL 兜底。图片处理预算 45 秒，其他附件 90 秒；发送请求超时 15 秒。
 - 命令和会话锁每 15 秒续租，TTL 为 60 秒。发送最多尝试 3 次；provider 未就绪或租约被占用时释放槽位、延迟恢复，不消耗投递次数。已解绑任务先归档，迁移及归档原子校验路由。
 - 微信发送前记录 item 进度，已成功部分不重发；媒体准备被取消可以重试，实际发送结果未知则留存待核对，不盲目重发。停机先收尾，25 秒后取消慢请求，未完成任务保留 pending。

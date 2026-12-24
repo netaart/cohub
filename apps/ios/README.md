@@ -83,8 +83,8 @@ Android uses).
   a context network until `app.ready`; a slow or failed start is explained there (see the bridge doc's Launch
   section). A cold start opens a link if there is one, else the last page, else `/`.
 - **Pages.** Only the web origin loads in the WebView; other links open in their app or
-  Safari. `WKAppBoundDomains` names the origin, which lets its service worker cache the
-  app shell. iOS may end a hidden page's process; it reloads where it was when seen again.
+  Safari. `WKAppBoundDomains` names the origin, which lets its service worker serve the
+  app shell, so app pages open offline with what the device has cached. iOS may end a hidden page's process; it reloads where it was when seen again.
 - **Gestures.** The page owns insets and gestures: no automatic insets, document bounce,
   link previews or back swipe.
 - **Sign-in.** The system browser session with PKCE (`prompt=consent`, and `login consent`

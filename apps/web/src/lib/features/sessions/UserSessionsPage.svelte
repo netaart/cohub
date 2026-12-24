@@ -5,6 +5,12 @@ import {
 	type UserSessionListItem,
 } from "@neta-art/cohub";
 import { onMount, untrack } from "svelte";
+import {
+	isUnreachableError,
+	spaceSuspension,
+} from "#lib/access/access-state.ts";
+import { createWorkspaceAccess } from "#lib/access/workspace-access.svelte.ts";
+import AccessStateView from "#lib/components/AccessStateView.svelte";
 import { useSpaceTheme } from "#lib/custom-theme/page-space.svelte.ts";
 import ChatsPane from "#lib/features/sessions/ChatsPane.svelte";
 import {
@@ -56,6 +62,7 @@ const routeSpaceId = $derived(data.spaceId?.trim() || null);
 
 let target = $state<{ spaceId: string; sessionId: string } | null>(null);
 let resolving = $state(false);
+let unreachable = $state(false);
 let resolveSeq = 0;
 /** Skip one desktop auto-restore after bouncing from a bad /sessions/new URL. */
 let suppressNextAutoOpen = false;
@@ -75,7 +82,14 @@ const workspaceData = $derived(
 			}
 		: null,
 );
-useSpaceTheme(() => workspaceData?.spaceId ?? null);
+const workspaceAccess = createWorkspaceAccess(
+	() => workspaceData?.spaceId ?? null,
+);
+useSpaceTheme(() =>
+	workspaceAccess.state.kind === "full"
+		? (workspaceData?.spaceId ?? null)
+		: null,
+);
 const showEmpty = $derived(
 	!target && !resolving && !routeSessionId && !list.view.loading,
 );
@@ -102,6 +116,7 @@ async function resolveSession(seq: number, sessionId: string) {
 
 async function lookupSessionSpace(seq: number, sessionId: string) {
 	resolving = true;
+	unreachable = false;
 	const cached = await list.findLocal(sessionId);
 	if (!isCurrent(seq)) return null;
 	if (cached) {
@@ -111,9 +126,18 @@ async function lookupSessionSpace(seq: number, sessionId: string) {
 	try {
 		return (await adoptServerSession(seq, sessionId))?.spaceId ?? null;
 	} catch (error) {
-		if (isCurrent(seq)) await leaveFailedSession(sessionId, error);
+		if (!isCurrent(seq)) return null;
+		if (isUnreachableError(error)) {
+			resolving = false;
+			unreachable = true;
+		} else await leaveFailedSession(sessionId, error);
 		return null;
 	}
+}
+
+function retryResolve() {
+	if (!routeSessionId) return;
+	void resolveSession(++resolveSeq, routeSessionId);
 }
 
 async function openInSpace(pathname: string) {
@@ -138,6 +162,7 @@ async function confirmSession(seq: number, cached: SessionRecord) {
 	try {
 		await adoptServerSession(seq, cached.id);
 	} catch (error) {
+		if (spaceSuspension(error)) return;
 		// Only a definite 403/404 drops local data.
 		const gone =
 			error instanceof HttpError &&
@@ -149,6 +174,8 @@ async function confirmSession(seq: number, cached: SessionRecord) {
 }
 
 async function leaveFailedSession(sessionId: string, error: unknown) {
+	const spaceId = spaceSuspension(error)?.spaceId;
+	if (spaceId) return openInSpace(buildSpaceSessionRoute(spaceId, sessionId));
 	console.warn("[sessions] failed to open session", error);
 	failedOpenIds.add(sessionId);
 	resolving = false;
@@ -180,6 +207,7 @@ $effect(() => {
 	// Resizing must not tear down an open workspace; only routes resolve.
 	untrack(() => {
 		const seq = ++resolveSeq;
+		unreachable = false;
 		if (isNew) {
 			if (!spaceId) void bounceNewChatToPicker();
 			else if (isDesktop) show(spaceId, NEW_SESSION);
@@ -199,8 +227,15 @@ $effect(() => {
 $effect(() => {
 	const sessionId = routeSessionId;
 	const userUuid = authStore.userUuid;
-	if (!sessionId || !userUuid || routeIsNew) return;
-	setLastUserSessionId(userUuid, sessionId);
+	if (!sessionId || !userUuid || routeIsNew || target?.sessionId !== sessionId)
+		return;
+	if (workspaceAccess.state.kind === "full")
+		setLastUserSessionId(userUuid, sessionId);
+	else if (
+		workspaceAccess.state.kind === "suspended" &&
+		getLastUserSessionId(userUuid) === sessionId
+	)
+		clearLastUserSessionId(userUuid);
 });
 
 $effect(() => {
@@ -211,9 +246,14 @@ $effect(() => {
 	}
 	const userUuid = authStore.userUuid;
 	const remembered = userUuid ? getLastUserSessionId(userUuid) : null;
+	const canOpen = (id: string | null): id is string => {
+		if (!id || failedOpenIds.has(id)) return false;
+		const spaceId = list.findById(id)?.spaceId;
+		return !spaceId || !list.suspendedSpaces.has(spaceId);
+	};
 	const targetId =
-		(remembered && !failedOpenIds.has(remembered) ? remembered : null) ??
-		list.sessions.find((session) => !failedOpenIds.has(session.id))?.id ??
+		(canOpen(remembered) ? remembered : null) ??
+		list.sessions.find((session) => canOpen(session.id))?.id ??
 		null;
 	if (!targetId) return;
 	untrack(() => {
@@ -231,8 +271,12 @@ onMount(() => list.retain());
 	{#if !workspaceData}<title>Chats · Cohub</title>{/if}
 </svelte:head>
 
-{#if workspaceData}
+{#if workspaceData && workspaceAccess.state.kind !== "full"}
+	<AccessStateView state={workspaceAccess.state} retry={workspaceAccess.retry} />
+{:else if workspaceData}
 	<SpaceWorkspacePage data={workspaceData} scope={chatsWorkspaceScope} />
+{:else if unreachable}
+	<AccessStateView state={{ kind: "offline" }} retry={retryResolve} />
 {:else if !isDesktop}
 	<div class="h-full min-h-0 w-full overflow-hidden bg-bg-primary">
 		{#if !routeIsNew}

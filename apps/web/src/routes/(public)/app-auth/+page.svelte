@@ -151,7 +151,8 @@ async function init() {
 		cancelLogin();
 		return;
 	}
-	const token = await getAuthToken();
+	const token = await getAuthToken().catch(() => undefined);
+	if (token === undefined) return fail(m.app_auth_unavailable({}, { locale }));
 	if (!token) {
 		phase = "need-login";
 		if (!redirect)
@@ -259,7 +260,7 @@ async function handleLogin() {
 async function continueSignIn() {
 	if (!returnPath || continuing) return;
 	continuing = true;
-	const token = await getAuthToken();
+	const token = await getAuthToken().catch(() => null);
 	const response = await fetch(
 		`${PUBLIC_API_ORIGIN ?? ""}/api/apps/${encodeURIComponent(appId)}/browser-session/code`,
 		{

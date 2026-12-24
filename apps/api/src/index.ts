@@ -2,11 +2,11 @@ import "dotenv/config";
 import "./tracing.js";
 import { assertBillingProviderAvailable, configureBillingRuntime } from "@cohub/billing";
 import { createLogger } from "@cohub/infra/logging";
-import { SPACE_HOOK_WEBHOOK_SECRET_HEADER } from "@cohub/protocol";
+import { CONNECTION_ACTION_FILE_NAME_HEADER, SPACE_HOOK_WEBHOOK_SECRET_HEADER } from "@cohub/protocol";
 import { COHUB_SOURCE_HEADER_NAMES } from "@cohub/protocol/provenance";
 
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { trace } from "@opentelemetry/api";
 import { cors } from "hono/cors";
 import { getCookie } from "hono/cookie";
@@ -17,10 +17,14 @@ import { verifyUserAccessToken } from "@cohub/identity";
 
 import { getTokenFromRequest, type AuthUserProfile, consumeExecutionAuthFromToken, type ExecutionAuthPrincipal } from "./auth.js";
 import { describeUserAccessTokenFailure } from "./auth-failure.js";
-import { recordAuthTrace } from "./auth-observability.js";
+import { authenticateMachineRuntime, machineRuntimeMayCall, type MachineRuntimePrincipal } from "./machine-runtime.js";
+import { recordAuthTrace, type AuthPrincipalType } from "./auth-observability.js";
+import { isAccountDeactivated } from "./account-deactivation.js";
 import { verifyPreviewSessionToken, type PreviewSessionPrincipal } from "./preview-sessions.js";
 import { verifyAppSessionToken, type AppSessionPrincipal } from "./app-sessions.js";
 import { isAppBrowserTokenLive } from "./lib/app-browser-epoch.js";
+import { startMigrationRecovery } from "./channel-listeners.js";
+import { expireMachineRuns } from "./machine-runs.js";
 import { assertRequiredConfig, config } from "./config.js";
 
 import router from "./routes/index.js";
@@ -38,7 +42,7 @@ const app = new Hono<{
     executionAuth: ExecutionAuthPrincipal | null;
     previewSession: PreviewSessionPrincipal | null;
     appSession: AppSessionPrincipal | null;
-    principal: { type: "user"; user: AuthUserProfile } | { type: "execution"; execution: ExecutionAuthPrincipal } | { type: "preview_session"; previewSession: PreviewSessionPrincipal } | { type: "app_session"; appSession: AppSessionPrincipal } | null;
+    principal: { type: "user"; user: AuthUserProfile } | { type: "execution"; execution: ExecutionAuthPrincipal } | { type: "preview_session"; previewSession: PreviewSessionPrincipal } | { type: "app_session"; appSession: AppSessionPrincipal } | { type: "machine_runtime"; machineRuntime: MachineRuntimePrincipal } | null;
     requestId: string;
     traceId: string | null;
     /** Request provenance with the Turn a local harness could not name filled in. */
@@ -67,9 +71,10 @@ app.use(async (c, next) => {
 app.use(
   cors({
     origin: (origin) => origin || "*",
-    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: [
       "Content-Type",
+      "Range",
       "Authorization",
       "X-Git-Token",
       "X-Request-Id",
@@ -82,7 +87,7 @@ app.use(
       "Baggage",
       "Sentry-Trace",
     ],
-    exposeHeaders: ["X-Request-Id", "X-Trace-Id", "X-Span-Id", "Traceparent", "Tracestate", "Baggage", "Sentry-Trace"],
+    exposeHeaders: ["Accept-Ranges", "Content-Range", "X-Request-Id", "X-Trace-Id", "X-Span-Id", "Traceparent", "Tracestate", "Baggage", "Sentry-Trace", CONNECTION_ACTION_FILE_NAME_HEADER],
     credentials: true,
   }),
 );
@@ -96,10 +101,21 @@ const isPreviewHost = (host: string | undefined) => {
   );
 };
 
+const accountDeactivated = (c: Context, principalType: Exclude<AuthPrincipalType, "anonymous">) => {
+  recordAuthTrace(trace.getActiveSpan(), {
+    credentialPresent: true,
+    principalType,
+    outcome: "rejected",
+    failureCategory: "account_deactivated",
+  });
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ code: "account_deactivated", message: "This account has been deactivated." }, 403);
+};
+
 app.use(async (c, next) => {
   const onPreviewHost = isPreviewHost(c.req.header("host"));
   const previewQueryToken =
-    onPreviewHost && c.req.path.startsWith("/s/")
+    onPreviewHost && (c.req.path.startsWith("/s/") || c.req.path === "/__session")
       ? c.req.query("token")?.trim() || null
       : null;
   const token =
@@ -118,6 +134,9 @@ app.use(async (c, next) => {
       logger.warn("[API] Failed to verify execution token:", error);
       return null;
     });
+    if (executionAuth?.actorUserId && await isAccountDeactivated(executionAuth.actorUserId)) {
+      return accountDeactivated(c, "execution");
+    }
     if (executionAuth) {
       c.set("executionAuth", executionAuth);
       c.set("principal", { type: "execution", execution: executionAuth });
@@ -130,8 +149,19 @@ app.use(async (c, next) => {
       return;
     }
 
+    const machineRuntime = onPreviewHost ? null : await authenticateMachineRuntime(token);
+    if (machineRuntime === "refused") return c.json({ message: "This machine no longer serves that Space" }, 401);
+    if (machineRuntime) {
+      if (!machineRuntimeMayCall(c.req.method, c.req.path)) return c.json({ message: "forbidden" }, 403);
+      c.set("principal", { type: "machine_runtime", machineRuntime });
+      recordAuthTrace(trace.getActiveSpan(), { credentialPresent: true, principalType: "machine_runtime", outcome: "authenticated" });
+      await next();
+      return;
+    }
+
     if (onPreviewHost) {
       const previewSession = verifyPreviewSessionToken(token);
+      if (previewSession && await isAccountDeactivated(previewSession.userUuid)) return accountDeactivated(c, "preview_session");
       if (previewSession) {
         c.set("previewSession", previewSession);
         c.set("principal", { type: "preview_session", previewSession });
@@ -155,6 +185,7 @@ app.use(async (c, next) => {
       });
       return c.json({ message: "App session ended" }, 401);
     }
+    if (appSession && await isAccountDeactivated(appSession.userUuid)) return accountDeactivated(c, "app_session");
     if (appSession) {
       c.set("appSession", appSession);
       c.set("principal", { type: "app_session", appSession });
@@ -201,6 +232,9 @@ app.use(async (c, next) => {
       return c.json({ message: "unauthorized" }, 401);
     }
 
+    const authUser = c.get("authUser");
+    if (authUser && await isAccountDeactivated(authUser.uuid)) return accountDeactivated(c, "user");
+
     recordAuthTrace(trace.getActiveSpan(), {
       credentialPresent: true,
       principalType: "user",
@@ -243,4 +277,9 @@ const server = serve({
   },
 });
 server.setTimeout(0);
+startMigrationRecovery();
+// Runs a machine never picks up end even when it never syncs again.
+setInterval(() => {
+  void expireMachineRuns().catch((error) => logger.warn("[Machines] failed to expire runs", { error }));
+}, 60_000).unref();
 logger.info(`@cohub/api listening on :${port}`);

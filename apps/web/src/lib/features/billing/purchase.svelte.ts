@@ -32,6 +32,7 @@ import {
 	recommendedPack,
 	recommendedPlan,
 } from "./product.ts";
+import { storefront } from "./storefront.svelte.ts";
 
 export type PurchaseSource =
 	| "pricing"
@@ -297,6 +298,7 @@ export class PurchaseFlow {
 	 * Returns false when nothing happened (caller keeps the UI open).
 	 */
 	async payRenewal() {
+		if (storefront() !== "web") return;
 		const subscription = this.recoverySubscription;
 		if (
 			!subscription?.renewalRecovery?.payInvoice.allowed ||
@@ -362,6 +364,7 @@ export class PurchaseFlow {
 	}
 
 	async checkout(input: { returnTo: string | URL }): Promise<boolean> {
+		if (storefront() !== "web") return false;
 		const product = this.selected;
 		if (!product || this.checkoutLoading || !this.canBuy(product)) return false;
 		this.checkoutLoading = true;

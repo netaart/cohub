@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { BillingConfigurationError, BillingWebhookVerificationError, type BillingWebhookEvent } from "@cohub/billing";
+import {
+  BillingConfigurationError,
+  BillingWebhookVerificationError,
+  type BillingPayment,
+  type BillingWebhookEvent,
+} from "@cohub/billing";
 
 process.env.LOG_LEVEL = "silent";
 
 let parse: () => Promise<BillingWebhookEvent> = async () => ({ id: "evt", type: "order.paid", payment: null });
-let qualify: (payment: { userId: string; paidAt: Date }) => Promise<unknown> = async () => null;
-const qualified: Array<{ userId: string; paidAt: Date }> = [];
+let qualify: (payment: BillingPayment) => Promise<unknown> = async () => null;
+const qualified: BillingPayment[] = [];
 
 mock.module("@cohub/billing", {
   namedExports: {
@@ -17,7 +22,7 @@ mock.module("@cohub/billing", {
 });
 mock.module("../src/referrals.js", {
   namedExports: {
-    qualifyReferralPayment: async (payment: { userId: string; paidAt: Date }) => {
+    qualifyReferralPayment: async (payment: BillingPayment) => {
       await qualify(payment);
       qualified.push(payment);
     },
@@ -42,7 +47,7 @@ test("verification failures are retried or rejected, unknown events are acknowle
 });
 
 test("payments are acknowledged only after qualification persists", async () => {
-  const payment = { userId: "user-1", paidAt: new Date() };
+  const payment = { userId: "user-1", paidAt: new Date(), productKey: "addon", paidAmountUsd: 10 };
   parse = async () => ({ id: "evt", type: "order.paid", payment });
 
   qualify = () => Promise.reject(new Error("database unavailable"));

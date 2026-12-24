@@ -48,6 +48,8 @@ const {
 	onToggleGroup,
 	onFocusTarget,
 	onSeek,
+	onScrub,
+	onScrubEnd,
 	onSelect,
 	onKey,
 	onMoveKeys,
@@ -68,6 +70,8 @@ const {
 	onToggleGroup: (target: string) => void;
 	onFocusTarget: (target: string) => void;
 	onSeek: (at: number) => void;
+	onScrub: (at: number) => void;
+	onScrubEnd: () => void;
 	onSelect: (selection: BoardDockSelection) => void;
 	onKey: (row: BoardTrackRow, on: boolean) => void;
 	onMoveKeys: (keys: BoardKeyRef[], delta: number) => void;
@@ -315,7 +319,7 @@ function pressRuler(event: PointerEvent) {
 	if (event.button !== 0) return;
 	scroller?.setPointerCapture(event.pointerId);
 	scrubbing = { pointerId: event.pointerId, candidates: allTimes(new Set()) };
-	onSeek(snap(timeAt(event.clientX), event, scrubbing.candidates));
+	onScrub(snap(timeAt(event.clientX), event, scrubbing.candidates));
 }
 
 function pressLane(event: PointerEvent) {
@@ -374,7 +378,7 @@ function move(event: PointerEvent) {
 		marquee.moved ||=
 			Math.hypot(point.x - marquee.x0, point.y - marquee.y0) >= DRAG_PX;
 	} else if (scrubbing?.pointerId === event.pointerId) {
-		onSeek(snap(timeAt(event.clientX), event, scrubbing.candidates));
+		onScrub(snap(timeAt(event.clientX), event, scrubbing.candidates));
 	}
 }
 
@@ -419,7 +423,10 @@ function release(event: PointerEvent) {
 				ids.add(element.dataset.key as string);
 		}
 		onSelect(ids.size ? { type: "keys", ids } : null);
-	} else if (scrubbing?.pointerId === event.pointerId) scrubbing = null;
+	} else if (scrubbing?.pointerId === event.pointerId) {
+		scrubbing = null;
+		onScrubEnd();
+	}
 }
 
 function cancel(event: PointerEvent) {
@@ -427,7 +434,10 @@ function cancel(event: PointerEvent) {
 	if (keyDrag?.pointerId === event.pointerId) keyDrag = null;
 	if (markerDrag?.pointerId === event.pointerId) markerDrag = null;
 	if (marquee?.pointerId === event.pointerId) marquee = null;
-	if (scrubbing?.pointerId === event.pointerId) scrubbing = null;
+	if (scrubbing?.pointerId === event.pointerId) {
+		scrubbing = null;
+		onScrubEnd();
+	}
 }
 
 function setZoom(next: number, clientX?: number) {

@@ -64,6 +64,10 @@ export type SpaceFsFileResponse = {
   content: string;
   delivery?: "inline" | "url";
   url?: string;
+  /** Opaque Runtime file version, independent of the stream URL's lifetime. */
+  readVersion?: string;
+  /** Expiring Runtime URLs must not be persisted as CDN assets. */
+  urlExpiresAt?: number;
   /** Same bytes as `url`, served as an attachment under `name`. */
   downloadUrl?: string;
   media?: MediaFacts;

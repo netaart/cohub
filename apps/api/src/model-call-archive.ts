@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { createLogger } from "@cohub/infra/logging";
 import { config } from "./config.js";
+import { encodeCompletionArchive } from "./llm/completion-archive.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const IMMUTABLE_PUBLIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -69,6 +70,8 @@ export type CompletionArchiveRecord = ModelCallArchiveBase & {
     temperature?: number | null;
     maxTokens?: number | null;
     thinkingLevel?: string | null;
+    promptCacheKey?: string | null;
+    cacheControl?: unknown;
     stream: boolean;
   };
   response: {
@@ -93,7 +96,7 @@ export type DecisionArchiveRecord = ModelCallArchiveBase & {
 
 async function writeModelCallArchive(kind: ModelCallKind, id: string, record: ModelCallArchiveBase) {
   const objectKey = buildModelCallObjectKey({ kind, spaceId: record.spaceId, id, at: new Date(record.startedAt) });
-  const content = `${JSON.stringify(record)}\n`;
+  const content = kind === "completions" ? encodeCompletionArchive(record) : `${JSON.stringify(record)}\n`;
   const sha256 = createHash("sha256").update(content).digest("hex");
   await getS3Client().send(new PutObjectCommand({
     Bucket: config.turnObjectS3Bucket,

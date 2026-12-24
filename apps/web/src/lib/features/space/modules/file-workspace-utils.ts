@@ -1,26 +1,7 @@
-import { normalizeMime, type SpaceFsChangedPayload } from "@cohub/protocol/fs";
-import type { SpaceFsEntry, SpaceFsFileResponse } from "@neta-art/cohub";
-import { isTextFileResponse } from "#lib/space-file-text.ts";
+import type { SpaceFsChangedPayload } from "@cohub/protocol/fs";
+import type { SpaceFsEntry } from "@neta-art/cohub";
+import { type FileView, isFileUrlExpired } from "#lib/space-file-text.ts";
 import type { SpaceFsNode } from "#lib/space-fs.ts";
-
-export const isMarkdownPath = (path: string) => /\.md$/i.test(path);
-
-export const isHtmlPath = (path: string) => /\.html?$/i.test(path);
-
-export const isPdfPath = (path: string) => /\.pdf$/i.test(path);
-
-export const isPdfFile = (
-	file: Pick<SpaceFsFileResponse, "path" | "mimeType"> | null | undefined,
-) =>
-	Boolean(
-		file &&
-			(normalizeMime(file.mimeType) === "application/pdf" ||
-				isPdfPath(file.path)),
-	);
-
-export const hasRenderedFilePreview = (file: SpaceFsFileResponse) =>
-	isTextFileResponse(file) &&
-	(isMarkdownPath(file.path) || isHtmlPath(file.path));
 
 export function makeFsNode(entry: SpaceFsEntry): SpaceFsNode {
 	return {
@@ -195,13 +176,13 @@ export function updateNodeState(
 
 /** Classify a failed optimistic save against the content it started from. */
 export function classifySaveConflict(
-	fresh: SpaceFsFileResponse | null | undefined,
+	freshContent: string | null | undefined,
 	baseContent: string,
 	attemptedContent: string,
 ): "already-saved" | "retry" | "conflict" {
-	if (!fresh || !isTextFileResponse(fresh)) return "conflict";
-	if (fresh.content === attemptedContent) return "already-saved";
-	if (fresh.content === baseContent) return "retry";
+	if (freshContent == null) return "conflict";
+	if (freshContent === attemptedContent) return "already-saved";
+	if (freshContent === baseContent) return "retry";
 	return "conflict";
 }
 
@@ -214,16 +195,8 @@ export type InlineFileFsChangeDisposition =
 type InlineFileFsChange = SpaceFsChangedPayload["changes"][number];
 
 export function hasSameFileVersion(
-	left:
-		| Pick<SpaceFsFileResponse, "mtimeMs" | "size">
-		| { mtimeMs?: number; size?: number }
-		| null
-		| undefined,
-	right:
-		| Pick<SpaceFsFileResponse, "mtimeMs" | "size">
-		| { mtimeMs?: number; size?: number }
-		| null
-		| undefined,
+	left: { mtimeMs?: number; size?: number } | null | undefined,
+	right: { mtimeMs?: number; size?: number } | null | undefined,
 ) {
 	return Boolean(
 		left &&
@@ -237,10 +210,24 @@ export function hasSameFileVersion(
 	);
 }
 
+export function canKeepStreamPreview(current: FileView, fresh: FileView) {
+	return Boolean(
+		current.url &&
+			fresh.url &&
+			current.urlExpiresAt !== undefined &&
+			fresh.urlExpiresAt !== undefined &&
+			!isFileUrlExpired(current) &&
+			current.path === fresh.path &&
+			current.mimeType === fresh.mimeType &&
+			current.readVersion === fresh.readVersion &&
+			hasSameFileVersion(current, fresh),
+	);
+}
+
 /** Decide whether an open file needs reconciliation without reading it first. */
 export function classifyInlineFileFsChange(input: {
 	change: InlineFileFsChange;
-	current: SpaceFsFileResponse | null;
+	current: Pick<FileView, "mtimeMs" | "size" | "readVersion"> | null;
 	dirty: boolean;
 	ownMutation: boolean;
 }): InlineFileFsChangeDisposition {
@@ -248,6 +235,7 @@ export function classifyInlineFileFsChange(input: {
 	if (input.change.kind === "delete") return "deleted";
 	if (
 		(input.change.kind === "create" || input.change.kind === "modify") &&
+		!input.current?.readVersion &&
 		hasSameFileVersion(input.current, input.change)
 	)
 		return "acknowledged";

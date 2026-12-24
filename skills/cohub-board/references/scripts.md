@@ -20,7 +20,8 @@ cohub boards examples custom | cohub boards apply <board> -i -
 - Export `draw(ctx, frame)` to paint Canvas 2D in item-local units within
   `width` × `height`, a default setup function for behavior, or both. Export
   `pixelated` and `frameRate` for pixel art.
-- `parameters` declares params that people can tune in the app. Animate them with tracks on
+- `parameters` declares params that people tune in the app (**Interactive settings** on the
+  selected item), so a drawn scene's colors, speeds or counts change without code. Animate them with tracks on
   `script.params.<name>` for an item's script, or `params.<name>` targeting a Board
   script's id.
 - `script.time` drives `frame.t` from a timeline, for a film or anything that is a
@@ -82,6 +83,10 @@ simulate `{"inputs": "…"}` step.
 camera like a camera track. Play and read-only views follow it until the viewer pans,
 `--camera` exports follow it, and editing never does. `examples arena` follows a
 character with a low camera.
+
+Captions, credits and sources go in a shot scene, `ctx.scene(items, { space: "screen",
+shot: true })`: laid out in the animation `viewport`'s pixels, it frames the same on every
+window and is drawn by camera exports without `--screen`. Plain screen scenes are UI.
 
 ## Board Apps
 

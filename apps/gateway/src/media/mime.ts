@@ -11,11 +11,19 @@ export function detectImageMimeType(buffer: Buffer) {
   return null;
 }
 
+const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/bmp": "bmp",
+  "image/tiff": "tiff",
+  "image/avif": "avif",
+  "image/heic": "heic",
+};
+
+/** The extension names the real type, so stored images a model cannot take stay recognizable by URL. */
 export function imageExtensionFromMimeType(mimeType: string) {
-  if (mimeType === "image/jpeg") return "jpg";
-  if (mimeType === "image/gif") return "gif";
-  if (mimeType === "image/webp") return "webp";
-  return "png";
+  return IMAGE_MIME_EXTENSIONS[mimeType] ?? "png";
 }
 
 export function isImageMimeType(value: string | null | undefined) {

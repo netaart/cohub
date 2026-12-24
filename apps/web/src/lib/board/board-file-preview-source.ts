@@ -20,13 +20,8 @@
  * written into the other space's board.
  */
 
-import type { SpaceFsChange } from "@cohub/protocol/fs";
-import {
-	isSpaceFsSymlink,
-	type SpaceFsFileResponse,
-	type SpaceFsPreparingFile,
-	type SpaceFsSymlink,
-} from "@neta-art/cohub";
+import { isTextMime, type SpaceFsChange } from "@cohub/protocol/fs";
+import { type SpaceFile, symlinkOf } from "@neta-art/cohub";
 import {
 	availabilityFromError,
 	type BoardFileSnapshotFacts,
@@ -37,10 +32,7 @@ import {
 	filePreviewScope,
 } from "@neta-art/cohub/board";
 import { sdk } from "#lib/sdk.ts";
-import {
-	isTextFileResponse,
-	tryResolveTextFileResponse,
-} from "#lib/space-file-text.ts";
+import { fileText } from "#lib/space-file-text.ts";
 
 /** Memoised results, keyed by space, path and mtime. */
 const MEMO_LIMIT = 512;
@@ -165,9 +157,9 @@ function remember(key: string, result: FilePreviewResult) {
 function shouldRead(request: PreviewRequest): boolean {
 	if (request.size !== undefined && request.size > FILE_EXCERPT_MAX_BYTES)
 		return false;
-	// Unknown mime: attempt the read, the response's own kind decides.
+	// Unknown mime: attempt the read, the file's own type decides.
 	if (request.mimeType === undefined || request.mimeType === null) return true;
-	return isTextFileResponse({ kind: "binary", mimeType: request.mimeType });
+	return isTextMime(request.mimeType);
 }
 
 async function readSnapshot(
@@ -186,41 +178,38 @@ async function readSnapshot(
 	// not go stale.
 	if (!shouldRead(request)) return { facts: base, complete: true };
 
-	let file: SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFsSymlink;
+	let file: SpaceFile | null;
 	try {
-		file = await sdk.space(spaceId).files.read(request.path);
+		file = await sdk.space(spaceId).files.get(request.path);
 	} catch (error) {
+		// A symlink has no content of its own to excerpt.
+		if (symlinkOf(error)) {
+			setAvailability(spaceId, request.path, "ok");
+			return { facts: base, complete: true };
+		}
 		// A failed read must not blank the card: the cached facts still render, and
 		// only a definitive 404/410 is treated as the file being gone. Incomplete, so
 		// the caller keeps whatever it already had.
 		setAvailability(spaceId, request.path, availabilityFromError(error));
 		return { facts: base, complete: false };
 	}
-	setAvailability(spaceId, request.path, "ok");
-	// A symlink has no content of its own to excerpt.
-	if (isSpaceFsSymlink(file)) return { facts: base, complete: true };
-	// Still being prepared: metadata-only is right for now, but incomplete, so
-	// the next pass retries rather than caching this.
-	if (!("content" in file)) return { facts: base, complete: false };
-	if (file.size > FILE_EXCERPT_MAX_BYTES) {
-		return {
-			facts: buildFileSnapshot({
-				path: request.path,
-				mimeType: file.mimeType,
-				size: file.size,
-				mtimeMs: file.mtimeMs,
-			}),
-			complete: true,
-		};
+	if (!file) {
+		setAvailability(spaceId, request.path, "missing");
+		return { facts: base, complete: false };
 	}
-	const { file: resolved } = await tryResolveTextFileResponse(file);
+	setAvailability(spaceId, request.path, "ok");
+	const meta = {
+		path: request.path,
+		mimeType: file.mimeType,
+		size: file.size,
+		mtimeMs: file.mtimeMs,
+	};
+	if (file.size > FILE_EXCERPT_MAX_BYTES)
+		return { facts: buildFileSnapshot(meta), complete: true };
 	return {
 		facts: buildFileSnapshot({
-			path: request.path,
-			content: isTextFileResponse(resolved) ? resolved.content : null,
-			mimeType: resolved.mimeType,
-			size: resolved.size,
-			mtimeMs: resolved.mtimeMs,
+			...meta,
+			content: await fileText(file).catch(() => null),
 		}),
 		complete: true,
 	};

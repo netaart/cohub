@@ -31,6 +31,7 @@ import {
 	Loader2,
 	LogOut,
 	MessageSquareText,
+	MonitorSmartphone,
 	PanelLeftClose,
 	PanelLeftOpen,
 	Pencil,
@@ -43,9 +44,10 @@ import {
 	X,
 } from "lucide-svelte";
 import { onDestroy, onMount, tick, untrack } from "svelte";
+import { prefersReducedMotion } from "svelte/motion";
 import { openAbout } from "#lib/about.ts";
 import { floatNear } from "#lib/actions/portal.ts";
-import { appHomeHref } from "#lib/app-entry.ts";
+import { appHomeHref, resolveAppHomeRoute } from "#lib/app-entry.ts";
 import { signOut } from "#lib/auth.ts";
 import { removeLegacyLocalStorage } from "#lib/cache/cleanup.ts";
 import { clearAllIndexedDbCache } from "#lib/cache/clear.ts";
@@ -82,8 +84,10 @@ import {
 import { requestAppNavigation } from "#lib/features/app/app-navigation-request.ts";
 import { formatBalance } from "#lib/features/billing/format.ts";
 import { currentCatalogSubscription } from "#lib/features/billing/product.ts";
+import ConnectionsNav from "#lib/features/connections/ConnectionsNav.svelte";
 import LibraryList from "#lib/features/library/LibraryList.svelte";
 import LibraryTabs from "#lib/features/library/LibraryTabs.svelte";
+import MachinesNav from "#lib/features/machines/MachinesNav.svelte";
 import ChatsPane from "#lib/features/sessions/ChatsPane.svelte";
 import { chatsInbox } from "#lib/features/sessions/chats-inbox.svelte.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
@@ -94,6 +98,12 @@ import { resourceFromUrl } from "#lib/features/space/modules/resource-app-route.
 import { withSidebarMainWindow } from "#lib/features/space/modules/window-route.ts";
 import SpacesViewsNav from "#lib/features/spaces/SpacesViewsNav.svelte";
 import { extractGenerationPromptPreview } from "#lib/generation-task-media.ts";
+import { isHosted } from "#lib/host-bridge.ts";
+import {
+	appUpdateUnseen,
+	markAppUpdateSeen,
+	readyAppUpdate,
+} from "#lib/host-update.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { hydrateLabelItemsById } from "#lib/labels/label-resource-hydrator.ts";
@@ -103,7 +113,10 @@ import {
 	type ResourceLabelMutationResult,
 	removeResourceFromLabel,
 } from "#lib/labels/resource-label-actions.ts";
-import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
+import {
+	useMediumShell,
+	useNarrowShell,
+} from "#lib/layout/compact-shell.svelte.ts";
 import { requestListScrollTop } from "#lib/layout/list-scroll-top.ts";
 import { libraryEntityAt } from "#lib/library-routes.ts";
 import { sameData } from "#lib/lists/live-list-core.ts";
@@ -114,6 +127,7 @@ import {
 	isAppAreaPage,
 	resolveAppArea,
 } from "#lib/mobile-nav.ts";
+import { downloadPath } from "#lib/native-downloads.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { RELEASE } from "#lib/project.ts";
 import { createRefreshCoordinator } from "#lib/refresh-coordinator.ts";
@@ -251,6 +265,16 @@ let expandedUserMenuAnchorEl: HTMLDivElement | null = $state(null);
 let helpMenuAnchorEl: HTMLDivElement | null = $state(null);
 let showUserMenu = $state(false);
 let showHelpMenu = $state(false);
+let hosted = $state(false);
+onMount(() => {
+	hosted = isHosted();
+});
+const appUpdate = $derived(readyAppUpdate());
+const appUpdateDot = $derived(appUpdateUnseen());
+$effect(() => {
+	const aboutShown = collapsed && !isMobile ? showUserMenu : showHelpMenu;
+	if (aboutShown && appUpdate) untrack(markAppUpdateSeen);
+});
 let spaces = $state<SpaceRecord[]>([]);
 let sessionIds = $state<string[]>([]);
 type SidebarSessionItem = SessionTreeItem & {
@@ -382,18 +406,11 @@ const workspaceRoute = $derived(
 	}),
 );
 const routeSpaceId = $derived(workspaceRoute.spaceId);
-const shown = $derived(isMobile || !useCompactShell());
+const isMediumShell = $derived(useMediumShell());
+const shown = $derived(isMobile || !useNarrowShell());
 const spacesHome = $derived(area === "spaces" && !routeSpaceId && !isMobile);
 const libraryEntity = $derived(libraryEntityAt(currentPath) ?? "spaces");
-const fallbackSpaceId = $derived.by(() => {
-	if (area !== "spaces" || routeSpaceId || !isMobile) return null;
-	void currentPath;
-	const userUuid = authStore.userUuid;
-	return userUuid ? (getRecentSpace(userUuid)?.spaceId ?? null) : null;
-});
-const currentSpaceId = $derived(
-	area === "spaces" ? (routeSpaceId ?? fallbackSpaceId) : null,
-);
+const currentSpaceId = $derived(area === "spaces" ? routeSpaceId : null);
 let destroyed = false;
 onDestroy(() => {
 	destroyed = true;
@@ -427,6 +444,14 @@ const sidebarSessionItems = $derived.by(() =>
 
 const currentSpace = $derived(
 	currentSpaceId ? (spaces.find((s) => s.id === currentSpaceId) ?? null) : null,
+);
+const canStartChat = $derived(
+	!currentSpace?.access ||
+		currentSpace.access.permissions.includes("session.prompt.readonly"),
+);
+const canSaveCheckpoint = $derived(
+	!currentSpace?.access ||
+		currentSpace.access.permissions.includes("checkpoint.edit"),
 );
 const canAssignLabels = $derived(
 	Boolean(currentSpace?.access?.permissions?.includes("space.label.assign")),
@@ -1500,8 +1525,13 @@ function ensureChatsSectionVisible() {
 	chatsCollapsed = false;
 }
 
+function expandSidebar() {
+	if (isMediumShell) uiState.mobileDrawerOpen = true;
+	else uiState.setLeftSidebarCollapsed(false);
+}
+
 function ensureSidebarVisibleForLabelFocus() {
-	if (collapsed) uiState.setLeftSidebarCollapsed(false);
+	if (collapsed) expandSidebar();
 }
 
 function scrollSidebarLabelIntoView(labelId: string, attempt = 0) {
@@ -1518,7 +1548,10 @@ function scrollSidebarLabelIntoView(labelId: string, attempt = 0) {
 		}
 		return;
 	}
-	scoped.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	scoped.scrollIntoView({
+		block: "nearest",
+		behavior: prefersReducedMotion.current ? "instant" : "smooth",
+	});
 	try {
 		scoped.focus({ preventScroll: true });
 	} catch {
@@ -2070,10 +2103,14 @@ function isPlainLeftClick(event: MouseEvent) {
 	);
 }
 
-function onHomeClick(event: MouseEvent) {
+async function onHomeClick(event: MouseEvent) {
 	if (!isPlainLeftClick(event)) return;
 	event.preventDefault();
-	const href = appHomeHref();
+	const from = page.url;
+	const href = authStore.isAuthenticated
+		? await resolveAppHomeRoute()
+		: appHomeHref();
+	if (destroyed || from !== page.url) return;
 	if (page.url.pathname === href) {
 		onClose?.();
 		requestListScrollTop();
@@ -3174,7 +3211,7 @@ $effect(() => {
 
 {#if shown}
 {#if collapsed && !isMobile}
-  <aside class="list-compact h-screen w-[52px] shrink-0 overflow-visible bg-[var(--sidebar-bg)]">
+  <aside class="list-compact h-full min-h-0 w-[52px] shrink-0 overflow-visible bg-[var(--sidebar-bg)]">
     <div class="flex h-full flex-col items-center overflow-visible border-r border-border-subtle/70 px-2 pt-1 pb-2">
       <a
         href={appHomeHref()}
@@ -3188,7 +3225,7 @@ $effect(() => {
       <button
         type="button"
         class="mt-1 flex h-8 w-8 items-center justify-center rounded-[6px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary"
-        onclick={() => uiState.setLeftSidebarCollapsed(false)}
+        onclick={expandSidebar}
         aria-label={m.sidebar_expand({}, { locale })}
         title={m.sidebar_expand_shortcut({}, { locale })}
       >
@@ -3247,6 +3284,7 @@ $effect(() => {
             {/if}
           </button>
           {#if currentSpace}
+            {#if canStartChat}
             <button
               type="button"
               class="new-chat-collapsed primary-key relative flex h-8 w-8 items-center justify-center rounded-[6px] bg-transparent text-brand transition-colors duration-100 hover:bg-brand-muted hover:text-brand"
@@ -3261,6 +3299,7 @@ $effect(() => {
                 <Plus class="h-4 w-4" />
               {/if}
             </button>
+            {/if}
             <button
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-[6px] transition-colors duration-100 {currentSpacePath === toSpaceIdPath(buildSpaceSettingsRoute(currentSpaceId!)) ? 'bg-bg-active text-text-primary' : 'text-text-tertiary hover:bg-bg-hover hover:text-text-secondary'}"
@@ -3279,6 +3318,7 @@ $effect(() => {
             >
               <Activity class="h-4 w-4" />
             </button>
+            {#if canSaveCheckpoint}
             <button
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-[6px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary"
@@ -3288,13 +3328,14 @@ $effect(() => {
             >
               <Save class="h-4 w-4" />
             </button>
+            {/if}
           {/if}
         </div>
 
         {#if currentSpace}
           <div class="mt-2 h-px w-6 bg-border-subtle/70"></div>
           <nav class="mt-2 flex w-full flex-1 flex-col items-center gap-1 overflow-visible">
-            <SidebarFlyout label={m.sidebar_labels({}, { locale })} active={Boolean(activeLabelResource)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_labels({}, { locale })} active={Boolean(activeLabelResource)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <Tags class="h-4 w-4" />
               {/snippet}
@@ -3313,19 +3354,19 @@ $effect(() => {
               {/if}
               {@render labelsSection(false)}
             </SidebarFlyout>
-            <SidebarFlyout label={m.sidebar_chats({}, { locale })} active={Boolean(activeSession)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_chats({}, { locale })} active={Boolean(activeSession)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <EntityIcon name="chat" class="h-4 w-4" />
               {/snippet}
               {@render chatsSection(false)}
             </SidebarFlyout>
-            <SidebarFlyout label={m.sidebar_saves({}, { locale })} active={Boolean(activeCheckpointId)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_saves({}, { locale })} active={Boolean(activeCheckpointId)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <History class="h-4 w-4" />
               {/snippet}
               {@render checkpointsFlyoutList()}
             </SidebarFlyout>
-            <SidebarFlyout label={m.sidebar_tasks({}, { locale })} active={Boolean(activeTaskId)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_tasks({}, { locale })} active={Boolean(activeTaskId)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <Activity class="h-4 w-4" />
               {/snippet}
@@ -3398,12 +3439,16 @@ $effect(() => {
               <a href={settingsReturnTo} class="rail-menu-item" onclick={(e) => { e.preventDefault(); showUserMenu = false; returnFromSettings(); }}><FolderKanban class="h-3.5 w-3.5" /><span>{m.nav_spaces({}, { locale })}</span></a>
             {/if}
             <a href="/trending" class="rail-menu-item" onclick={(e) => { e.preventDefault(); showUserMenu = false; handleNavigate('/trending'); }}><BarChart3 class="h-3.5 w-3.5" /><span>{m.sidebar_trending({}, { locale })}</span></a>
+            {#if !hosted}
+              <a href={downloadPath(locale === "zh-CN")} target="_blank" rel="noopener" class="rail-menu-item" onclick={() => { showUserMenu = false; }}><MonitorSmartphone class="h-3.5 w-3.5" /><span>{m.nav_download_apps({}, { locale })}</span></a>
+            {/if}
             <button type="button" class="rail-menu-item w-full" onclick={openHelpPanel}><Keyboard class="h-3.5 w-3.5" /><span>{m.sidebar_help({}, { locale })}</span></button>
-            <button type="button" class="rail-menu-item w-full" onclick={showAbout}><Info class="h-3.5 w-3.5" /><span>{m.about_title({}, { locale })}</span></button>
+            <button type="button" class="rail-menu-item w-full" onclick={showAbout}><Info class="h-3.5 w-3.5" /><span>{m.about_title({}, { locale })}</span>{#if appUpdate}<span class="ml-auto text-[11px] text-brand" title={m.app_update_ready_title({ version: appUpdate }, { locale })}>{m.app_update_ready({}, { locale })}</span>{/if}</button>
             <button type="button" class="rail-menu-item w-full" onclick={openFeedback}><MessageSquareText class="h-3.5 w-3.5" /><span>{m.sidebar_feedback({}, { locale })}</span></button>
             <button type="button" class="rail-menu-item w-full hover:text-error-soft" onclick={() => { showUserMenu = false; void handleLogout(); }}><LogOut class="h-3.5 w-3.5" /><span>{m.sidebar_sign_out({}, { locale })}</span></button>
           </div>
         {/if}
+        <div class="relative h-8 w-8">
         <button
           type="button"
           data-user-menu
@@ -3415,6 +3460,8 @@ $effect(() => {
         >
           <UserAvatar name={userDisplayName} avatarUrl={authStore.profile?.avatarUrl} seed={authStore.userUuid} size="md" class="h-full w-full border-0" />
         </button>
+        {#if appUpdateDot}<span class="update-dot" aria-hidden="true"></span>{/if}
+        </div>
       </div>
     </div>
   </aside>
@@ -3495,6 +3542,14 @@ $effect(() => {
     <LibraryTabs variant="sidebar" />
     {#if libraryEntity === "spaces"}
       <SpacesViewsNav variant="list" />
+    {:else if libraryEntity === "connections"}
+      <div class="mt-1 flex min-h-0 flex-1 flex-col">
+        <ConnectionsNav />
+      </div>
+    {:else if libraryEntity === "machines"}
+      <div class="mt-1 flex min-h-0 flex-1 flex-col">
+        <MachinesNav />
+      </div>
     {:else if libraryEntity === "inbox"}
       <div class="flex-1"></div>
     {:else}
@@ -3524,6 +3579,7 @@ $effect(() => {
     <!-- Action Buttons -->
     {#if currentSpace}
       <div class="px-1.5 py-1.5 shrink-0 space-y-[2px]">
+        {#if canStartChat}
         <button
           type="button"
           class="primary-key flex w-full items-center gap-2 rounded-[var(--sidebar-primary-action-radius)] border border-[color:var(--sidebar-primary-action-border)] bg-[var(--sidebar-primary-action-bg)] px-1.5 py-1.5 text-[var(--sidebar-primary-action-fg)] transition-colors duration-100 hover:bg-[var(--sidebar-primary-action-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -3541,6 +3597,7 @@ $effect(() => {
             <span class="ml-auto hidden rounded-[4px] border border-[color:var(--sidebar-primary-action-fg)]/20 px-1.5 py-px font-mono text-[10px] text-[color:var(--sidebar-primary-action-fg)]/80 xl:inline">⌘O</span>
           {/if}
         </button>
+        {/if}
         <button
           type="button"
           class="flex items-center gap-2 w-full px-1.5 py-1.5 rounded-[5px] text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors duration-100 disabled:opacity-50"
@@ -3559,6 +3616,7 @@ $effect(() => {
           <Activity class="w-3.5 h-3.5 shrink-0" />
           <span class="text-[12px] font-medium">{m.nav_activity({}, { locale })}</span>
         </button>
+        {#if canSaveCheckpoint}
         <button
           type="button"
           class="flex items-center gap-2 w-full px-1.5 py-1.5 rounded-[5px] text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors duration-100 disabled:opacity-50"
@@ -3568,6 +3626,7 @@ $effect(() => {
           <Save class="w-3.5 h-3.5 shrink-0" />
           <span class="text-[12px] font-medium">{m.sidebar_new_save({}, { locale })}</span>
         </button>
+        {/if}
         {#if createSessionError}
           <div class="px-2 py-1 text-[11px] text-error-soft">{createSessionError}</div>
         {/if}
@@ -3840,6 +3899,18 @@ $effect(() => {
           <BarChart3 class="w-3.5 h-3.5" />
           <span>{m.sidebar_trending({}, { locale })}</span>
         </a>
+        {#if !hosted}
+          <a
+            href={downloadPath(locale === "zh-CN")}
+            target="_blank"
+            rel="noopener"
+            class="flex items-center gap-2 px-2.5 py-[7px] text-[12px] text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors duration-100"
+            onclick={() => { showUserMenu = false; }}
+          >
+            <MonitorSmartphone class="w-3.5 h-3.5" />
+            <span>{m.nav_download_apps({}, { locale })}</span>
+          </a>
+        {/if}
 	        <button
 	          type="button"
 	          class="flex items-center gap-2 w-full px-2.5 py-[7px] text-[12px] text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors duration-100"
@@ -3919,19 +3990,22 @@ $effect(() => {
             >
               <Info class="h-4 w-4 shrink-0 text-text-tertiary" />
               <span class="min-w-0 flex-1">{m.about_title({}, { locale })}</span>
-              {#if RELEASE}<span class="shrink-0 font-mono text-[11px] text-text-placeholder">{RELEASE}</span>{/if}
+              {#if appUpdate}
+                <span class="shrink-0 text-[11px] text-brand" title={m.app_update_ready_title({ version: appUpdate }, { locale })}>{m.app_update_ready({}, { locale })}</span>
+              {:else if RELEASE}<span class="shrink-0 font-mono text-[11px] text-text-placeholder">{RELEASE}</span>{/if}
             </button>
           </div>
         {/if}
         <button
           type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          class="relative flex h-8 w-8 items-center justify-center rounded-[5px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
           aria-label={m.sidebar_open_help_menu({}, { locale })}
           title={m.sidebar_open_help_menu({}, { locale })}
           aria-expanded={showHelpMenu}
           onclick={() => { showUserMenu = false; showHelpMenu = !showHelpMenu; }}
         >
           <CircleHelp class="h-[18px] w-[18px]" />
+          {#if appUpdateDot}<span class="update-dot" aria-hidden="true"></span>{/if}
         </button>
       </div>
     </div>
@@ -3962,7 +4036,7 @@ $effect(() => {
 		color: var(--text-tertiary);
 		font-size: 13px;
 		text-align: left;
-		transition: background-color 100ms ease, color 100ms ease;
+		transition: background-color var(--motion-touch) var(--ease-out), color var(--motion-touch) var(--ease-out);
 	}
 
 	.label-tree-row:hover,
@@ -3979,7 +4053,7 @@ $effect(() => {
 		gap: 2px;
 		opacity: 0;
 		pointer-events: none;
-		transition: opacity 100ms ease;
+		transition: opacity var(--motion-touch) var(--ease-out);
 	}
 
 	.label-tree-row:hover .label-row-actions,
@@ -4057,8 +4131,8 @@ $effect(() => {
 		justify-content: center;
 		border-radius: 0.375rem;
 		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 	}
 
 	.rail-button:hover {
@@ -4066,6 +4140,17 @@ $effect(() => {
 		color: var(--color-text-secondary);
 	}
 
+	.update-dot {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		width: 7px;
+		height: 7px;
+		border-radius: 999px;
+		background: var(--brand);
+		box-shadow: 0 0 0 2px var(--sidebar-bg);
+		pointer-events: none;
+	}
 	.rail-menu-item {
 		display: flex;
 		align-items: center;
@@ -4074,8 +4159,8 @@ $effect(() => {
 		font-size: 0.75rem;
 		color: var(--color-text-tertiary);
 		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 	}
 
 	.rail-menu-item:hover {

@@ -3,8 +3,11 @@ import { Readable } from "node:stream";
 export const FEISHU_INBOUND_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FEISHU_INBOUND_IMAGE_TIMEOUT_MS = 15_000;
 export const FEISHU_INBOUND_IMAGE_MAX_COUNT = 8;
+export const FEISHU_INBOUND_FILE_MAX_BYTES = 50 * 1024 * 1024;
+export const FEISHU_INBOUND_FILE_TIMEOUT_MS = 60_000;
+export const FEISHU_INBOUND_FILE_MAX_COUNT = 5;
 
-function getReadableStream(response: unknown): Readable {
+export function feishuResourceStream(response: unknown): Readable {
   if (!response || typeof response !== "object") {
     throw new Error("Feishu resource response is empty");
   }
@@ -45,7 +48,7 @@ export async function readFeishuResourceBuffer(
 ): Promise<Buffer> {
   const maxBytes = options.maxBytes ?? FEISHU_INBOUND_IMAGE_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? FEISHU_INBOUND_IMAGE_TIMEOUT_MS;
-  const stream = getReadableStream(response);
+  const stream = feishuResourceStream(response);
 
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {

@@ -34,12 +34,13 @@ const {
 ) = $props();
 
 const className = $derived(
-	`rounded p-0.5 text-text-tertiary transition-colors hover:bg-bg-hover-strong disabled:cursor-not-allowed disabled:opacity-50 ${tone === "danger" ? "hover:text-status-error" : "hover:text-text-primary"}`,
+	`icon-key rounded p-0.5 text-text-tertiary transition-colors hover:bg-bg-hover-strong disabled:cursor-not-allowed disabled:opacity-50 ${tone === "danger" ? "hover:text-status-error" : "hover:text-text-primary"}`,
 );
 </script>
 
 {#if href}
 	<a
+		data-tone={tone}
 		class="inline-flex {className}"
 		{href}
 		target="_blank"
@@ -54,6 +55,7 @@ const className = $derived(
 {:else}
 	<button
 		type="button"
+		data-tone={tone}
 		class={className}
 		draggable="false"
 		{disabled}

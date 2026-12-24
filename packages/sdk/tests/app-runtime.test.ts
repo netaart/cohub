@@ -1227,15 +1227,6 @@ test("createSlugAppIdResolver resolves appId from getBySlug and caches only succ
 	assert.equal(await resolver(), "resolved-work-id");
 	assert.equal(await resolver(), "resolved-work-id");
 	assert.equal(calls, 2);
-
-	const legacy = createSlugAppIdResolver({
-		apiBaseUrl: "https://api.cohub.run",
-		ownerUsername: "tzwm",
-		spaceSlug: "playground",
-		appSlug: "pulsewall",
-		fetch: (async () => ({ ok: true, json: async () => ({ work: { id: "legacy-id" } }) }) as Response) as typeof globalThis.fetch,
-	});
-	assert.equal(await legacy(), "legacy-id");
 });
 
 test("PopupBrokerTransport rejects interactive request when appId cannot be resolved", async () => {
@@ -1274,29 +1265,6 @@ test("AppRuntimeApi isolates localStorage by resolved appId", async () => {
 
 	const token = await runtime.getAccessToken();
 	assert.equal(token, "cached-late-token");
-});
-
-test("CohubClientOptions.work keeps configuring broker mode (legacy key)", async () => {
-	const windowMock: { location: { origin: string }; parent?: unknown } = {
-		location: { origin: "https://my-work.example" },
-	};
-	windowMock.parent = windowMock;
-	globalThis.window = windowMock as unknown as Window & typeof globalThis;
-
-	const client = new CohubClient({
-		work: { mode: "broker", brokerOrigin: "https://cohub.run", appId: "app-1" },
-		getAccessToken: async () => null,
-	});
-	const context = await client.context();
-	assert.equal(context?.app.id, "app-1");
-
-	const clientWithAppKey = new CohubClient({
-		app: { mode: "broker", brokerOrigin: "https://cohub.run", appId: "app-2" },
-		work: { mode: "broker", brokerOrigin: "https://cohub.run", appId: "app-ignored" },
-		getAccessToken: async () => null,
-	});
-	const contextAppKey = await clientWithAppKey.context();
-	assert.equal(contextAppKey?.app.id, "app-2", "the canonical `app` key wins when both are set");
 });
 
 test("standalone sign-in preserves the return route and restores only the active storefront viewer", async (t) => {

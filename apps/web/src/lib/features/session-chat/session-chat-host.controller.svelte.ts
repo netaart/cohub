@@ -13,10 +13,11 @@ import {
 } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { SpaceFsChangedPayload } from "@cohub/protocol/fs";
-import type { GenerationContentBlock } from "@cohub/protocol/generation";
+import { buildGenerationRequestMessage } from "@cohub/protocol/generation";
 import {
 	continuesSessionRequest,
 	isAgentTurn,
+	MAX_SYSTEM_PROMPT_CHARS,
 	readSessionTurnOrigin,
 	type SessionTurnIndexItem,
 	type SessionTurnRecord,
@@ -24,29 +25,48 @@ import {
 } from "@cohub/protocol/model";
 import type { ChannelEnvelope } from "@cohub/protocol/realtime";
 import {
+	type Ask,
 	estimateColdResend,
 	extractBillingPayload,
 	type HarnessKind,
 	HttpError,
+	isHttpErrorCode,
+	type Permission,
 	type SessionRecord,
 } from "@neta-art/cohub";
 import { tick, untrack } from "svelte";
-import { classifyAccessError } from "#lib/access/access-state.ts";
+import {
+	classifyAccessError,
+	isUnreachableError,
+} from "#lib/access/access-state.ts";
+import {
+	resolveSessionCapabilities,
+	resolveSettledSessionPrompt,
+} from "#lib/access/session-capabilities.ts";
 import type { SessionListForkRecord } from "#lib/cache/db.ts";
 import { getCacheUserKey } from "#lib/cache/keys.ts";
 import { sessionTurnsRepo } from "#lib/cache/repositories/session-turns-repo.ts";
 import { shouldRefreshAgentCatalogs } from "#lib/cache/space-fs-invalidation.ts";
 import { minuteClock } from "#lib/clock.svelte.ts";
 import { noteViewerActivity } from "#lib/command-palette/palette-overview.ts";
+import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import type { ComposerRuntime } from "#lib/components/composer/runtime-picker.ts";
 import {
 	buildComposerTextContentBlock,
 	type ComposerFileAttachment,
 	type ComposerImageAttachment,
-	type ComposerTextAttachment,
 	MAX_COMPOSER_ATTACHMENTS,
 } from "#lib/composer-attachments.ts";
 import type { ComposerMode } from "#lib/composer-mode.ts";
+import {
+	type ComposerSystemPromptDraft,
+	composerSystemPromptView,
+	isSystemPromptFileName,
+	optimisticSystemPromptTurn,
+	resolveSessionSystemPrompt,
+	systemPromptRequest,
+	systemPromptTextDraft,
+} from "#lib/composer-system-prompt.ts";
 import {
 	createPromptTemplateController,
 	type PromptQuickAction,
@@ -57,10 +77,23 @@ import {
 	cachedRuntimeStatus,
 	refreshRuntimeStatus,
 } from "#lib/features/space/runtime-status.svelte.ts";
-import { isStale } from "#lib/features/space/runtime-status-view.ts";
+import {
+	isStale,
+	runsLocalHarnesses,
+} from "#lib/features/space/runtime-status-view.ts";
+import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
+import {
+	type GenerationRequest,
+	prepareGenerationRequest,
+} from "#lib/generation/generation-request.ts";
+import type {
+	ChatGenerationActions,
+	GenerationTurnView,
+} from "#lib/generation/generation-turn.ts";
 import { resolvePreferredGenerationModel } from "#lib/generation-model-catalog.ts";
 import { formatGenerationPolicyLabel } from "#lib/generation-policy-label.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { fetchMediaFile } from "#lib/media-download.ts";
 import { extractSpaceMentionsFromText } from "#lib/mentions/space.ts";
 import {
 	clampThinkingLevel,
@@ -72,11 +105,7 @@ import {
 	type ModelThinkingLevel,
 	resolveLocalModel,
 } from "#lib/model-catalog.ts";
-import {
-	formatQuotaAmount,
-	liveOffer,
-	multiplierLabel,
-} from "#lib/model-pricing.ts";
+import { liveOffer, multiplierLabel } from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
 	uploadChatAttachmentFile,
@@ -98,9 +127,11 @@ import type { SessionRelations } from "#lib/session-relations-context.ts";
 import type { TimelineItem } from "#lib/session-tree.ts";
 import {
 	createTurnTimelineBuilder,
+	getTurnRenderKey,
 	isQueuedMessageTurn,
 } from "#lib/session-turn-render.ts";
 import type { NewChatComposerApplyPayload } from "#lib/space-config.ts";
+import { buildSpaceTaskRoute } from "#lib/space-routes.ts";
 import { materializeSpaceEntries } from "#lib/space-upload.ts";
 import {
 	approvalChoiceKey,
@@ -120,14 +151,12 @@ import {
 	rememberComposerRuntime,
 } from "#lib/stores/composer-runtime-preference.ts";
 import {
-	readCreateModelPreference,
-	saveCreateModelPreference,
-} from "#lib/stores/create-model-preference.ts";
-import {
 	readDraftSessionModel,
 	saveDraftSessionModel,
 } from "#lib/stores/draft-session-model.ts";
+import { generationSettings } from "#lib/stores/generation-settings.svelte.ts";
 import { modelsCatalogStore } from "#lib/stores/models-catalog.svelte.ts";
+import { announceAsk } from "#lib/stores/session-asks.ts";
 import {
 	readSessionComposerDraftText,
 	removeSessionComposerDraftText,
@@ -158,7 +187,11 @@ import {
 } from "#lib/stores/session-list-cache.ts";
 import { unreadTracker } from "#lib/stores/session-state.svelte.ts";
 import { sessionStore } from "#lib/stores/session-store.ts";
-import { mergeTurnsById, turnsBehindIndex } from "#lib/stores/turn-cache.ts";
+import {
+	mergeTurnsById,
+	settledTurnsChangedOnServer,
+	turnsBehindIndex,
+} from "#lib/stores/turn-cache.ts";
 import {
 	loadMessageToolCalls,
 	loadTurnIntermediate,
@@ -184,6 +217,7 @@ import { createSessionGenerationPolicyController } from "./session-generation-po
 import { createSessionGenerationRealtimeController } from "./session-generation-realtime-controller.svelte.ts";
 import {
 	createSessionScrollController,
+	EMPTY_TURN_ANCHOR_GEOMETRY,
 	isSessionScrollAnchorKind,
 	isSessionScrollAnchorTurnLoaded,
 	resolveSessionScrollAnchorTargetIndex,
@@ -192,6 +226,12 @@ import {
 	type SessionScrollAnchorTarget,
 	shouldFollowSessionTail,
 } from "./session-scroll-controller.svelte.ts";
+import {
+	isSessionScrollHead,
+	resolveSessionScrollDefault,
+	resolveSessionScrollEntry,
+	type SessionScrollRestoreTarget,
+} from "./session-scroll-policy.ts";
 import { createSessionShareController } from "./session-share-controller.svelte.ts";
 import { createSessionTaskController } from "./session-task-controller.svelte.ts";
 import { createSessionTurnLoadingController } from "./session-turn-loading-controller.svelte.ts";
@@ -199,6 +239,7 @@ import {
 	adoptPromptSessionState,
 	areSessionTurnsEqual,
 	getTurnClientMessageId,
+	isChatTurnSource,
 	isOptimisticTurn,
 	isSameClientMessageTurn,
 	mergeComposerTurnSources,
@@ -273,9 +314,12 @@ setSpaceGenerationLastReleaseHandler((spaceId) => {
 export function createSessionChatHost(options: SessionChatHostOptions) {
 	let spaceId = $state("");
 	let route = $state<SessionChatRoute>({ kind: "none" });
-	let access = $state<SessionChatAccess>({
+	let access = $state.raw<SessionChatAccess>({
 		spaceLoadError: "",
 		spaceHasMinimalAccess: false,
+		workspaceDataAllowed: false,
+		spacePermissions: undefined,
+		spaceMember: false,
 		canCreateSession: false,
 		bootstrapping: false,
 	});
@@ -374,6 +418,30 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				? (sessionStateById[activeSessionId] ?? null)
 				: null,
 	);
+	const workspaceDataAllowed = $derived(access.workspaceDataAllowed);
+	const spacePermissions = $derived(access.spacePermissions);
+	let sessionPermissionsById = $state.raw<
+		Record<string, readonly Permission[]>
+	>({});
+	const activeSessionCapabilities = $derived(
+		resolveSessionCapabilities(
+			spacePermissions,
+			activeSessionId ? sessionPermissionsById[activeSessionId] : undefined,
+			authStore.isAuthenticated,
+		),
+	);
+	function resolveSessionDefaultScroll(sessionId: string) {
+		const state = sessionStateById[sessionId];
+		return resolveSessionScrollDefault({
+			canPrompt: resolveSettledSessionPrompt({
+				space: spacePermissions,
+				session: sessionPermissionsById[sessionId],
+				isAuthenticated: authStore.isAuthenticated,
+				spaceMember: access.spaceMember,
+			}),
+			headLoaded: Boolean(state?.loaded && !state.hasMore),
+		});
+	}
 	const activeSessionInitialLoadingVisible = $derived.by(() =>
 		Boolean(
 			activeSessionId && visibleInitialLoadingSessionIds[activeSessionId],
@@ -389,6 +457,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const aborting = $derived(composer.aborting);
 	const composerError = $derived(composer.error);
 	const composerErrorCode = $derived(composer.errorCode);
+	const composerNoticeHref = $derived(composer.errorHref);
 	const nextComposerDraftKey = $derived.by(() => {
 		if (sending && activeComposerDraftKey) return activeComposerDraftKey;
 		if (isNewSessionRoute)
@@ -418,7 +487,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
 			activeTurnIndex,
-		).filter(continuesSessionRequest),
+		).filter(
+			(turn) => continuesSessionRequest(turn) && !isChatTurnSource(turn),
+		),
 	);
 	const runtimeCatalog = $derived(cachedRuntimeStatus(spaceId));
 	// Never falls back to Cohub on its own, so a draft cannot silently move to the cloud.
@@ -512,7 +583,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 	$effect(() => {
 		const target = spaceId;
-		if (!target) return;
+		if (!target || !workspaceDataAllowed) return;
 		void loadRuntimeCatalog();
 		const refresh = () => {
 			if (document.visibilityState === "visible") void loadRuntimeCatalog();
@@ -520,9 +591,21 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		window.addEventListener("focus", refresh);
 		return () => window.removeEventListener("focus", refresh);
 	});
+	$effect(() => {
+		if (!spaceId || !workspaceDataAllowed) return;
+		untrack(() => {
+			void loadGenerationModelsCatalog();
+			void loadPromptTemplates();
+		});
+	});
 	const composerMode = $derived(composerSelection.mode);
-	let createModelId = $state<string | null>(null);
-	let createModelPreferenceRequest = 0;
+	const composerRunsLlm = $derived(
+		composerMode === "agent" || composerMode === "chat",
+	);
+	const turnHarness = $derived<HarnessKind>(
+		composerMode === "chat" ? "cohub" : composerHarness,
+	);
+	generationSettings.track();
 	const activeSessionLastGenerationModelId = $derived.by(() => {
 		const turns = mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
@@ -537,62 +620,52 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			.sort((a, b) => a.sequence - b.sequence);
 		return turns.at(-1)?.model ?? null;
 	});
-	const activeCreateModelId = $derived(
-		composerSelection.mode === "create" && composerSelection.modelId
+	const activeGenerationModelId = $derived(
+		composerSelection.mode === "generate" && composerSelection.modelId
 			? composerSelection.modelId
-			: (activeSessionLastGenerationModelId ?? createModelId),
+			: (activeSessionLastGenerationModelId ?? generationSettings.modelId),
 	);
-	const activeCreateModelDeclaration = $derived.by(() => {
+	const activeGenerationModelDeclaration = $derived.by(() => {
 		const catalog = generationModelsCatalog ?? [];
-		return resolvePreferredGenerationModel(catalog, activeCreateModelId);
+		return resolvePreferredGenerationModel(catalog, activeGenerationModelId);
 	});
-	const activeGenerationModel = $derived.by(() => {
-		const model = activeCreateModelDeclaration;
-		return model
-			? {
-					provider: "generation",
-					id: model.model,
-					name: model.title?.trim() || model.model,
-				}
-			: null;
-	});
-	// Offer and quota facts for the model the composer will submit to; the server decides the charge.
+	const activeGenerationParameters = $derived(
+		generationSettings.parameters(activeGenerationModelDeclaration?.model),
+	);
+	const activeGenerationCount = $derived(
+		generationSettings.count(activeGenerationModelDeclaration?.model),
+	);
+
+	function setGenerationParameter(name: string, value: unknown) {
+		const model = activeGenerationModelDeclaration;
+		if (model) generationSettings.setParameter(model.model, name, value);
+	}
+
+	function resetGenerationParameters() {
+		const model = activeGenerationModelDeclaration;
+		if (!model) return;
+		generationSettings.setParameters(model.model, {});
+		generationSettings.setCount(model.model, 1);
+	}
+
+	function setGenerationCount(count: number) {
+		const model = activeGenerationModelDeclaration;
+		if (model) generationSettings.setCount(model.model, count);
+	}
+
 	const composerPricingMeta = $derived.by(() => {
-		const now = minuteClock.now;
-		const items: Array<{ text: string; brand?: boolean }> = [];
-		const create =
-			composerMode === "create" ? activeCreateModelDeclaration : null;
 		const llm =
-			composerMode === "agent" &&
-			composerHarness === "cohub" &&
-			activeSessionModel
+			composerRunsLlm && turnHarness === "cohub" && activeSessionModel
 				? modelsCatalog?.find(
 						(item) =>
 							item.provider === activeSessionModel.provider &&
 							item.id === activeSessionModel.id,
 					)
 				: null;
-		const offer = liveOffer(create ? create.offer : llm?.offer, now);
-		if (offer)
-			items.push({
-				text: multiplierLabel(offer.multiplier, getLocale()),
-				brand: true,
-			});
-		const balance = billingQuotasStore.balance(create?.quota?.tokenType);
-		if (create?.quota && balance !== null)
-			items.push({
-				text: m.pricing_quota_left(
-					{
-						amount: formatQuotaAmount(
-							balance,
-							create.quota.parameter,
-							getLocale(),
-						),
-					},
-					{ locale: getLocale() },
-				),
-			});
-		return items;
+		const offer = liveOffer(llm?.offer, minuteClock.now);
+		return offer
+			? [{ text: multiplierLabel(offer.multiplier, getLocale()), brand: true }]
+			: [];
 	});
 	const generationPolicyMode = $derived(generationPolicy.mode);
 	const selectedGenerationModels = $derived(generationPolicy.selectedModels);
@@ -617,7 +690,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const skillsLoaded = $derived(skillsCtrl.loaded);
 	let showModelSelector = $state(false);
 	let restoredComposerModeKey: string | null = null;
-	let generationDraftSessionId = $state<string | null>(null);
+	let generationDraft = $state<{ spaceId: string; sessionId: string } | null>(
+		null,
+	);
 	let sessionModelById = $state<Record<string, SelectedModel | null>>({});
 	let sessionThinkingLevelById = $state<
 		Record<string, ModelThinkingLevel | null>
@@ -627,34 +702,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	let draftThinkingLevel = $state<ModelThinkingLevel | null>(null);
 
 	$effect(() => {
-		const authIdentity = authStore.loaded
-			? `${authStore.isAuthenticated}:${authStore.userUuid ?? authStore.claims?.sub ?? "guest"}`
-			: null;
-		untrack(() => {
-			const request = ++createModelPreferenceRequest;
-			createModelId = null;
-			if (!authIdentity) return;
-			void readCreateModelPreference()
-				.then((preference) => {
-					if (
-						request !== createModelPreferenceRequest ||
-						preference.userKey !== getCacheUserKey()
-					)
-						return;
-					createModelId = preference.modelId;
-				})
-				.catch(() => undefined);
-		});
-	});
-	$effect(() => {
-		const shouldLoad = authStore.loaded && composerMode === "create";
+		const shouldLoad =
+			authStore.loaded &&
+			workspaceDataAllowed &&
+			(composerMode === "generate" ||
+				activeSessionLastGenerationModelId !== null);
 		const authIdentity = authStore.userUuid ?? authStore.claims?.sub ?? "guest";
 		untrack(() => {
 			if (shouldLoad && authIdentity) void loadGenerationModelsCatalog();
 		});
 	});
 	$effect(() => {
-		if (composerMode === "create" && activeCreateModelDeclaration?.quota)
+		if (composerMode === "generate" && activeGenerationModelDeclaration?.quota)
 			untrack(() => billingQuotasStore.refresh());
 	});
 	$effect(() => {
@@ -662,8 +721,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const latestTurn = mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
 			activeTurnIndex,
-		).findLast((turn) => readSessionTurnOrigin(turn.meta)?.kind !== "reply");
-		const modeKey = `${sessionKey}:${latestTurn?.id ?? "none"}:${latestTurn?.executionKind ?? "agent"}`;
+		).findLast(
+			(turn) =>
+				readSessionTurnOrigin(turn.meta)?.kind !== "reply" &&
+				turn.executionKind !== "voice",
+		);
+		const modeKey = `${sessionKey}:${latestTurn ? getTurnRenderKey(latestTurn) : "none"}:${latestTurn?.executionKind ?? "agent"}`;
 		if (restoredComposerModeKey === modeKey) return;
 		untrack(() => {
 			restoredComposerModeKey = modeKey;
@@ -683,15 +746,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const chatChromeHeight = $derived(scroll.chatChromeHeight);
 	const listEl = $derived(scroll.listEl);
 	const turnIndexBySessionId = $derived(turnLoading.turnIndexBySessionId);
-	const loadingTurnSequence = $derived(turnLoading.loadingTurnSequence);
 	let currentTurnSequence = $state<number | null>(null);
 	let highlightedTurnSequence = $state<number | null>(null);
-	const turnMarkerPositions = $derived(scroll.turnMarkerPositions);
-	const turnMarkerHeights = $derived(scroll.turnMarkerHeights);
-	const timelineScrollTop = $derived(scroll.timelineScrollTop);
-	const timelineScrollHeight = $derived(scroll.timelineScrollHeight);
-	const timelineClientHeight = $derived(scroll.timelineClientHeight);
-	let showTurnBottomSheet = $state(false);
+	let showTurnList = $state(false);
 	let appliedRouteTurnKey = $state<string | null>(null);
 	let revealTurn = $state<{ sessionId: string; sequence: number } | null>(null);
 	let lastTurnIndexRefreshKey = "";
@@ -736,6 +793,29 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			? (turnIndexBySessionId[activeSessionId] ?? EMPTY_TURN_INDEX)
 			: EMPTY_TURN_INDEX,
 	);
+	let systemPromptDraft = $state<ComposerSystemPromptDraft | undefined>();
+	let systemPromptPick = 0;
+	let systemPromptReading = $state(false);
+	const sessionSystemPrompt = $derived(
+		resolveSessionSystemPrompt(
+			mergeComposerTurnSources(
+				activeSessionState?.turns ?? [],
+				activeTurnIndex,
+			),
+		),
+	);
+	const composerSystemPrompt = $derived(
+		composerMode === "chat"
+			? composerSystemPromptView(systemPromptDraft, sessionSystemPrompt)
+			: null,
+	);
+	$effect(() => {
+		void activeSessionId;
+		untrack(() => {
+			supersedeSystemPromptRead();
+			systemPromptDraft = undefined;
+		});
+	});
 
 	let previousSentTurns = EMPTY_SENT_TURNS;
 	const sentTurns = $derived.by(() => {
@@ -796,7 +876,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		);
 	});
 	const activeSessionModel = $derived(
-		composerSelection.mode === "agent" && composerSelection.model
+		(composerSelection.mode === "agent" || composerSelection.mode === "chat") &&
+			composerSelection.model
 			? composerSelection.model
 			: restoredSessionModel,
 	);
@@ -831,23 +912,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			});
 		}
 		return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
-	});
-	const loadedTurnSequences = $derived.by(() =>
-		(activeSessionState?.turns ?? [])
-			.map((turn) => turn.sequence)
-			.sort((a, b) => a - b),
-	);
-	const loadedMinTurnSequence = $derived(loadedTurnSequences.at(0) ?? null);
-	const loadedMaxTurnSequence = $derived(loadedTurnSequences.at(-1) ?? null);
-	const unloadedOlderTurnCount = $derived.by(() => {
-		if (loadedMinTurnSequence == null) return 0;
-		return activeTurnIndex.filter((t) => t.sequence < loadedMinTurnSequence)
-			.length;
-	});
-	const unloadedNewerTurnCount = $derived.by(() => {
-		if (loadedMaxTurnSequence == null) return 0;
-		return activeTurnIndex.filter((t) => t.sequence > loadedMaxTurnSequence)
-			.length;
 	});
 	const EMPTY_INTERMEDIATE_MESSAGES: ReturnType<
 		typeof buildStreamingStoredIntermediateMessages
@@ -929,13 +993,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	);
 	// Re-evaluated when the estimated cache lifetime ends or the tab returns.
 	let cacheClock = $state(Date.now());
-	// Per chat: queued "compact first" choices and the Turn whose notice was dismissed.
-	let compactFirstBySessionId = $state<Record<string, boolean>>({});
-	let dismissedColdResendBySessionId = $state<Record<string, string>>({});
+	let skippedCompactBySessionId = $state<Record<string, string>>({});
 	const coldResendEligible = $derived(
 		Boolean(activeSessionId) &&
-			composerMode === "agent" &&
-			composerHarness === "cohub" &&
+			composerRunsLlm &&
+			turnHarness === "cohub" &&
 			!activeSessionIsRunning,
 	);
 	const coldResendEstimate = $derived.by(() => {
@@ -954,15 +1016,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		coldResendEstimate &&
 			activeSessionId &&
 			cacheClock >= coldResendEstimate.expiresAt &&
-			dismissedColdResendBySessionId[activeSessionId] !==
-				coldResendEstimate.turnId
+			skippedCompactBySessionId[activeSessionId] !== coldResendEstimate.turnId
 			? coldResendEstimate
 			: null,
 	);
-	const compactFirstQueued = $derived(
-		Boolean(activeSessionId && compactFirstBySessionId[activeSessionId]),
-	);
-	const compactFirst = $derived(coldResendEligible && compactFirstQueued);
 	$effect(() => {
 		const expiresAt = coldResendEstimate?.expiresAt;
 		if (expiresAt == null) return;
@@ -1180,12 +1237,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		});
 	});
 
-	// Every measurement pass or cache clear bumps the version; recompute the
-	// current turn from the (possibly empty) cache right after each bump.
+	// Every measurement pass or cache clear replaces the geometry; recompute the
+	// current turn from the (possibly empty) cache right after each one.
 	// Covers prepends, content reflows above the viewport, and emptied
 	// timelines — none of which reliably fire a scroll event.
 	$effect(() => {
-		void scroll.turnMarkerMeasureVersion;
+		void scroll.turnAnchorGeometry;
 		untrack(() => updateCurrentTurnSequence());
 	});
 
@@ -1209,6 +1266,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const ownerSessionId = container.dataset.sessionId;
 		function handleScrollTrack() {
 			if (!ownerSessionId || activeSessionId !== ownerSessionId) return;
+			if (!scroll.shouldAutoFollow && scroll.isTurnAnchorGeometryStale())
+				scroll.scheduleTurnMarkerMeasure();
 			const isProgrammatic =
 				programmaticScrollActive ||
 				(programmaticScrollTarget != null &&
@@ -1263,49 +1322,64 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			scrollRestoreGeneration === restoreGeneration &&
 			scroll.pendingRestoreSessionId === targetId;
 		beginAnchorRestoreWait();
-		// Read the anchor untracked: scroll-capture writes to the anchor Map
+		// Read the record untracked: scroll-capture writes to the record Map
 		// must not re-trigger this effect.
-		const anchor = untrack(() => getSessionScrollAnchor(targetId));
-		if (!anchor) {
+		const entry = resolveSessionScrollEntry(
+			untrack(() => getSessionScrollRecord(targetId)),
+			resolveSessionDefaultScroll(targetId),
+		);
+		if (entry.kind === "pending") return;
+		if (entry.kind === "tail") {
 			// Deferred: the bottom restore cancels this restore by writing state
 			// this effect reads — running it synchronously would self-invalidate.
 			void tick().then(() => restoreSessionScrollToBottom(targetId));
 			return;
 		}
-		if (!isSessionScrollAnchorTurnLoaded(anchor, state.turns)) {
-			const loadKey = `${targetId}:${anchor.turnSequence}:${anchor.updatedAt}`;
-			if (!scrollAnchorWindowLoads.has(loadKey)) {
-				scrollAnchorWindowLoads.add(loadKey);
-				untrack(() => {
-					void ensureTurnWindowLoaded(targetId, anchor.turnSequence)
-						.catch((error) => {
-							console.warn(
-								"[session-scroll] Failed to load the saved turn window:",
-								error,
-							);
-						})
-						.then(() => {
-							if (!isRestoreTargetCurrent()) {
-								return;
-							}
-							const currentAnchor = getSessionScrollAnchor(targetId);
-							const currentState = sessionStateById[targetId];
-							if (
-								areSessionScrollAnchorsEqual(currentAnchor, anchor) &&
-								currentState &&
-								!isSessionScrollAnchorTurnLoaded(anchor, currentState.turns)
-							) {
-								clearSessionScrollAnchor(targetId);
-							}
-						})
-						.finally(() => scrollAnchorWindowLoads.delete(loadKey));
-				});
+		let restore: SessionScrollRestoreTarget;
+		if (entry.kind === "head") {
+			const headSequence = state.turns[0]?.sequence;
+			if (headSequence == null) {
+				void tick().then(() => restoreSessionScrollToHead(targetId));
+				return;
 			}
-			return;
+			restore = { head: true, turnSequence: headSequence, sessionId: targetId };
+		} else {
+			const anchor = entry.anchor;
+			if (!isSessionScrollAnchorTurnLoaded(anchor, state.turns)) {
+				const loadKey = `${targetId}:${anchor.turnSequence}:${anchor.updatedAt}`;
+				if (!scrollAnchorWindowLoads.has(loadKey)) {
+					scrollAnchorWindowLoads.add(loadKey);
+					untrack(() => {
+						void ensureTurnWindowLoaded(targetId, anchor.turnSequence)
+							.catch((error) => {
+								console.warn(
+									"[session-scroll] Failed to load the saved turn window:",
+									error,
+								);
+							})
+							.then(() => {
+								if (!isRestoreTargetCurrent()) {
+									return;
+								}
+								const currentAnchor = getSessionScrollAnchor(targetId);
+								const currentState = sessionStateById[targetId];
+								if (
+									areSessionScrollAnchorsEqual(currentAnchor, anchor) &&
+									currentState &&
+									!isSessionScrollAnchorTurnLoaded(anchor, currentState.turns)
+								) {
+									clearSessionScrollAnchor(targetId);
+								}
+							})
+							.finally(() => scrollAnchorWindowLoads.delete(loadKey));
+					});
+				}
+				return;
+			}
+			restore = { ...anchor, sessionId: targetId };
 		}
-		const restore = { ...anchor, sessionId: targetId };
 		untrack(() => {
-			revealTurn = { sessionId: targetId, sequence: anchor.turnSequence };
+			revealTurn = { sessionId: targetId, sequence: restore.turnSequence };
 		});
 		// Write untracked: this effect must not depend on the signal it writes
 		// (isSameActiveAnchorRestore reads scroll.activeAnchorRestore — a
@@ -1475,8 +1549,33 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		composer.clearError();
 	}
 
-	function setComposerError(message: string, code: string | null = null) {
-		composer.setError(message, code);
+	function setComposerError(
+		message: string,
+		code: string | null = null,
+		href: string | null = null,
+	) {
+		composer.setError(message, code, href);
+	}
+
+	function readPromptBlocked(error: unknown, spaceId: string | null) {
+		if (
+			!(error instanceof HttpError) ||
+			getHttpErrorCode(error) !== "prompt_blocked"
+		)
+			return null;
+		const body = error.body as Record<string, unknown>;
+		const hook = typeof body.hook === "string" ? body.hook : "";
+		const reason = typeof body.reason === "string" ? body.reason : "";
+		const taskRunId =
+			typeof body.taskRunId === "string" ? body.taskRunId : null;
+		return {
+			message: m.chat_prompt_blocked(
+				{ hook: hook.split("/").at(-1) || hook, reason },
+				{ locale: getLocale() },
+			),
+			href:
+				spaceId && taskRunId ? buildSpaceTaskRoute(spaceId, taskRunId) : null,
+		};
 	}
 
 	function clearComposerDraftSaveTimer() {
@@ -1710,7 +1809,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			name: catalogItem?.model.name as string | undefined,
 		} satisfies SelectedModel;
 		const thinkingLevel = model.thinkingLevel ?? null;
-		composerSelection = { mode: "agent", model: selected };
+		composerSelection = {
+			mode: composerMode === "chat" ? "chat" : "agent",
+			model: selected,
+		};
 		if (!activeSessionId) {
 			draftSessionModel = selected;
 			draftSessionModelManuallySelected = true;
@@ -1750,6 +1852,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	function getSessionScrollAnchor(sessionId: string) {
 		return scroll.getSessionScrollAnchor(sessionId);
+	}
+
+	function getSessionScrollRecord(sessionId: string) {
+		return scroll.getSessionScrollRecord(sessionId);
 	}
 
 	function clearSessionScrollAnchor(sessionId: string) {
@@ -1871,7 +1977,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	function markSessionFollowingTail(sessionId: string) {
-		clearSessionScrollAnchor(sessionId);
+		if (untrack(() => resolveSessionDefaultScroll(sessionId)) === "head") {
+			scroll.markSessionScrollTail(
+				SESSION_SCROLL_ANCHOR_STORAGE_KEY,
+				sessionId,
+			);
+		} else {
+			clearSessionScrollAnchor(sessionId);
+		}
 		const state = sessionStateById[sessionId];
 		unreadTracker.markViewed(sessionId, state?.session?.lastMessageId ?? null);
 	}
@@ -1949,6 +2062,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	async function refreshSessionsList() {
+		if (!workspaceDataAllowed) return;
 		if (refreshSessionsListInFlight) {
 			refreshSessionsListQueued = true;
 			return refreshSessionsListInFlight;
@@ -2015,14 +2129,17 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		userScrollActive = false;
 		clearProgrammaticScroll();
 		currentTurnSequence = null;
-		showTurnBottomSheet = false;
+		showTurnList = false;
 		ensureSessionModelLoaded(sessionId);
 		applySessionGenerationPolicy(sessionId);
 		// Do not let early layout growth follow the tail before the saved anchor
 		// cache has been loaded and classified.
-		scroll.shouldAutoFollow = sessionScrollAnchorsLoaded
-			? !getSessionScrollAnchor(sessionId)
-			: false;
+		scroll.shouldAutoFollow =
+			sessionScrollAnchorsLoaded &&
+			resolveSessionScrollEntry(
+				getSessionScrollRecord(sessionId),
+				resolveSessionDefaultScroll(sessionId),
+			).kind === "tail";
 		// Always restore local generation UI. Re-fetch tail only when switching
 		// back into a fully loaded session (mid-send leave / dual-host return).
 		void sessionGenerationStore
@@ -2228,6 +2345,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 						limit: 30,
 					});
 				if (!guard.isCurrent()) return;
+				if (response.access)
+					sessionPermissionsById = {
+						...sessionPermissionsById,
+						[sessionId]: response.access.permissions,
+					};
 				await syncGenerationStateFromTail(
 					sessionId,
 					response.turns,
@@ -2270,6 +2392,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			} catch (error) {
 				if (!guard.isCurrent()) return;
 				const fallback = sessionStateById[sessionId];
+				const turns = fallback?.turns ?? existing?.turns ?? [];
 				workspace.sessionStateById = {
 					...sessionStateById,
 					[sessionId]: {
@@ -2277,13 +2400,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 							fallback?.session ??
 							existing?.session ??
 							workspace.getSession(sessionId),
-						turns: fallback?.turns ?? existing?.turns ?? [],
+						turns,
 						loading: false,
 						loaded: Boolean(fallback?.loaded ?? existing?.loaded),
-						error: classifyAccessError(error, {
-							isAuthenticated: authStore.isAuthenticated,
-							resource: "session",
-						}),
+						error:
+							turns.length > 0 && isUnreachableError(error)
+								? null
+								: classifyAccessError(error, {
+										isAuthenticated: authStore.isAuthenticated,
+										resource: "session",
+									}),
 						hasMore: fallback?.hasMore ?? existing?.hasMore ?? true,
 						hasMoreNewer:
 							fallback?.hasMoreNewer ?? existing?.hasMoreNewer ?? false,
@@ -2320,6 +2446,56 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		for (const turnId of turnsBehindIndex(turns, index)) {
 			void hydrateTurnOnce({ sessionId, turnId, reason: "turn-index" });
 		}
+		const changed = settledTurnsChangedOnServer(turns, index);
+		if (changed.length) void refreshChangedTurns(sessionId, changed);
+	}
+
+	function refreshChangedTurns(
+		sessionId: string,
+		changed: SessionTurnRecord[],
+	) {
+		const opSpaceId = spaceId;
+		const userKey = getCacheUserKey();
+		const isCurrent = () =>
+			!disposed && spaceId === opSpaceId && getCacheUserKey() === userKey;
+		const key = `${opSpaceId}:${sessionId}:changed`;
+		const inFlight = turnHydrationInFlight.get(key);
+		if (inFlight) return inFlight;
+		const ids = new Set(changed.map((turn) => turn.id));
+		const run = (async () => {
+			let pending = changed;
+			for (let first = pending[0]; first && isCurrent(); first = pending[0]) {
+				const page = await sdk
+					.space(opSpaceId)
+					.session(sessionId)
+					.turns.listPaginated({
+						cursor: first.sequence > 1 ? first.sequence - 1 : undefined,
+						direction: "newer",
+						limit: 100,
+					});
+				const fetched = page.turns.filter((turn) => ids.has(turn.id));
+				if (fetched.length && isCurrent())
+					await applyNetworkTurns(
+						opSpaceId,
+						sessionId,
+						fetched,
+						page.session,
+						isCurrent,
+					);
+				const last = page.turns.at(-1)?.sequence;
+				if (last === undefined || !page.hasMore) break;
+				pending = pending.filter((turn) => turn.sequence > last);
+			}
+		})()
+			.catch((error) =>
+				console.warn("[turn-index] Failed to refresh changed turns:", error),
+			)
+			.finally(() => {
+				if (turnHydrationInFlight.get(key) === run)
+					turnHydrationInFlight.delete(key);
+			});
+		turnHydrationInFlight.set(key, run);
+		return run;
 	}
 
 	function getTurnAnchorNode(sequence: number) {
@@ -2328,28 +2504,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				`[data-turn-anchor="user"][data-turn-sequence="${sequence}"]`,
 			) ?? null
 		);
-	}
-
-	function snapScrollToNearestTurn(threshold = 32) {
-		if (!listEl) return false;
-		const anchors = Array.from(
-			listEl.querySelectorAll<HTMLElement>('[data-turn-anchor="user"]'),
-		);
-		let nearest: { sequence: number; distance: number } | null = null;
-		for (const anchor of anchors) {
-			const sequence = Number(anchor.dataset.turnSequence);
-			if (!Number.isFinite(sequence)) continue;
-			const targetTop = Math.max(
-				0,
-				getMessageElementAbsoluteTop(anchor) - TURN_SCROLL_ANCHOR_OFFSET,
-			);
-			const distance = Math.abs(targetTop - listEl.scrollTop);
-			if (!nearest || distance < nearest.distance) {
-				nearest = { sequence, distance };
-			}
-		}
-		if (!nearest || nearest.distance > threshold) return false;
-		return scrollToTurnAnchor(nearest.sequence);
 	}
 
 	function scrollToTurnAnchor(sequence: number) {
@@ -2711,6 +2865,40 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		replaceGenerationTurnId(input.sessionId, { nextTurnId: input.nextTurnId });
 	}
 
+	async function applyNetworkTurns(
+		opSpaceId: string,
+		sessionId: string,
+		turns: SessionTurnRecord[],
+		session: SessionRecord | null | undefined,
+		isCurrent: () => boolean,
+	) {
+		const current = sessionStateById[sessionId];
+		if (!current) return false;
+		const snapshot = await sessionTurnsRepo.mergeTurns(
+			opSpaceId,
+			sessionId,
+			turns,
+			{
+				session: session ?? current.session ?? null,
+				source: "network",
+			},
+		);
+		if (!isCurrent()) return false;
+		const latest = sessionStateById[sessionId];
+		if (!latest) return false;
+		workspace.sessionStateById = {
+			...sessionStateById,
+			[sessionId]: {
+				...latest,
+				session: snapshot.session ?? latest.session,
+				turns: normalizeTurnDuplicates(
+					mergeTurnsById(latest.turns, snapshot.turns),
+				),
+			},
+		};
+		return true;
+	}
+
 	function hydrateTurnOnce(input: {
 		sessionId: string;
 		turnId: string;
@@ -2730,31 +2918,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			.turns.get(input.turnId)
 			.then(async (response) => {
 				if (!isCurrent()) return;
-				const current = sessionStateById[input.sessionId];
-				if (!current) return;
-				const snapshot = await sessionTurnsRepo.mergeTurns(
-					opSpaceId,
-					input.sessionId,
-					[response.turn],
-					{
-						session: response.session ?? current.session ?? null,
-						source: "network",
-					},
-				);
-				if (!isCurrent()) return;
-				const latest = sessionStateById[input.sessionId];
-				if (!latest) return;
-				workspace.sessionStateById = {
-					...sessionStateById,
-					[input.sessionId]: {
-						...latest,
-						session: snapshot.session ?? latest.session,
-						turns: normalizeTurnDuplicates(
-							mergeTurnsById(latest.turns, snapshot.turns),
-						),
-					},
-				};
-				input.onHydrated?.();
+				if (
+					await applyNetworkTurns(
+						opSpaceId,
+						input.sessionId,
+						[response.turn],
+						response.session,
+						isCurrent,
+					)
+				)
+					input.onHydrated?.();
 			})
 			.catch((error) =>
 				console.warn(`[${input.reason}] Failed to load full turn:`, error),
@@ -3166,119 +3339,385 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		return targetSessionState;
 	}
 
-	async function handleDirectGenerationSend() {
-		const prompt = input.trim();
-		if ((!prompt && attachments.length === 0) || sending || !spaceId) return;
-		const selected = activeCreateModelDeclaration;
-		if (!selected) {
-			composer.setError("No generation model is available.");
-			return;
-		}
-		const sessionIdAtStart =
+	type GenerationDispatch = Pick<
+		GenerationRequest,
+		"model" | "content" | "parameters"
+	> & { count: number };
+
+	function insertOptimisticGenerationTurn(
+		sessionId: string,
+		request: GenerationDispatch,
+		clientMessageId: string,
+	) {
+		const state = sessionStateById[sessionId];
+		if (!state?.session) return null;
+		const now = new Date().toISOString();
+		const turn: SessionTurnRecord = {
+			id: crypto.randomUUID(),
+			sessionId,
+			userUuid: authStore.userUuid ?? null,
+			sequence: (state.turns.at(-1)?.sequence ?? 0) + 1,
+			executionKind: "direct_generation",
+			status: "queued",
+			intent: "followup",
+			userContent: buildGenerationRequestMessage({
+				taskId: "",
+				model: request.model.model,
+				parameters: request.parameters,
+				content: request.content,
+				count: request.count,
+			}).content,
+			userText: null,
+			assistantContent: null,
+			assistantText: null,
+			provider: null,
+			model: request.model.model,
+			stopReason: null,
+			errorMessage: null,
+			finalUsage: null,
+			totalUsage: null,
+			summary: null,
+			intermediateIndex: null,
+			intermediateSummary: null,
+			meta: {
+				optimistic: true,
+				executionKind: "direct_generation",
+				userId: authStore.userUuid ?? null,
+				clientMessageId,
+			},
+			authorProfile: authStore.profile,
+			startedAt: null,
+			completedAt: null,
+			durationMs: null,
+			createdAt: now,
+			updatedAt: now,
+		};
+		workspace.sessionStateById = {
+			...sessionStateById,
+			[sessionId]: {
+				...state,
+				turns: mergeTurnsById(state.turns, [turn], { preferIncoming: true }),
+			},
+		};
+		scroll.shouldAutoFollow = true;
+		void tick().then(() => requestBottomFollow({ immediate: true }));
+		return turn;
+	}
+
+	type GenerationTarget = {
+		spaceId: string;
+		sessionId: string | null;
+		fromNewSessionRoute: boolean;
+	};
+
+	function generationTarget(): GenerationTarget | null {
+		if (!spaceId) return null;
+		const draftId =
+			generationDraft?.spaceId === spaceId ? generationDraft.sessionId : null;
+		const sessionId =
 			activeSessionId ??
-			generationDraftSessionId ??
+			draftId ??
 			(isNewSessionRoute ? crypto.randomUUID() : null);
-		if (!activeSessionId && isNewSessionRoute)
-			generationDraftSessionId = sessionIdAtStart;
+		if (!activeSessionId && isNewSessionRoute && sessionId)
+			generationDraft = { spaceId, sessionId };
+		return { spaceId, sessionId, fromNewSessionRoute: isNewSessionRoute };
+	}
+
+	async function dispatchGeneration(
+		request: GenerationDispatch,
+		target: GenerationTarget,
+	) {
+		const { sessionId } = target;
 		const clientMessageId = crypto.randomUUID();
-		composer.sending = true;
-		composer.clearError();
+		const optimistic = sessionId
+			? insertOptimisticGenerationTurn(sessionId, request, clientMessageId)
+			: null;
 		try {
-			const imageAttachments = attachments.filter(
-				(attachment): attachment is ComposerImageAttachment =>
-					attachment.kind === "image",
-			);
-			const fileAttachments = attachments.filter(
-				(attachment): attachment is ComposerFileAttachment =>
-					attachment.kind === "file",
-			);
-			if (fileAttachments.length > 0)
-				throw new Error(
-					"Create mode supports text and image attachments only.",
-				);
-			const imageUpload = await uploadComposerImageDurables(
-				spaceId,
-				sessionIdAtStart,
-				imageAttachments,
-			);
-			const imageUrls = [...imageUpload.urls.values()];
-			if (imageUrls.length !== imageAttachments.length)
-				throw new Error("Failed to upload an image attachment.");
-			const textAttachments = attachments.filter(
-				(attachment): attachment is ComposerTextAttachment =>
-					attachment.kind === "text",
-			);
-			const content: GenerationContentBlock[] = [
-				...(prompt
-					? [{ type: "text", text: prompt } satisfies GenerationContentBlock]
-					: []),
-				...textAttachments.map(
-					(attachment) =>
-						({
-							type: "text",
-							text: attachment.text,
-						}) satisfies GenerationContentBlock,
-				),
-				...imageUrls.map(
-					(url) =>
-						({
-							type: "image",
-							source: { type: "url", url },
-						}) satisfies GenerationContentBlock,
-				),
-			];
-			const result = await sdk.space(spaceId).prompt({
+			const result = await sdk.space(target.spaceId).prompt({
 				mode: "create",
-				...(sessionIdAtStart ? { sessionId: sessionIdAtStart } : {}),
-				generation: { model: selected.model, content },
+				...(sessionId ? { sessionId } : {}),
+				generation: {
+					model: request.model.model,
+					content: request.content,
+					...(Object.keys(request.parameters).length > 0
+						? { parameters: request.parameters }
+						: {}),
+					...(request.count > 1 ? { count: request.count } : {}),
+				},
 				clientMessageId,
 				accessMode: "full_access",
 				intent: "followup",
 				schedule: { mode: "immediate" },
 			});
+			if (result.mode === "held") {
+				if (optimistic)
+					removeOptimisticTurn(optimistic.sessionId, optimistic.id);
+				if (generationDraft?.sessionId === sessionId) generationDraft = null;
+				announceAsk(result.ask);
+				if (result.sessionId !== sessionId && spaceId === target.spaceId)
+					await options.router.toSession(result.sessionId);
+				return;
+			}
 			if (result.mode !== "immediate")
 				throw new Error("Expected immediate generation response");
 			noteViewerActivity();
-			if (shouldClearComposerDraftAfterSend("create")) {
-				composer.clearDraft();
-				clearActiveComposerDraft();
+			const acceptedSessionId = result.session?.id ?? sessionId;
+			if (optimistic && acceptedSessionId === optimistic.sessionId) {
+				const state = sessionStateById[acceptedSessionId];
+				if (state)
+					workspace.sessionStateById = {
+						...sessionStateById,
+						[acceptedSessionId]: {
+							...state,
+							turns: normalizeTurnDuplicates(
+								mergeTurnsById(state.turns, [result.turn], {
+									preferIncoming: true,
+								}),
+							),
+						},
+					};
 			}
-			const acceptedSessionId = result.session?.id ?? sessionIdAtStart;
-			composerSelection = {
-				mode: "create",
-				modelId: result.turn.model ?? selected.model,
-			};
 			if (acceptedSessionId) {
 				startGenerationRequest(acceptedSessionId, {
-					spaceId,
+					spaceId: target.spaceId,
 					turnId: result.turn.id,
 				});
 			}
+			if (acceptedSessionId && generationDraft?.sessionId === sessionId)
+				generationDraft = null;
+			const stillThere =
+				spaceId === target.spaceId &&
+				(isNewSessionRoute || activeSessionId === sessionId);
 			if (
 				acceptedSessionId &&
-				(acceptedSessionId !== sessionIdAtStart || isNewSessionRoute)
+				(acceptedSessionId !== sessionId || target.fromNewSessionRoute)
 			) {
-				generationDraftSessionId = null;
-				await options.router.toSession(acceptedSessionId);
-				preserveComposerInputOnNextDraftKeyChange = true;
-			} else if (acceptedSessionId) {
-				generationDraftSessionId = null;
+				if (stillThere) {
+					await options.router.toSession(acceptedSessionId);
+					preserveComposerInputOnNextDraftKeyChange = true;
+				}
+			} else if (acceptedSessionId && !optimistic) {
 				await syncSessionNewer(acceptedSessionId, null);
 			}
+		} catch (error) {
+			if (optimistic) removeOptimisticTurn(optimistic.sessionId, optimistic.id);
+			const ask = isHttpErrorCode(error, "generation_needs_confirmation")
+				? (error.body as { ask?: Ask }).ask
+				: undefined;
+			if (ask) {
+				if (generationDraft?.sessionId === ask.sessionId)
+					generationDraft = null;
+				announceAsk(ask);
+				if (
+					(ask.sessionId !== sessionId || target.fromNewSessionRoute) &&
+					spaceId === target.spaceId &&
+					(isNewSessionRoute || activeSessionId === sessionId)
+				) {
+					await options.router.toSession(ask.sessionId);
+					preserveComposerInputOnNextDraftKeyChange = true;
+				}
+				return;
+			}
+			composer.setError(
+				error instanceof Error ? error.message : "Generation could not start.",
+			);
+		} finally {
+			// Admission may have drawn quota; refresh the hint from the server.
+			if (request.model.quota) billingQuotasStore.refresh({ force: true });
+		}
+	}
+
+	async function handleDirectGenerationSend() {
+		const prompt = input.trim();
+		const model = activeGenerationModelDeclaration;
+		const parameters = activeGenerationParameters;
+		if (
+			sending ||
+			(!prompt &&
+				attachments.length === 0 &&
+				!allowsParameterOnlyGeneration(model, parameters))
+		)
+			return;
+		if (!model) {
+			composer.setError("No generation model is available.");
+			return;
+		}
+		if (attachments.some((attachment) => attachment.kind === "file")) {
+			composer.setError(
+				"Create mode supports text and image attachments only.",
+			);
+			return;
+		}
+		const target = generationTarget();
+		if (!target) return;
+		// Everything the send needs is read now; the upload may outlive this view.
+		const count = activeGenerationCount;
+		const imageAttachments = attachments.filter(
+			(attachment): attachment is ComposerImageAttachment =>
+				attachment.kind === "image",
+		);
+		const text = [
+			prompt,
+			...attachments.flatMap((attachment) =>
+				attachment.kind === "text" ? [attachment.text] : [],
+			),
+		]
+			.filter(Boolean)
+			.join("\n\n");
+		const showsRunAtOnce = Boolean(
+			target.sessionId && sessionStateById[target.sessionId]?.session,
+		);
+		composer.sending = true;
+		let holdsLock = true;
+		composer.clearError();
+		try {
+			const { urls } = await uploadComposerImageDurables(
+				target.spaceId,
+				target.sessionId,
+				imageAttachments,
+			);
+			if (urls.size !== imageAttachments.length)
+				throw new Error("Failed to upload an image attachment.");
+			const request = prepareGenerationRequest({
+				model,
+				prompt: text,
+				references: imageAttachments.map((attachment) => ({
+					id: attachment.id,
+					type: "image",
+					url: urls.get(attachment.id) ?? "",
+					label: attachment.name,
+				})),
+				parameters,
+			});
+			if ("error" in request) {
+				composer.setError(request.error);
+				return;
+			}
+			if (showsRunAtOnce) {
+				composer.sending = false;
+				holdsLock = false;
+			}
+			await dispatchGeneration({ ...request, count }, target);
 		} catch (error) {
 			composer.setError(
 				error instanceof Error ? error.message : "Generation could not start.",
 			);
 		} finally {
-			composer.sending = false;
+			if (holdsLock) composer.sending = false;
 		}
 	}
+
+	function generationModel(modelId: string | null) {
+		return modelId
+			? (generationModelsCatalog?.find((model) => model.model === modelId) ??
+					null)
+			: null;
+	}
+
+	const retryingTurnIds = new Set<string>();
+
+	async function retryGeneration(view: GenerationTurnView, count?: number) {
+		if (retryingTurnIds.has(view.turn.id)) return;
+		const model = generationModel(view.request.model);
+		if (!model) {
+			composer.setError(
+				m.generation_model_unavailable({}, { locale: getLocale() }),
+			);
+			return;
+		}
+		const target = generationTarget();
+		if (
+			!target ||
+			(view.request.content.length === 0 &&
+				!allowsParameterOnlyGeneration(model, view.request.parameters))
+		)
+			return;
+		retryingTurnIds.add(view.turn.id);
+		try {
+			await dispatchGeneration(
+				{
+					model,
+					content: view.request.content,
+					parameters: view.request.parameters,
+					count: count ?? view.request.count,
+				},
+				target,
+			);
+		} finally {
+			retryingTurnIds.delete(view.turn.id);
+		}
+	}
+
+	async function attachGenerationReferences(urls: string[]) {
+		const origin = `${spaceId}:${activeSessionId}`;
+		const fetched = await Promise.allSettled(
+			urls.map((src) => fetchMediaFile({ src, type: "image" })),
+		);
+		if (`${spaceId}:${activeSessionId}` !== origin) return;
+		let failed = false;
+		for (const [index, result] of fetched.entries()) {
+			if (result.status === "rejected") {
+				failed = true;
+				continue;
+			}
+			const added = new Set(
+				(await composer.handlePickAttachments([result.value])).map(
+					({ id }) => id,
+				),
+			);
+			composer.setAttachments(
+				composer.attachments.map((attachment) =>
+					attachment.kind === "image" && added.has(attachment.id)
+						? { ...attachment, uploadedUrl: urls[index] }
+						: attachment,
+				),
+			);
+		}
+		if (failed)
+			composer.setError(m.attach_read_failed({}, { locale: getLocale() }));
+	}
+
+	function useGenerationAsReference(urls: string[]) {
+		if (composerMode !== "generate") setComposerMode("generate");
+		focusComposerSoon();
+		void attachGenerationReferences(urls);
+	}
+
+	function reuseGeneration(view: GenerationTurnView) {
+		const model = generationModel(view.request.model);
+		if (model) {
+			handleGenerationModelSelect(model.model);
+			generationSettings.setParameters(model.model, view.request.parameters);
+			generationSettings.setCount(model.model, view.request.count);
+		} else if (composerMode !== "generate") setComposerMode("generate");
+		for (const attachment of composer.attachments)
+			revokeComposerAttachmentPreview(attachment);
+		composer.restoreDraft(view.request.prompt, []);
+		composer.clearError();
+		focusComposerSoon();
+		void attachGenerationReferences(
+			view.request.references
+				.filter((reference) => reference.type === "image")
+				.map((reference) => reference.url),
+		);
+	}
+
+	const generationActions: ChatGenerationActions = {
+		reuse: reuseGeneration,
+		useAsReference: useGenerationAsReference,
+		retry: (view, count) => void retryGeneration(view, count),
+		openTask: (taskRunId) => void options.router.toTask(taskRunId),
+	};
 
 	function selectComposerRuntime(
 		harness: HarnessKind,
 		model?: LocalModelSelection,
 	) {
-		if (sending || composerMode !== "agent") return;
+		if (sending || !composerRunsLlm) return;
+		if (composerMode === "chat") {
+			if (harness === "cohub" && model) setSessionModel(model);
+			return;
+		}
 		harnessBySession = { ...harnessBySession, [harnessSelectionKey]: harness };
 		if (harness === "cohub") {
 			if (model) setSessionModel(model);
@@ -3293,7 +3732,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	const composerRuntime: ComposerRuntime = {
 		get harness() {
-			return composerHarness;
+			return turnHarness;
 		},
 		get model() {
 			return localModel;
@@ -3302,34 +3741,64 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return approvalMode;
 		},
 		get local() {
-			return runtimeCatalog?.kind === "local";
+			return runsLocalHarnesses(runtimeCatalog);
 		},
 		get online() {
 			return runtimeCatalog?.online ?? false;
 		},
 		get harnesses() {
-			return runtimeCatalog?.kind === "local"
-				? (runtimeCatalog.capabilities?.harnesses ?? [])
+			return runsLocalHarnesses(runtimeCatalog) && composerMode !== "chat"
+				? (runtimeCatalog?.capabilities?.harnesses ?? [])
 				: [];
 		},
 		get models() {
 			return runtimeCatalog?.capabilities?.models ?? [];
 		},
 		get commands() {
-			return runtimeCatalog?.kind === "local" && isLocalHarness(composerHarness)
-				? (runtimeCatalog.capabilities?.commands?.[composerHarness]?.listed ??
-						[])
+			return runsLocalHarnesses(runtimeCatalog) && isLocalHarness(turnHarness)
+				? (runtimeCatalog?.capabilities?.commands?.[turnHarness]?.listed ?? [])
 				: [];
 		},
 		limitsFor: (harness: LocalHarness) =>
-			runtimeCatalog?.kind === "local"
-				? (runtimeCatalog.limits?.[harness] ?? [])
+			runsLocalHarnesses(runtimeCatalog)
+				? (runtimeCatalog?.limits?.[harness] ?? [])
 				: [],
 		modelFor: localModelFor,
 		approvalFor,
 		refresh: refreshLocalModels,
 		select: selectComposerRuntime,
 		setApproval: setApprovalMode,
+	};
+
+	const composerGeneration: ComposerGeneration = {
+		get model() {
+			return activeGenerationModelDeclaration;
+		},
+		get models() {
+			return generationModelsCatalog ?? [];
+		},
+		get parameters() {
+			return activeGenerationParameters;
+		},
+		get count() {
+			return activeGenerationCount;
+		},
+		get loading() {
+			return generationPolicy.modelsCatalogLoading;
+		},
+		get loaded() {
+			return generationPolicy.modelsCatalogLoaded;
+		},
+		get error() {
+			return generationPolicy.modelsCatalogFailed
+				? m.generation_model_load_failed({}, { locale: getLocale() })
+				: null;
+		},
+		load: () => void loadGenerationModelsCatalog(),
+		select: selectGenerationModel,
+		setParameter: setGenerationParameter,
+		setCount: setGenerationCount,
+		reset: resetGenerationParameters,
 	};
 
 	function canUseHarness(harness: HarnessKind) {
@@ -3345,25 +3814,27 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	function setComposerMode(mode: ComposerMode) {
 		if (sending || composerMode === mode) return;
 		composerSelection =
-			mode === "create"
-				? { mode, modelId: activeCreateModelId }
+			mode === "generate"
+				? { mode, modelId: activeGenerationModelId }
 				: mode === "note"
 					? { mode }
 					: { mode, model: restoredSessionModel };
-		showModelSelector = false;
 		clearComposerError();
-		if (mode === "agent") void loadModelsCatalog();
+		if (mode === "agent" || mode === "chat") void loadModelsCatalog();
 	}
 
-	function handleCreateModelSelect(modelId: string) {
+	function selectGenerationModel(modelId: string) {
 		const selected = generationModelsCatalog?.find(
 			(model) => model.model === modelId,
 		);
-		if (!selected) return;
-		composerSelection = { mode: "create", modelId: selected.model };
-		createModelId = selected.model;
-		void saveCreateModelPreference(selected.model, getCacheUserKey());
-		focusComposerSoon();
+		if (!selected) return false;
+		composerSelection = { mode: "generate", modelId: selected.model };
+		generationSettings.selectModel(selected.model);
+		return true;
+	}
+
+	function handleGenerationModelSelect(modelId: string) {
+		if (selectGenerationModel(modelId)) focusComposerSoon();
 	}
 
 	/**
@@ -3378,17 +3849,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			focusComposerSoon();
 			return;
 		}
-		if (composerMode !== "agent") setComposerMode("agent");
+		if (!composerRunsLlm) setComposerMode("agent");
 		composer.input = command;
 		void handleSend();
 	}
 
 	async function handleSend(): Promise<boolean> {
-		if (composerMode === "create") {
+		if (composerMode === "generate") {
 			await handleDirectGenerationSend();
-			// Admission may have drawn quota; refresh the hint from the server.
-			if (activeCreateModelDeclaration?.quota)
-				billingQuotasStore.refresh({ force: true });
 			return false;
 		}
 		if (
@@ -3399,10 +3867,19 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		)
 			return false;
 		const isNote = composerMode === "note";
-		const harness = composerHarness;
-		// The queued choice applies even if the notice is hidden by a running Turn.
+		const isChat = composerMode === "chat";
+		if (isChat && systemPromptReading) return false;
+		const harness = turnHarness;
+		if (
+			isChat &&
+			attachments.some((attachment) => attachment.kind === "file")
+		) {
+			setComposerError(m.composer_chat_files_unsupported());
+			return false;
+		}
+		const sentSystemPromptDraft = isChat ? systemPromptDraft : undefined;
 		const sendCompactFirst =
-			!isNote && harness === "cohub" && compactFirstQueued;
+			!isNote && harness === "cohub" && Boolean(coldResend);
 		// Fail closed: a disconnected Runtime must never dispatch a local turn.
 		if (!isNote && !canUseHarness(harness)) {
 			setComposerError(m.runtime_harness_unavailable());
@@ -3450,6 +3927,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const pendingInput = input;
 		const pendingAttachments = attachments;
 		const optimisticTurnId = crypto.randomUUID();
+		const optimisticSystemPromptTurnId = crypto.randomUUID();
 		const clientMessageId = crypto.randomUUID();
 		const currentUser = {
 			uuid: authStore.userUuid ?? null,
@@ -3521,7 +3999,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				}),
 			];
 			const sandboxPaths =
-				materializeSource.length > 0 && !isNote
+				materializeSource.length > 0 && !isNote && !isChat
 					? await materializeDurableUrlsToSandbox(
 							opSpaceId,
 							sessionId,
@@ -3565,14 +4043,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 			const pendingViewportContexts = viewport.takeSendSnapshot();
 			// Prefer sandbox paths when available; otherwise durable public URLs.
-			const referenceText = sandboxPaths.length
-				? buildFileReferencesText(sandboxPaths)
-				: [
-						buildFileReferencesText(durableFileUrls),
-						buildImageReferencesText([...imageUrls.values()]),
-					]
-						.filter(Boolean)
-						.join("\n\n");
+			const referenceText = isChat
+				? buildFileReferencesText(durableFileUrls)
+				: sandboxPaths.length
+					? buildFileReferencesText(sandboxPaths)
+					: [
+							buildFileReferencesText(durableFileUrls),
+							buildImageReferencesText([...imageUrls.values()]),
+						]
+							.filter(Boolean)
+							.join("\n\n");
 			uploadedReferenceText = referenceText;
 			text = [userText, referenceText].filter(Boolean).join("\n\n");
 			const attachmentBlocks: ContentBlock[] = attachments.flatMap(
@@ -3643,8 +4123,20 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			// New chat: wait for prompt (server creates session); keep sending state.
 			if (!isNewChat && sessionId && targetSessionState?.session) {
 				const now = new Date().toISOString();
+				const systemPromptTurn = !sentSystemPromptDraft
+					? null
+					: optimisticSystemPromptTurn({
+							draft: sentSystemPromptDraft,
+							id: optimisticSystemPromptTurnId,
+							sessionId,
+							sequence: (targetSessionState.turns.at(-1)?.sequence ?? 0) + 1,
+							clientMessageId,
+							user: currentUser,
+						});
 				const sequenceHint =
-					(targetSessionState.turns.at(-1)?.sequence ?? 0) + 1;
+					(systemPromptTurn?.sequence ??
+						targetSessionState.turns.at(-1)?.sequence ??
+						0) + 1;
 				hasActiveTurn = !isNote && activeSessionIsRunning;
 				optimisticTurn = {
 					id: optimisticTurnId,
@@ -3670,6 +4162,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					meta: {
 						optimistic: true,
 						harness,
+						...(isChat ? { mode: "chat" } : {}),
 						// Mirrors the server's request meta, which local model restore reads.
 						...(model ? { model: model.id, provider: model.provider } : {}),
 						...(thinkingLevel ? { requestedThinkingLevel: thinkingLevel } : {}),
@@ -3689,9 +4182,13 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					...sessionStateById,
 					[sessionId]: {
 						...targetSessionState,
-						turns: mergeTurnsById(targetSessionState.turns, [optimisticTurn], {
-							preferIncoming: true,
-						}),
+						turns: mergeTurnsById(
+							targetSessionState.turns,
+							systemPromptTurn
+								? [systemPromptTurn, optimisticTurn]
+								: [optimisticTurn],
+							{ preferIncoming: true },
+						),
 					},
 				};
 				// Sending a message is an explicit intent to jump back to the live edge.
@@ -3714,27 +4211,68 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 							content,
 							clientMessageId,
 						}
-					: {
-							...(sessionId ? { sessionId } : {}),
-							content,
-							model: model?.id,
-							provider: model?.provider,
-							harness,
-							...(thinkingLevel ? { thinkingLevel } : {}),
-							...(sentApprovalMode ? { approvalMode: sentApprovalMode } : {}),
-							...(serviceTier ? { serviceTier } : {}),
-							...(sendCompactFirst ? { compactFirst: true } : {}),
-							clientMessageId,
-							...(harness === "cohub"
-								? { generationPolicy: buildTurnGenerationPolicy() }
-								: {}),
-							accessMode: "full_access",
-							intent: "followup",
-							schedule: { mode: "immediate" },
-						},
+					: isChat
+						? {
+								mode: "chat",
+								...(sessionId ? { sessionId } : {}),
+								content,
+								model: model?.id,
+								provider: model?.provider,
+								...(thinkingLevel ? { thinkingLevel } : {}),
+								...(sendCompactFirst ? { compactFirst: true } : {}),
+								...(sentSystemPromptDraft
+									? { systemPrompt: systemPromptRequest(sentSystemPromptDraft) }
+									: {}),
+								clientMessageId,
+								intent: "followup",
+								schedule: { mode: "immediate" },
+							}
+						: {
+								...(sessionId ? { sessionId } : {}),
+								content,
+								model: model?.id,
+								provider: model?.provider,
+								harness,
+								...(thinkingLevel ? { thinkingLevel } : {}),
+								...(sentApprovalMode ? { approvalMode: sentApprovalMode } : {}),
+								...(serviceTier ? { serviceTier } : {}),
+								...(sendCompactFirst ? { compactFirst: true } : {}),
+								clientMessageId,
+								...(harness === "cohub"
+									? { generationPolicy: buildTurnGenerationPolicy() }
+									: {}),
+								accessMode: "full_access",
+								intent: "followup",
+								schedule: { mode: "immediate" },
+							},
 			);
+			if (sendResult.mode === "held") {
+				if (sessionId) {
+					removeOptimisticTurn(sessionId, optimisticTurnId);
+					removeOptimisticTurn(sessionId, optimisticSystemPromptTurnId);
+					resetGeneration(sessionId);
+				}
+				announceAsk(sendResult.ask);
+				for (const attachment of pendingAttachments)
+					revokeComposerAttachmentPreview(attachment);
+				viewport.markSendSucceeded();
+				if (isNewChat && !disposed && spaceId === opSpaceId) {
+					resolvedNewSessionId = sendResult.sessionId;
+					workspace.activeSessionId = sendResult.sessionId;
+					void options.router
+						.toSession(sendResult.sessionId)
+						.catch(() => undefined);
+				}
+				return true;
+			}
 			if (sendResult.mode !== "immediate") {
 				throw new Error("Expected immediate prompt response");
+			}
+			if (sentSystemPromptDraft) {
+				if (systemPromptDraft === sentSystemPromptDraft)
+					systemPromptDraft = undefined;
+				if (sessionId && sendResult.systemPromptTurnId === null)
+					removeOptimisticTurn(sessionId, optimisticSystemPromptTurnId);
 			}
 			if (
 				local &&
@@ -3743,7 +4281,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			) {
 				delete localModelsBySession[sentModelKey];
 			}
-			if (isNewChat && !isNote) {
+			if (isNewChat && !isNote && !isChat) {
 				const key = composerRuntimeKey(opSpaceId);
 				rememberedRuntimes = {
 					...rememberedRuntimes,
@@ -3758,11 +4296,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				writeApprovalChoice(sentApprovalKey, null);
 				approvalChoices = { ...approvalChoices, [sentApprovalKey]: null };
 			}
-			if (sendCompactFirst && sessionId)
-				compactFirstBySessionId = {
-					...compactFirstBySessionId,
-					[sessionId]: false,
-				};
 			// The server accepted the prompt even if this host moved elsewhere.
 			// Invalidate before the UI-only early return so Recent revalidates later.
 			noteViewerActivity();
@@ -3911,19 +4444,35 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					: rawSendError;
 			const sendErrorCode = getHttpErrorCode(error);
 			const locale = getLocale();
+			const blocked = readPromptBlocked(error, opSpaceId);
 			const displayError =
-				hadFileUpload || hadImageUpload
+				blocked?.message ??
+				(hadFileUpload || hadImageUpload
 					? uploadCompleted
 						? m.attach_send_failed_uploaded({}, { locale })
 						: (describeUploadError(error, locale) ??
 							m.attach_upload_failed({}, { locale }))
-					: sendError;
-			setComposerError(displayError, sendErrorCode);
+					: sendError);
+			setComposerError(displayError, sendErrorCode, blocked?.href ?? null);
 			if (sessionId && !isNote)
-				failGeneration(sessionId, sendError, { errorCode: sendErrorCode });
+				failGeneration(sessionId, blocked?.message ?? sendError, {
+					errorCode: sendErrorCode,
+				});
 			const current = sessionId ? sessionStateById[sessionId] : null;
 			const failedSessionId = sessionId;
-			if (current && optimisticTurn && failedSessionId) {
+			if (blocked && current && failedSessionId) {
+				workspace.sessionStateById = {
+					...sessionStateById,
+					[failedSessionId]: {
+						...current,
+						turns: current.turns.filter(
+							(turn) =>
+								turn.id !== optimisticTurnId &&
+								turn.id !== optimisticSystemPromptTurnId,
+						),
+					},
+				};
+			} else if (current && optimisticTurn && failedSessionId) {
 				const failedAt = new Date().toISOString();
 				const failedTurn = {
 					id: optimisticTurnId,
@@ -3963,7 +4512,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					[failedSessionId]: {
 						...current,
 						turns: mergeTurnsById(
-							current.turns.filter((turn) => turn.id !== optimisticTurnId),
+							current.turns.filter(
+								(turn) =>
+									turn.id !== optimisticTurnId &&
+									turn.id !== optimisticSystemPromptTurnId,
+							),
 							[failedTurn],
 							{ preferIncoming: true },
 						),
@@ -4060,9 +4613,24 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			scheduleAnchorRestoreRetry();
 			return;
 		}
-		// The saved target never became restorable: default to the latest turn.
+		// The saved target never became restorable: fall back to the default.
 		clearSessionScrollAnchor(sessionId);
-		restoreSessionScrollToBottom(sessionId);
+		if (resolveSessionDefaultScroll(sessionId) === "head") {
+			restoreSessionScrollToHead(sessionId);
+		} else {
+			restoreSessionScrollToBottom(sessionId);
+		}
+	}
+
+	function restoreSessionScrollToHead(sessionId: string) {
+		if (disposed || activeSessionId !== sessionId) return;
+		if (!getSessionScrollList(sessionId)) return;
+		cancelSessionScrollRestore(sessionId);
+		scroll.shouldAutoFollow = false;
+		requestAnimationFrame(() => {
+			if (activeSessionId !== sessionId) return;
+			setProgrammaticScrollTop(0);
+		});
 	}
 
 	function restoreSessionScrollToBottom(sessionId: string) {
@@ -4080,17 +4648,19 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		});
 	}
 
-	function isSameActiveAnchorRestore(
-		restore: SessionScrollAnchor & { sessionId: string },
-	) {
+	function isSameActiveAnchorRestore(restore: SessionScrollRestoreTarget) {
 		const current = scroll.activeAnchorRestore;
-		return Boolean(
-			current &&
-				current.sessionId === restore.sessionId &&
-				current.itemKey === restore.itemKey &&
-				current.turnSequence === restore.turnSequence &&
-				current.kind === restore.kind,
-		);
+		if (
+			!current ||
+			current.sessionId !== restore.sessionId ||
+			current.turnSequence !== restore.turnSequence
+		) {
+			return false;
+		}
+		if (isSessionScrollHead(current) || isSessionScrollHead(restore)) {
+			return isSessionScrollHead(current) && isSessionScrollHead(restore);
+		}
+		return current.itemKey === restore.itemKey && current.kind === restore.kind;
 	}
 
 	/** Scroll events fire many times per gesture; capture once per frame. */
@@ -4169,12 +4739,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	function updateCurrentTurnSequence() {
 		if (!activeSessionId || !getSessionScrollList(activeSessionId)) return;
-		const geometry = scroll.getTurnAnchorGeometry(activeSessionId);
-		// Same probe as before: ~35% down the viewport, capped at 160px.
-		const probe =
-			scroll.timelineScrollTop +
-			Math.min(160, scroll.timelineClientHeight * 0.35);
-		const next = findCurrentTurnAnchorSequence(geometry, probe);
+		const next = findCurrentTurnAnchorSequence(
+			scroll.getTurnAnchorGeometry(activeSessionId),
+			{
+				scrollTop: scroll.timelineScrollTop,
+				clientHeight: scroll.timelineClientHeight,
+				scrollHeight: scroll.timelineScrollHeight,
+			},
+		);
 		if (currentTurnSequence !== next) currentTurnSequence = next;
 	}
 
@@ -4201,6 +4773,17 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		requestAnimationFrame(() => {
 			if (programmaticScrollEpoch === epoch) clearProgrammaticScroll();
 		});
+	}
+
+	function dragTimelineTo(scrollTop: number) {
+		if (!activeSessionId) return;
+		const list = getSessionScrollList(activeSessionId);
+		if (!list) return;
+		beginUserScroll();
+		list.scrollTop = Math.min(
+			Math.max(0, list.scrollHeight - list.clientHeight),
+			Math.max(0, scrollTop),
+		);
 	}
 
 	function beginUserScroll() {
@@ -4266,8 +4849,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return "missing" as const;
 		}
 		const list = getSessionScrollList(restore.sessionId);
+		if (!list) return "missing" as const;
+		if (isSessionScrollHead(restore)) {
+			const headMounted = list.querySelector(
+				`[data-turn-sequence="${restore.turnSequence}"]`,
+			);
+			if (!headMounted) return "missing" as const;
+			scroll.shouldAutoFollow = false;
+			setProgrammaticScrollTop(0);
+			return "complete" as const;
+		}
 		const node = findSessionScrollAnchorNode(restore.sessionId, restore);
-		if (!list || !node) return "missing" as const;
+		if (!node) return "missing" as const;
 		const target = resolveSessionScrollRestore({
 			anchorTop: getMessageElementAbsoluteTop(node),
 			anchorOffset: restore.offset,
@@ -4402,6 +4995,95 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	function handleRemoveAttachment(id: string) {
 		composer.handleRemoveAttachment(id);
+	}
+
+	function setSystemPromptText(name: string, text: string) {
+		const draft = systemPromptTextDraft(name, text);
+		if (draft === "too_large") {
+			setComposerError(
+				m.system_prompt_too_large({
+					max: MAX_SYSTEM_PROMPT_CHARS.toLocaleString(getLocale()),
+				}),
+			);
+			return false;
+		}
+		supersedeSystemPromptRead();
+		systemPromptDraft = draft;
+		clearComposerError();
+		return true;
+	}
+
+	function supersedeSystemPromptRead() {
+		systemPromptPick += 1;
+		systemPromptReading = false;
+	}
+
+	async function readSystemPromptFile(file: File) {
+		const pick = ++systemPromptPick;
+		systemPromptReading = true;
+		try {
+			const text = await file.text();
+			return pick === systemPromptPick ? text : undefined;
+		} catch {
+			if (pick === systemPromptPick) setComposerError(m.attach_read_failed());
+			return undefined;
+		} finally {
+			if (pick === systemPromptPick) systemPromptReading = false;
+		}
+	}
+
+	async function handlePickSystemPrompt(file: File) {
+		if (!isSystemPromptFileName(file.name)) {
+			setComposerError(m.system_prompt_unsupported());
+			return;
+		}
+		const text = await readSystemPromptFile(file);
+		if (text !== undefined) setSystemPromptText(file.name, text);
+	}
+
+	function handleSystemPromptPath(path: string) {
+		if (!isSystemPromptFileName(path)) {
+			setComposerError(m.system_prompt_unsupported());
+			return;
+		}
+		supersedeSystemPromptRead();
+		systemPromptDraft = { kind: "path", path };
+		clearComposerError();
+	}
+
+	async function useAttachmentAsSystemPrompt(id: string) {
+		const attachment = attachments.find((item) => item.id === id);
+		if (!attachment || attachment.kind === "image") return;
+		if (
+			attachment.kind !== "text" &&
+			!isSystemPromptFileName(attachment.name)
+		) {
+			setComposerError(m.system_prompt_unsupported());
+			return;
+		}
+		const text =
+			attachment.kind === "text"
+				? attachment.text
+				: await readSystemPromptFile(attachment.file);
+		if (text !== undefined && setSystemPromptText(attachment.name, text))
+			composer.handleRemoveAttachment(id);
+	}
+
+	function discardSystemPromptDraft() {
+		supersedeSystemPromptRead();
+		systemPromptDraft = undefined;
+	}
+
+	function removeOptimisticTurn(sessionId: string, turnId: string) {
+		const current = sessionStateById[sessionId];
+		if (!current?.turns.some((turn) => turn.id === turnId)) return;
+		workspace.sessionStateById = {
+			...sessionStateById,
+			[sessionId]: {
+				...current,
+				turns: current.turns.filter((turn) => turn.id !== turnId),
+			},
+		};
 	}
 
 	function focusComposerSoon() {
@@ -4652,7 +5334,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				pendingTailReconcileSessionId = null;
 				clearProgrammaticScroll();
 				currentTurnSequence = null;
-				showTurnBottomSheet = false;
+				showTurnList = false;
 				scroll.shouldAutoFollow = true;
 				focusComposerSoon();
 			})
@@ -4686,7 +5368,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			clearProgrammaticScroll();
 			scrollAnchorWindowLoads.clear();
 			lastTurnIndexRefreshKey = "";
-			showTurnBottomSheet = false;
+			showTurnList = false;
 			appliedRouteTurnKey = null;
 			share.reset();
 			tasks.reset();
@@ -4727,7 +5409,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		clearProgrammaticScroll();
 		scrollAnchorWindowLoads.clear();
 		lastTurnIndexRefreshKey = "";
-		showTurnBottomSheet = false;
+		showTurnList = false;
 		appliedRouteTurnKey = null;
 		share.reset();
 		tasks.reset();
@@ -4737,7 +5419,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		draftSessionModelManuallySelected = false;
 		promptTemplatesCtrl.restore(nextSpaceId);
 		skillsCtrl.restore(nextSpaceId);
-		void loadPromptTemplates();
 		loadSessionScrollAnchors();
 		route = { kind: "none" };
 	}
@@ -4746,6 +5427,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		return (
 			current.spaceLoadError === next.spaceLoadError &&
 			current.spaceHasMinimalAccess === next.spaceHasMinimalAccess &&
+			current.workspaceDataAllowed === next.workspaceDataAllowed &&
+			current.spacePermissions === next.spacePermissions &&
+			current.spaceMember === next.spaceMember &&
 			current.canCreateSession === next.canCreateSession &&
 			current.bootstrapping === next.bootstrapping
 		);
@@ -4805,6 +5489,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					scroll.shouldAutoFollow = false;
 					void jumpToTurn(route.turnSequence);
 				}
+			} else {
+				appliedRouteTurnKey = null;
 			}
 			return;
 		}
@@ -4838,7 +5524,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				clearProgrammaticScroll();
 				pendingTailReconcileSessionId = null;
 				currentTurnSequence = null;
-				showTurnBottomSheet = false;
+				showTurnList = false;
 			}
 			appliedRouteTurnKey = null;
 			return;
@@ -4861,7 +5547,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			clearProgrammaticScroll();
 			pendingTailReconcileSessionId = null;
 			currentTurnSequence = null;
-			showTurnBottomSheet = false;
+			showTurnList = false;
 		}
 		appliedRouteTurnKey = null;
 	}
@@ -4871,7 +5557,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const state = sessionId ? sessionStateById[sessionId] : null;
 		if (
 			sessionId &&
-			state?.error?.kind === "error" &&
+			(state?.error?.kind === "error" || state?.error?.kind === "offline") &&
 			!state.loaded &&
 			!state.loading
 		) {
@@ -4977,6 +5663,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get access() {
 			return access;
 		},
+		get workspaceDataAllowed() {
+			return workspaceDataAllowed;
+		},
+		get activeSessionCapabilities() {
+			return activeSessionCapabilities;
+		},
 		get isNewSessionRoute() {
 			return isNewSessionRoute;
 		},
@@ -5008,20 +5700,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get coldResend() {
 			return coldResend;
 		},
-		get compactFirst() {
-			return compactFirst;
-		},
-		setCompactFirst(value: boolean) {
-			if (!activeSessionId) return;
-			compactFirstBySessionId = {
-				...compactFirstBySessionId,
-				[activeSessionId]: value,
-			};
-		},
-		dismissColdResend() {
+		skipCompact() {
 			if (!activeSessionId || !coldResend) return;
-			dismissedColdResendBySessionId = {
-				...dismissedColdResendBySessionId,
+			skippedCompactBySessionId = {
+				...skippedCompactBySessionId,
 				[activeSessionId]: coldResend.turnId,
 			};
 		},
@@ -5034,12 +5716,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get activeSessionModel() {
 			return activeSessionModel;
 		},
-		get activeGenerationModel() {
-			return activeGenerationModel;
-		},
-		get createModelId() {
-			return activeCreateModelDeclaration?.model ?? null;
-		},
+		generationActions,
 		/** Model recorded on the session from server turns (no draft/override). */
 		get activeSessionTurnModel() {
 			return activeSessionLastTurnModel;
@@ -5064,20 +5741,15 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return composerHarness;
 		},
 		composerRuntime,
+		composerGeneration,
+		get composerSystemPrompt() {
+			return composerSystemPrompt;
+		},
 		get runtimeCatalog() {
 			return runtimeCatalog;
 		},
 		get generationModelsCatalog() {
 			return generationModelsCatalog;
-		},
-		get generationModelsLoading() {
-			return generationPolicy.modelsCatalogLoading;
-		},
-		get generationModelsLoaded() {
-			return generationPolicy.modelsCatalogLoaded;
-		},
-		get generationModelsError() {
-			return generationPolicy.modelsCatalogError;
 		},
 		get generationPolicyMode() {
 			return generationPolicyMode;
@@ -5134,6 +5806,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get composerShowsBillingAction() {
 			return composerShowsBillingAction;
 		},
+		get composerNoticeHref() {
+			return composerNotice ? composerNoticeHref : null;
+		},
 		get composerBillingIntent() {
 			return composerBillingIntent;
 		},
@@ -5188,49 +5863,37 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		set chatChromeHeight(v: number) {
 			scroll.chatChromeHeight = v;
 		},
-		get turnMarkerPositions() {
-			return turnMarkerPositions;
-		},
-		get turnMarkerHeights() {
-			return turnMarkerHeights;
-		},
-		get timelineScrollTop() {
-			return timelineScrollTop;
-		},
-		get timelineScrollHeight() {
-			return timelineScrollHeight;
-		},
-		get timelineClientHeight() {
-			return timelineClientHeight;
-		},
 		get activeTurnRailItems() {
 			return activeTurnRailItems;
+		},
+		get turnRailGeometry() {
+			const geometry = scroll.turnAnchorGeometry;
+			return activeSessionId && geometry.sessionId === activeSessionId
+				? geometry
+				: EMPTY_TURN_ANCHOR_GEOMETRY;
+		},
+		get timelineScrollTop() {
+			return scroll.timelineScrollTop;
+		},
+		get timelineClientHeight() {
+			return scroll.timelineClientHeight;
 		},
 		get revealTurnSequence() {
 			return revealTurn?.sessionId === activeSessionId
 				? revealTurn.sequence
 				: null;
 		},
-		get unloadedOlderTurnCount() {
-			return unloadedOlderTurnCount;
-		},
-		get unloadedNewerTurnCount() {
-			return unloadedNewerTurnCount;
-		},
 		get currentTurnSequence() {
 			return currentTurnSequence;
-		},
-		get loadingTurnSequence() {
-			return loadingTurnSequence;
 		},
 		get highlightedTurnSequence() {
 			return highlightedTurnSequence;
 		},
-		get showTurnBottomSheet() {
-			return showTurnBottomSheet;
+		get showTurnList() {
+			return showTurnList;
 		},
-		set showTurnBottomSheet(v: boolean) {
-			showTurnBottomSheet = v;
+		set showTurnList(v: boolean) {
+			showTurnList = v;
 		},
 		get followupQueue() {
 			return followupQueue;
@@ -5268,6 +5931,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return isDraftNewSessionRoute;
 		},
 		handleRemoveAttachment,
+		handlePickSystemPrompt,
+		handleSystemPromptPath,
+		useAttachmentAsSystemPrompt,
+		discardSystemPromptDraft,
 		handleRemoveViewportContext,
 		preloadOlderTurns,
 		handleTimelineMarkdownRenderStart,
@@ -5280,7 +5947,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		persistSessionScrollAnchorsNow,
 		jumpToTurnAndUpdateUrl,
 		setProgrammaticScrollTop,
-		snapScrollToNearestTurn,
+		dragTimelineTo,
 		forceScrollToBottom,
 		loadOlderTurns,
 		syncSessionNewer,
@@ -5292,7 +5959,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		loadModelsCatalog,
 		loadGenerationModelsCatalog,
 		loadPromptTemplates,
-		handleCreateModelSelect,
+		handleGenerationModelSelect,
 		setGenerationPolicyMode,
 		setGenerationModelSelected,
 		setGenerationEnumValueSelected,

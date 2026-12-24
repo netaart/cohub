@@ -251,6 +251,9 @@ function formatLocalWorkspace(workspace: LocalPromptWorkspace): string {
   const mappings = localHostRoots(workspace);
   const start = workspace.hostRoot ? `\`${workspace.hostRoot}\`` : `the ${SANDBOX_WORKSPACE_PATH} folder`;
   let out = `This Space runs on the user's own machine through Cohub Local. Shell commands run directly on the host and start in ${start}; use host paths or paths relative to it.`;
+  if (workspace.hostRoot && /^[A-Za-z]:[\\/]/.test(workspace.hostRoot)) {
+    out += "\nOn Windows, keep background commands from opening terminals. For console tools launched by a detached worker, set windowsHide: true in Node.js or creationflags=subprocess.CREATE_NO_WINDOW in Python on the child launch itself.";
+  }
   if (mappings.length > 0) out += `\nSandbox path → host path:\n${mappings.map(([sandboxPath, hostPath]) => `- ${sandboxPath} → ${hostPath}`).join("\n")}`;
   return out;
 }

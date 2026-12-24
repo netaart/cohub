@@ -67,6 +67,8 @@ type SandboxCapabilities struct {
 	RTC                bool `json:"rtc,omitempty"`
 	// Mounts: mounts.sync / mounts.write mirror the cloud read-only mounts into a local sandbox.
 	Mounts bool `json:"mounts,omitempty"`
+	// MountsStaged: mounts.put / mounts.commit stage a mount over several messages.
+	MountsStaged bool `json:"mountsStaged,omitempty"`
 }
 
 type SandboxProcessStats struct {

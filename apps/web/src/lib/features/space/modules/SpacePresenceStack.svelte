@@ -72,7 +72,6 @@ function locationLabel(item?: Record<string, unknown>) {
 		case "task":
 			return m.presence_in_task({}, options);
 		case "app":
-		case "work":
 			return m.presence_in_app({}, options);
 		case "cronjob":
 			return m.presence_in_cronjob({}, options);

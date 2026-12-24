@@ -33,8 +33,6 @@ export class SearchApi {
     input?: {
       spaceLimit?: number;
       recentSpaces?: { id: string; timestamp: number }[];
-      /** @deprecated Use `recentSpaces`; ids without a time count as just visited. */
-      recentSpaceIds?: string[];
     },
     customFetch?: Fetch,
   ) {
@@ -44,8 +42,6 @@ export class SearchApi {
       params.append("recentSpaceId", recent.id);
       params.append("recentSpaceAt", new Date(recent.timestamp).toISOString());
     }
-    for (const spaceId of input?.recentSpaceIds ?? [])
-      params.append("recentSpaceId", spaceId);
     const query = params.toString();
     return this.transport.request<PaletteOverviewResponse>(
       `/api/palette/overview${query ? `?${query}` : ""}`,

@@ -1,14 +1,12 @@
-import { bindSpaceChannelsToGateway } from "../apps/api/src/channels.js";
+import { syncListeners, syncSpaceListeners } from "../apps/api/src/channel-listeners.js";
 
 async function main() {
   const spaceId = process.argv[2];
-  if (!spaceId) {
-    console.error("Usage: npx tsx rebind-channels.ts <spaceId>");
-    process.exit(1);
-  }
-  console.log(`Rebinding channels for space ${spaceId}...`);
-  await bindSpaceChannelsToGateway(spaceId);
-  console.log("Done!");
+  console.log(spaceId ? `Syncing gateway listeners for space ${spaceId}...` : "Syncing all gateway listeners...");
+  console.log(await (spaceId ? syncSpaceListeners(spaceId) : syncListeners()));
 }
 
-main().catch(console.error);
+main().then(() => process.exit(0), (error) => {
+  console.error(error);
+  process.exit(1);
+});

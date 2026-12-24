@@ -246,9 +246,22 @@ if (result.status !== "granted" || result.target.kind !== "space") return;
 const space = client.space(result.target.spaceId);
 ```
 
+To save to the viewer's own Home, ask once for it by kind:
+
+```ts
+const result = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["file.view", "file.edit"],
+  reason: "Save your work to your Home.",
+});
+if (result.status !== "granted" || result.target.kind !== "space") return;
+const home = client.space(result.target.spaceId);
+```
+
 Key authorization behaviors:
 
-- **Targets:** `{ kind: "account" }` (account-level scopes only), `{ kind: "space", spaceId }`, or `{ kind: "pick-space" }`.
+- **Targets:** `{ kind: "account" }` (account-level scopes only), `{ kind: "space", spaceId }`, `{ kind: "pick-space" }`, or `{ kind: "viewer-home" }`.
+- **The viewer's Home:** `{ kind: "viewer-home" }` targets the viewer's own Home Space in one consent, with no picker and no `user.space.list`. The host finds the Home, creating it first if the viewer has none, and the App learns its `spaceId` only from a granted result; like any target, a live grant renews silently. It never falls back to another Space: when the Home cannot be made, the result is `{ status: "denied", code: "home_unavailable" }`; a transient failure rejects and can be retried.
 - **Return shape:** includes `status`, `requestedTarget`, actual `target`, `resolution`, and `grant`. `status: "cancelled"` is a normal user dismissal, not an error.
 - **Silent shell consent:** targeting `ctx.shell.space.id` is silent when that Space published or installed the App for read-only scopes (`space.view`, `file.view`, `file.view.filtered`, `session.view`, `taskrun.view`, `checkpoint.view`) and `file.edit`. Other Apps ask once, then renew read-only grants silently. Revoked grants always ask again.
 - **Fallback and re-prompting:** unavailable Spaces may fall back to a viewer-controlled Space unless you pass `fallback: "none"`. Pass `alwaysAsk: true` to force the dialog (for example, to switch Spaces).
@@ -292,6 +305,8 @@ if (result.status === "joined") {
 | Write / delete / move Space files | `file.edit` | App or viewer |
 | Run Sandbox shell commands | `command.execute` | App or viewer |
 | Create multimodal generation task | `generation.create` | **Viewer only** |
+| Voice call without a Session (`voice.startCall`) | `generation.create` | **Viewer only** |
+| Voice call in a Session | `session.view` + `session.prompt.readonly` | App or viewer |
 | Poll tasks, read task runs | `taskrun.view` | App or viewer |
 | List viewer's Spaces / Chats / usage / all tasks | `user.space.list` / `user.session.list` / `user.usage.read` / `user.taskrun.list` | **Viewer only** |
 | List viewer's Apps / scheduled jobs across Spaces | `user.app.list` / `user.cronjob.list` | **Viewer only** |
@@ -345,6 +360,30 @@ for await (const event of space.streamCompletion({
 
 `messages` accepts full conversation history, plain-string or structured `content` blocks, and an optional space-relative `systemPromptPath`. Image blocks support Cohub/Anthropic blocks, OpenAI Chat (`image_url`), and Responses (`input_image`); external URLs must be publicly reachable, and `data:` URLs are sent inline.
 
+#### Prompt caching
+
+Completions reuse the provider's prompt cache automatically: the system prompt, the previous reply and the latest user message are cached, so each request reads the conversation the previous one wrote. To keep it that way, only append to the history; content that changes every turn (state, time, reminders, retrieved notes) goes in a turn-scoped system message after the latest user message:
+
+```ts
+await space.completion({
+  messages: [
+    { role: "system", content: "Character card…" },
+    ...history,
+    { role: "user", content: "I open the door." },
+    { role: "system", clearAt: "next_user_message", content: "<state>HP 12, night</state>" },
+  ],
+  promptCacheKey: `adventure:${adventureId}`,
+});
+```
+
+- `clearAt: "next_user_message"` (as Anthropic's `clear_at`) applies to the current turn only. Its text is sent right after the latest user message, never cached, and ignored once a later user message exists, so you can keep old ones in the history or drop them. Other system messages join the system prompt.
+- `promptCacheKey` (as OpenAI's `prompt_cache_key`) keeps a conversation's requests where their cache is. It defaults to one key per user and conversation (from the system prompt and the first message); pass a stable id to be explicit.
+- `cacheControl: { type: "ephemeral", ttl: "1h" }` on the request (as Anthropic's `cache_control`) keeps entries for about an hour instead of the default `5m`; where the provider charges for cache writes, 1-hour writes cost more.
+- `cacheControl: { type: "ephemeral" }` on up to 2 user or assistant messages caches through exactly those messages instead of the automatic placement. A request uses one `ttl`: set it on the request or on any of these messages, and it applies to every entry. Breakpoints apply to models served through the Anthropic Messages API; other providers cache matching prefixes on their own.
+- Check `usage`: on a cache hit `cacheRead` covers the previous request's prompt and `cacheWrite` only what was added since.
+
+Chat prompts take the same per-turn content, since the Chat keeps the history: `space.prompt({ mode: "chat", sessionId, content, systemMessage: { content: "<state>…</state>", clearAt: "next_user_message" }, cacheControl: { type: "ephemeral", ttl: "1h" } })`.
+
 ### Structured decisions
 
 `space.decision()` evaluates structured questions against text, JSON, or images and returns calibrated probabilities (needs `session.prompt.readonly`):
@@ -390,6 +429,50 @@ const url = result.output?.find((block) => block.type === "image")?.source?.url;
 ```
 
 Always query `client.models.listMultimodal()` rather than hardcoding model IDs. `generation.create` is viewer-grant-only and must be paired with `taskrun.view` so polling can complete.
+
+### Voice calls
+
+`client.voice.startCall()` opens a full-duplex voice call: the viewer and the voice talk over each other naturally, with live captions both ways. Declare the microphone and request it before the call; the first approval reloads the App frame once, so ask on a button of its own.
+
+```html
+<meta name="cohub:devices" content="microphone" />
+```
+
+```ts
+// Earlier, from a tap: a viewer grant of generation.create on the Space the call is held in.
+const grant = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["generation.create"],
+  reason: "Talk with the tutor.",
+});
+// On its own button: the first approval reloads the App once.
+await client.app.devices.request(["microphone"]);
+
+// Start inside the tap itself so the browser lets the call play audio.
+startButton.onclick = () => {
+  if (grant.status !== "granted" || grant.target.kind !== "space") return;
+  const call = client.voice.startCall({
+    spaceId: grant.target.spaceId,
+    instructions: "You are a patient English tutor. Keep answers short.",
+    tools: {
+      show_word: {
+        description: "Show a word on the board",
+        parameters: { type: "object", properties: { word: { type: "string" } }, required: ["word"] },
+        run: ({ word }) => board.show(String(word)),
+      },
+    },
+    onUserText: (text, final) => showCaption("you", text, final),
+    onAssistantText: (text, final) => showCaption("tutor", text, final),
+    onError: (error) => showNotice(error.message),
+  });
+  call.say("Hi! Which word shall we practise?");
+};
+```
+
+- Without `tools` it is a plain phone call. `voice` is one of `VOICE_CALL_VOICES`; `context` seeds earlier rounds as user/assistant pairs.
+- `run` executes in your page; return a string or JSON. The voice waits for every result, so a call that takes longer than 15 seconds is answered with a timeout. Replace tools mid-call with `call.setTools()`. `say()` speaks text word for word once nobody is talking.
+- Pass `sessionId` to talk in a Session instead: the call hears its recent rounds and records each one (needs `session.view` and `session.prompt.readonly`; with `session.prompt.fullaccess` the voice can also hand work to the Agent). Without it, nothing is stored but usage.
+- One call per viewer: a new call, in any App or in Cohub, ends the previous one. A call lasts at most 30 minutes and hangs up after 5 silent minutes.
 
 ### Files and Sandbox commands
 
@@ -542,6 +625,8 @@ client.app.surface.handle("image.open", async (input, { commandId }) => {
 - Only registered methods are callable. Delivery is at-least-once, so handlers should be idempotent.
 - Returning from the handler acknowledges receipt; report completion with `client.desktop.reportResult()` and persist `commandId` if the flow can cross a reload.
 - For self-hosted or custom Cohub host origins, explicitly allow them via `client.app.surface.allowHostOrigins(["https://cohub.internal"])`.
+- When a method waits on a person (a picker, a review), the Agent opens it with `cohub desktop open <app> --call <method> --reply`: the command returns at once and the result you report, or a timeout after `--timeout-ms`, arrives in the Chat as a follow-up message.
+- From code, `client.desktop.open({ type: "desktop.open", target: { kind: "app", appId }, call: { method, input } }, { wait, timeoutMs, reply })` sends the same command and by default waits for its outcome; `client.desktop.get(commandId, { wait: true })` reads it later.
 
 ### Window state, shortcuts, drops, composer chips, and navigation
 

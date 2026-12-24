@@ -1,4 +1,6 @@
-import { leadingCommand, resolveHarness, RUNTIME_MAX_BATCH_INPUT_BYTES, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
+import { isChatTurn, leadingCommand, readChatSampling, readSystemPromptTurnId, resolveHarness, RUNTIME_MAX_BATCH_INPUT_BYTES, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
+import { readTurnInitiator } from "@cohub/protocol/model";
+import { DEFAULT_FOLLOWUP_DELIVERY, type MessageQueueConfig } from "./message-queue-config.js";
 
 /**
  * Bound one claim so a single Runtime execution stays inside the transfer budget.
@@ -23,22 +25,39 @@ export function limitBatchSize<T>(
 
 export function limitBatchToExecutionSettings<T extends { meta: unknown }>(turns: T[]): T[] {
   const settingsOf = (turn: T) => {
-    const meta = turn.meta && typeof turn.meta === "object" ? turn.meta as { approvalMode?: unknown } : {};
-    return `${resolveHarness(meta)}:${String(meta.approvalMode)}`;
+    const meta = turn.meta && typeof turn.meta === "object" ? turn.meta as { approvalMode?: unknown; context?: { kind?: string } } : {};
+    if (meta.context?.kind === "channel") return null;
+    const mode = isChatTurn(meta) ? `chat:${readSystemPromptTurnId(meta)}:${JSON.stringify(readChatSampling(meta))}` : "agent";
+    return `${resolveHarness(meta)}:${String(meta.approvalMode)}:${mode}`;
   };
   const first = turns[0];
-  if (!first) return turns;
-  const end = turns.findIndex((turn) => settingsOf(turn) !== settingsOf(first));
+  if (!first || turns.length === 1) return turns;
+  const settings = settingsOf(first);
+  if (settings === null) return turns.slice(0, 1);
+  const end = turns.findIndex((turn, index) => index > 0 && settingsOf(turn) !== settings);
   return end === -1 ? turns : turns.slice(0, end);
 }
 
+function limitAtStandaloneTurn<T>(turns: T[], runsAlone: (turn: T) => boolean): T[] {
+  const end = turns.findIndex(runsAlone);
+  return end === -1 ? turns : turns.slice(0, Math.max(1, end));
+}
+
+export function limitBatchToFollowupDelivery<T extends { meta: unknown }>(turns: T[], config: MessageQueueConfig | null): T[] {
+  const delivery = config?.followupDelivery ?? DEFAULT_FOLLOWUP_DELIVERY;
+  const agentDelivery = config?.agentFollowupDelivery ?? delivery;
+  if (agentDelivery === delivery) return delivery === "together" ? turns : turns.slice(0, 1);
+  return limitAtStandaloneTurn(turns, ({ meta }) => {
+    const mode = readTurnInitiator(meta) === "agent" ? agentDelivery : delivery;
+    return mode === "one_by_one";
+  });
+}
+
 export function limitBatchToCommands<T extends { userContent: unknown }>(turns: T[]): T[] {
-  const command = (turn: T) => {
+  return limitAtStandaloneTurn(turns, (turn) => {
     const first = Array.isArray(turn.userContent) ? turn.userContent[0] as { type?: unknown; text?: unknown } | undefined : undefined;
     return first?.type === "shell_command" || (first?.type === "text" && typeof first.text === "string" && leadingCommand(first.text) !== null);
-  };
-  const end = turns.findIndex(command);
-  return end === 0 ? turns.slice(0, 1) : end > 0 ? turns.slice(0, end) : turns;
+  });
 }
 
 /** Merged follow-ups run as one Turn, so the newest context window request in the batch wins. */

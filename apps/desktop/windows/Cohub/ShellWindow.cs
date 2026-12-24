@@ -18,6 +18,7 @@ internal sealed class ShellWindow : Window
     private readonly TabStrip strip;
     private readonly DispatcherTimer idle = new() { Interval = TimeSpan.FromMinutes(1) };
     private EdgePalette? palette;
+    private RecoveryPanel? recovery;
     private (EdgePalette Palette, bool Tabbed)? painted;
     private bool discarding;
 
@@ -209,6 +210,30 @@ internal sealed class ShellWindow : Window
             if (Handle != IntPtr.Zero) Native.TintTitleBar(Handle, Caption);
         }
         strip.Update(tabs, Selected, current);
+        UpdateRecovery();
+    }
+
+    public void RecoveryChanged(ShellTab tab)
+    {
+        if (tab == Selected) UpdateRecovery();
+    }
+
+    private void UpdateRecovery()
+    {
+        if (Selected is not { Failure: { } failure } tab)
+        {
+            if (recovery is not null) recovery.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (recovery is null)
+        {
+            recovery = new RecoveryPanel(() => Selected?.Retry());
+            pages.Children.Add(recovery);
+        }
+        var appearing = recovery.Visibility != Visibility.Visible || !recovery.IsLoaded;
+        recovery.Present(failure, tab.Retrying, Palette);
+        recovery.Visibility = Visibility.Visible;
+        if (appearing && IsActive) Dispatcher.BeginInvoke(recovery.FocusRetry, DispatcherPriority.Input);
     }
 
     public void Reveal()
@@ -227,8 +252,16 @@ internal sealed class ShellWindow : Window
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         var modifiers = Keyboard.Modifiers;
-        if (!modifiers.HasFlag(ModifierKeys.Control) || modifiers.HasFlag(ModifierKeys.Alt) || Selected?.CapturesKeys == true) return;
-        if (KeyName(e.Key == Key.System ? e.SystemKey : e.Key) is not { } key || ShellShortcuts.Find(key, modifiers.HasFlag(ModifierKeys.Shift)) is not { } shortcut) return;
+        if (Selected?.CapturesKeys == true) return;
+        var pressed = e.Key == Key.System ? e.SystemKey : e.Key;
+        if ((pressed, modifiers) is (Key.F5, ModifierKeys.None) or (Key.R, ModifierKeys.Control))
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) Selected?.Reload();
+            return;
+        }
+        if (!modifiers.HasFlag(ModifierKeys.Control) || modifiers.HasFlag(ModifierKeys.Alt)) return;
+        if (KeyName(pressed) is not { } key || ShellShortcuts.Find(key, modifiers.HasFlag(ModifierKeys.Shift)) is not { } shortcut) return;
         e.Handled = true;
         if (e.IsRepeat && !ShellShortcuts.Repeats(shortcut.Command)) return;
         switch (shortcut.Command)

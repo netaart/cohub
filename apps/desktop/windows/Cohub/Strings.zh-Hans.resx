@@ -67,4 +67,10 @@
   <data name="Leave this page?" xml:space="preserve"><value>离开此页面？</value></data>
   <data name="Changes you made may not be saved." xml:space="preserve"><value>你所做的更改可能不会保存。</value></data>
   <data name="Embedded page" xml:space="preserve"><value>嵌入的页面</value></data>
+  <data name="You’re offline" xml:space="preserve"><value>网络未连接</value></data>
+  <data name="Cohub reconnects when your network is back." xml:space="preserve"><value>网络恢复后，Cohub 会自动重新连接。</value></data>
+  <data name="Can’t reach Cohub" xml:space="preserve"><value>无法连接 Cohub</value></data>
+  <data name="Check your network or proxy. Cohub keeps trying." xml:space="preserve"><value>请检查网络或代理设置，Cohub 会继续尝试。</value></data>
+  <data name="Try Again" xml:space="preserve"><value>重试</value></data>
+  <data name="Cohub {0} is ready" xml:space="preserve"><value>Cohub {0} 已就绪</value></data>
 </root>

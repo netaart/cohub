@@ -1,601 +1,494 @@
 <script lang="ts">
+import { mediaPreviewCandidates } from "@neta-art/cohub/media";
 import {
 	Download,
 	LoaderCircle,
 	Pause,
 	Play,
-	TriangleAlert,
+	RotateCcw,
 	Volume2,
 	VolumeX,
 } from "lucide-svelte";
-import { onDestroy } from "svelte";
+import { untrack } from "svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { screenVariantSize } from "#lib/media/media-info.ts";
+import { mediaClock as clock, nextPlaybackRate } from "#lib/media/playback.ts";
 import { m } from "#lib/paraglide/messages.js";
-
-type Props = {
-	src: string;
-	title?: string | null;
-	subtitle?: string | null;
-	onDownload?: () => void;
-	/** Plays once ready; switching it off pauses. */
-	autoplay?: boolean;
-};
+import MediaImage from "#lib/resource-kit/MediaImage.svelte";
+import { usesMediaDeck } from "#lib/theme.svelte.ts";
 
 let {
 	src,
-	title = null,
-	subtitle = null,
+	title,
+	subtitle,
+	cover,
 	onDownload,
 	autoplay = false,
-}: Props = $props();
+	compact = false,
+	element = $bindable(null),
+	onended,
+	onerror,
+}: {
+	src: string;
+	title?: string | null;
+	subtitle?: string | null;
+	cover?: string | null;
+	onDownload?: () => void;
+	autoplay?: boolean;
+	compact?: boolean;
+	element?: HTMLAudioElement | null;
+	onended?: () => void;
+	onerror?: () => void;
+} = $props();
 
 const locale = $derived(getLocale());
-
-const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
-
-let audioEl = $state<HTMLAudioElement | null>(null);
-let status = $state<"loading" | "ready" | "error">("loading");
-let playing = $state(false);
-let currentTime = $state(0);
-let duration = $state(0);
-let rateIndex = $state(1);
-let draftSeek: number | null = $state(null);
-let volume = $state(100);
-let muted = $state(false);
-let lastVolume = $state(100);
-
-const seekValue = $derived(draftSeek ?? currentTime);
-const seekMax = $derived(Math.max(duration || 0, 0));
-const seekPercent = $derived(
-	seekMax > 0 ? Math.min(100, (seekValue / seekMax) * 100) : 0,
+const artwork = $derived(
+	cover
+		? mediaPreviewCandidates(
+				{ type: "audio", previewUrl: cover },
+				{ size: screenVariantSize(64), fit: "cover" },
+			)
+		: [],
 );
-const currentRate = $derived(PLAYBACK_RATES[rateIndex]);
-
-function formatTime(seconds: number) {
-	if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-	const total = Math.floor(seconds);
-	const hours = Math.floor(total / 3600);
-	const minutes = Math.floor((total % 3600) / 60);
-	const secs = total % 60;
-	const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
-	const ss = String(secs).padStart(2, "0");
-	return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function resetState() {
-	status = "loading";
-	playing = false;
-	currentTime = 0;
-	duration = 0;
-	rateIndex = 1;
-	draftSeek = null;
-}
+let playing = $state(false);
+let failed = $state(false);
+let waiting = $state(false);
+let time = $state(0);
+let duration = $state(0);
+let rate = $state(1);
+let volume = $state(1);
+let muted = $state(false);
+let draft = $state<number | null>(null);
+const position = $derived(draft ?? time);
+const progress = $derived(
+	duration ? Math.min(100, (position / duration) * 100) : 0,
+);
+const action = $derived(
+	failed
+		? m.common_retry({}, { locale })
+		: playing
+			? m.media_pause({}, { locale })
+			: m.media_play({}, { locale }),
+);
+const muteAction = $derived(
+	muted ? m.media_unmute({}, { locale }) : m.media_mute({}, { locale }),
+);
 
 function play(audio: HTMLAudioElement) {
-	const requestedSrc = audio.getAttribute("src");
-	void audio.play().catch((error: unknown) => {
-		// Rapid pause / source switch rejects play() with AbortError, and a
-		// blocked autoplay with NotAllowedError — neither is a media failure.
-		// Real load errors surface via the error event below.
+	void audio.play().catch((error) => {
 		if (
-			error instanceof DOMException &&
-			(error.name === "AbortError" || error.name === "NotAllowedError")
+			audio !== element ||
+			error.name === "AbortError" ||
+			error.name === "NotAllowedError"
 		)
 			return;
-		// Ignore rejections from a stale request (source already switched).
-		if (audioEl !== audio || audio.getAttribute("src") !== requestedSrc) {
-			return;
-		}
-		status = "error";
+		failed = true;
 	});
 }
 
-function togglePlay() {
-	const audio = audioEl;
-	if (!audio || status !== "ready") return;
-	if (audio.paused) play(audio);
-	else audio.pause();
+const canCue = $derived(usesMediaDeck() && duration > 0 && !failed);
+let cue: { id: number; x: number; start: number } | null = null;
+let dragged = false;
+
+function startCue(event: PointerEvent) {
+	if (!event.isPrimary || event.button !== 0) return;
+	dragged = false;
+	if (!canCue) return;
+	transport.setPointerCapture(event.pointerId);
+	cue = { id: event.pointerId, x: event.clientX, start: time };
 }
 
-function applyVolume(value: number) {
-	const audio = audioEl;
-	if (!audio) return;
-	// Keep the last non-zero level so unmuting restores the previous
-	// volume even when the slider was dragged down to zero.
-	if (value > 0) lastVolume = value;
-	if (value <= 0) {
-		audio.muted = true;
-		muted = true;
-	} else {
-		audio.volume = value / 100;
-		audio.muted = false;
-		muted = false;
+function moveCue(event: PointerEvent) {
+	if (!cue || event.pointerId !== cue.id) return;
+	const offset = event.clientX - cue.x;
+	if (!dragged && Math.abs(offset) < 6) return;
+	dragged = true;
+	draft = Math.max(
+		0,
+		Math.min(duration, cue.start + offset * Math.min(duration / 160, 0.1)),
+	);
+}
+
+function endCue(event: PointerEvent) {
+	if (cue?.id !== event.pointerId) return;
+	cue = null;
+	if (
+		event.type === "pointerup" &&
+		dragged &&
+		element &&
+		draft !== null &&
+		canCue
+	) {
+		element.currentTime = time = draft;
 	}
+	draft = null;
 }
 
-function toggleMute() {
-	const audio = audioEl;
-	if (!audio) return;
-	if (muted) {
-		audio.muted = false;
-		muted = false;
-		const value = lastVolume > 0 ? lastVolume : 100;
-		volume = value;
-		audio.volume = value / 100;
-	} else {
-		audio.muted = true;
-		muted = true;
+function toggle(event: MouseEvent) {
+	if (!element || (event.detail > 0 && dragged)) return;
+	if (failed) {
+		failed = false;
+		element.load();
+		element.playbackRate = rate;
 	}
+	if (element.paused) play(element);
+	else element.pause();
 }
 
-function commitSeek() {
-	const audio = audioEl;
-	if (draftSeek !== null && audio && Number.isFinite(audio.duration)) {
-		audio.currentTime = Math.min(draftSeek, audio.duration);
-	}
-	draftSeek = null;
+let transport: HTMLButtonElement;
+export function focus() {
+	transport.focus({ preventScroll: true });
 }
-
-function cycleRate() {
-	rateIndex = (rateIndex + 1) % PLAYBACK_RATES.length;
-	if (audioEl) audioEl.playbackRate = PLAYBACK_RATES[rateIndex];
-}
-
-// Tracks the source this player was last initialized for. Svelte updates the
-// DOM before this effect runs, so the element attribute can't be used to
-// detect a source change — compare against the previous prop value instead.
-let previousSrc: string | null = null;
 
 $effect(() => {
-	const audio = audioEl;
-	const source = src;
+	const audio = element;
 	if (!audio) return;
-	if (previousSrc === source) return;
-
-	previousSrc = source;
-	if (audio.getAttribute("src") !== source) {
-		audio.setAttribute("src", source);
-	}
-	resetState();
-
-	// Fast local sources (data: URIs, caches) can finish loading before our
-	// event handlers are attached. Synchronize state directly instead of
-	// re-loading, which would re-request the media.
-	if (audio.error) {
-		status = "error";
-	} else if (audio.readyState >= 1) {
-		duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-		audio.playbackRate = currentRate;
-		status = "ready";
-	}
+	time = 0;
+	duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+	playing = !audio.paused;
+	cue = null;
+	failed = !!audio.error;
+	waiting = false;
+	draft = null;
+	rate = 1;
+	audio.volume = untrack(() => volume);
+	audio.muted = untrack(() => muted);
+	return () => audio.pause();
 });
 
-onDestroy(() => {
-	audioEl?.pause();
-});
-
-// Re-runs only on readiness or `autoplay` flips, so a manual pause sticks.
 $effect(() => {
-	const audio = audioEl;
-	if (!audio || status !== "ready") return;
-	if (autoplay) play(audio);
-	else audio.pause();
+	if (!element || compact) return;
+	if (autoplay) play(element);
+	else element.pause();
 });
 </script>
 
-<div class="audio-player" role="group" aria-label={title ?? "Audio player"}>
-	<audio
-		bind:this={audioEl}
-		{src}
-		preload="metadata"
-		hidden
-		onloadedmetadata={() => {
-			if (!audioEl) return;
-			duration = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
-			audioEl.playbackRate = currentRate;
-			status = "ready";
-		}}
-		ondurationchange={() => {
-			if (audioEl && Number.isFinite(audioEl.duration)) {
-				duration = audioEl.duration;
-			}
-		}}
-		ontimeupdate={() => {
-			if (audioEl) currentTime = audioEl.currentTime;
-		}}
-		onplay={() => (playing = true)}
-		onpause={() => (playing = false)}
-		onended={() => {
-			playing = false;
-			currentTime = 0;
-		}}
-		onerror={() => {
-			status = "error";
-		}}
-	></audio>
-	{#if status === "error"}
-		<div class="audio-error-icon" aria-hidden="true">
-			<TriangleAlert class="h-4 w-4" />
-		</div>
-		<div class="audio-error-body">
-			<div class="audio-title">Audio unavailable</div>
-			<div class="audio-error-hint">{m.audio_playback_failed({}, { locale })}</div>
-		</div>
-		{#if onDownload}
-			<button
-				type="button"
-				class="audio-icon-btn"
-				onclick={onDownload}
-				title={m.download({}, { locale })}
-				aria-label={m.audio_download({}, { locale })}
-			>
-				<Download class="h-4 w-4" />
-			</button>
+<div
+	class="player audio-deck"
+	data-playing={playing && !waiting && !failed}
+	class:compact
+	role="group"
+	aria-label={title || m.media_filter_audio({}, { locale })}
+>
+	{#key src}
+		<audio
+			bind:this={element}
+			{src}
+			hidden
+			preload="metadata"
+			ondurationchange={({ currentTarget: audio }) =>
+				(duration = Number.isFinite(audio.duration) ? audio.duration : 0)}
+			ontimeupdate={({ currentTarget: audio }) => (time = audio.currentTime)}
+			onplay={() => (playing = true)}
+			onwaiting={() => (waiting = true)}
+			onplaying={() => (waiting = false)}
+			onpause={() => {
+				playing = false;
+				waiting = false;
+			}}
+			onended={() => {
+				time = 0;
+				onended?.();
+			}}
+			onerror={() => {
+				failed = true;
+				onerror?.();
+			}}
+		></audio>
+	{/key}
+	<button
+		bind:this={transport}
+		type="button"
+		class="transport media-transport"
+		data-playing={playing}
+		data-cover={artwork.length > 0 || undefined}
+		data-cue={canCue || undefined}
+		style:--cue-angle={draft !== null ? `${(draft - time) * 24}deg` : undefined}
+		title={canCue ? m.media_disc_hint({ action }, { locale }) : action}
+		aria-label={action}
+		onpointerdown={startCue}
+		onpointermove={moveCue}
+		onpointerup={endCue}
+		onlostpointercapture={endCue}
+		onpointercancel={endCue}
+		onclick={toggle}
+	>
+		{#if artwork.length}
+			<MediaImage candidates={artwork} class="absolute inset-0 h-full w-full object-cover" />
 		{/if}
-	{:else}
-		<button
-			type="button"
-			class="audio-play"
-			onclick={togglePlay}
-			disabled={status !== "ready"}
-			aria-label={playing ? "Pause" : "Play"}
-			title={playing ? "Pause" : "Play"}
-		>
-			{#if status === "loading"}
-				<span class="audio-spinner"><LoaderCircle class="h-5 w-5" /></span>
-			{:else if playing}
-				<Pause class="h-5 w-5 fill-current" />
-			{:else}
-				<Play class="h-5 w-5 fill-current" />
-			{/if}
-		</button>
-		<div class="audio-body">
-			<div class="audio-top">
-				<span class="audio-title">{title ?? "Audio"}</span>
-				{#if subtitle}
-					<span class="audio-subtitle">{subtitle}</span>
-				{/if}
-				<div class="audio-top-spacer"></div>
-				<button
-					type="button"
-					class="audio-rate"
-					onclick={cycleRate}
-					title={m.audio_playback_speed({}, { locale })}
-					aria-label={`Playback speed ${currentRate}x`}
-				>
-					{currentRate}x
-				</button>
+		<span class:backed={artwork.length > 0}>
+			{#if failed}<RotateCcw size={18} />
+			{:else if waiting && playing}<LoaderCircle size={18} class="animate-spin" />
+			{:else if playing}<Pause size={18} fill="currentColor" />
+			{:else}<Play size={18} fill="currentColor" />{/if}
+		</span>
+	</button>
+	<div class="body">
+		{#if !compact}
+			<div class="row">
+				<strong class="truncate" title={title ?? undefined}>
+					{title || m.media_filter_audio({}, { locale })}
+				</strong>
+				{#if subtitle}<small class="truncate">{subtitle}</small>{/if}
 				{#if onDownload}
 					<button
 						type="button"
-						class="audio-icon-btn"
-						onclick={onDownload}
-						title={m.download({}, { locale })}
+						class="ml-auto"
+						title={m.audio_download({}, { locale })}
 						aria-label={m.audio_download({}, { locale })}
+						onclick={onDownload}
 					>
-						<Download class="h-4 w-4" />
+						<Download size={15} />
 					</button>
 				{/if}
 			</div>
-			<div class="audio-bottom">
+		{/if}
+		{#if failed}
+			<span role="alert" class="text-error-soft">{m.audio_playback_failed({}, { locale })}</span>
+		{:else}
+			<div class="ruler media-timeline" class:dragging={draft !== null} style:--fill="{progress}%">
 				<input
-					class="audio-progress"
 					type="range"
-					min={0}
-					max={seekMax}
-					step={0.1}
-					value={seekValue}
-					disabled={status !== "ready"}
-					aria-label="Seek"
-					style={`--seek-percent: ${seekPercent}%`}
-					oninput={(event) => {
-						draftSeek = Number(event.currentTarget.value);
+					min="0"
+					max={duration}
+					step="0.1"
+					value={position}
+					disabled={!duration}
+					aria-label={m.media_seek({}, { locale })}
+					aria-valuetext="{clock(position)} / {clock(duration)}"
+					oninput={(event) => (draft = event.currentTarget.valueAsNumber)}
+					onpointercancel={() => (draft = null)}
+					onchange={(event) => {
+						if (element && duration) element.currentTime = time = event.currentTarget.valueAsNumber;
+						draft = null;
 					}}
-					onchange={commitSeek}
 				/>
-				<span class="audio-time">
-					{formatTime(seekValue)}
-					<span class="audio-time-divider">/</span>
-					{formatTime(duration)}
-				</span>
 			</div>
-			<div class="audio-extra">
+			<div class="row font-mono tabular-nums">
+				<span class="time">
+					{clock(position)}<span class="total"> / {duration ? clock(duration) : "–:––"}</span>
+				</span>
 				<button
 					type="button"
-					class="audio-icon-btn"
-					onclick={toggleMute}
-					aria-label={muted ? "Unmute" : "Mute"}
-					title={muted ? "Unmute" : "Mute"}
+					class="rate"
+					class:changed={rate !== 1}
+					title={m.audio_playback_speed({}, { locale })}
+					aria-label="{m.audio_playback_speed({}, { locale })} {rate}×"
+					onclick={() => {
+						if (element)
+							element.playbackRate = rate = nextPlaybackRate(rate);
+					}}
 				>
-					{#if muted || volume <= 0}
-						<VolumeX class="h-4 w-4" />
-					{:else}
-						<Volume2 class="h-4 w-4" />
-					{/if}
+					{rate}×
+				</button>
+				<button
+					type="button"
+					aria-label={muteAction}
+					title={muteAction}
+					onclick={() => {
+						if (element) element.muted = muted = !muted;
+					}}
+				>
+					{#if muted}<VolumeX size={15} />{:else}<Volume2 size={15} />{/if}
 				</button>
 				<input
-					class="audio-progress audio-volume"
+					class="volume media-volume"
+					style:--fill="{muted ? 0 : volume * 100}%"
 					type="range"
-					min={0}
-					max={100}
-					step={1}
-					value={muted ? 0 : volume}
-					disabled={status !== "ready"}
-					aria-label="Volume"
-					style={`--seek-percent: ${muted ? 0 : volume}%`}
+					min="0"
+					max="100"
+					value={muted ? 0 : volume * 100}
+					aria-label={m.media_volume({}, { locale })}
 					oninput={(event) => {
-						const value = Number(event.currentTarget.value);
-						volume = value;
-						applyVolume(value);
+						if (!element) return;
+						const next = event.currentTarget.valueAsNumber / 100;
+						if (next) element.volume = volume = next;
+						element.muted = muted = !next;
 					}}
 				/>
 			</div>
-		</div>
-	{/if}
+		{/if}
+	</div>
 </div>
 
 <style>
-	.audio-player {
+	.player {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: 12px;
 		width: 100%;
-		padding: 0.75rem 0.875rem;
-		border: 1px solid var(--border-subtle);
-		border-radius: 0.75rem;
+		padding: 10px 12px;
 		background: var(--bg-surface-muted, var(--bg-surface));
-		color: var(--text-primary);
+		border: 1px solid var(--border-subtle);
+		border-radius: 12px;
+		color: var(--text-secondary);
+		font-size: 11px;
+		container-type: inline-size;
 	}
-
-	.audio-play {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-		width: 2.25rem;
-		height: 2.25rem;
+	.compact {
+		padding: 0;
 		border: none;
-		border-radius: 9999px;
-		background: var(--brand);
-		color: var(--brand-contrast-fg);
-		cursor: pointer;
-		transition:
-			opacity 0.15s ease,
-			transform 0.15s ease;
+		background: transparent;
+		gap: 8px;
 	}
-
-	.audio-play:hover:not(:disabled) {
-		opacity: 0.9;
-		transform: scale(1.04);
-	}
-
-	.audio-play:active:not(:disabled) {
-		transform: scale(0.96);
-	}
-
-	.audio-play:disabled {
-		opacity: 0.55;
-		cursor: default;
-	}
-
-	.audio-spinner {
-		display: inline-flex;
-		animation: audio-spin 0.9s linear infinite;
-	}
-
-	@keyframes audio-spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
-
-	.audio-body {
-		display: flex;
-		flex: 1;
+	.body {
 		min-width: 0;
-		flex-direction: column;
-		gap: 0.45rem;
+		flex: 1;
 	}
-
-	.audio-top {
+	.row {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		min-width: 0;
-	}
-
-	.audio-title {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		gap: 4px;
+		min-height: 28px;
 		white-space: nowrap;
-		font-size: 0.8125rem;
+	}
+	strong {
+		color: var(--text-primary);
+		font-size: 13px;
 		font-weight: 600;
 	}
-
-	.audio-subtitle {
-		flex-shrink: 0;
-		color: var(--text-tertiary);
-		font-size: 0.75rem;
-		font-variant-numeric: tabular-nums;
+	small {
+		font-size: 11px;
 	}
-
-	.audio-top-spacer {
-		flex: 1;
-	}
-
-	.audio-rate {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-		min-width: 2.25rem;
-		height: 1.5rem;
-		padding: 0 0.375rem;
-		border: 1px solid var(--border-subtle);
-		border-radius: 0.375rem;
-		background: transparent;
-		color: var(--text-tertiary);
-		font-size: 0.6875rem;
-		font-variant-numeric: tabular-nums;
+	button {
+		display: grid;
+		place-items: center;
+		flex: none;
+		min-width: 28px;
+		height: 28px;
+		border-radius: 6px;
 		cursor: pointer;
-		transition:
-			color 0.15s ease,
-			border-color 0.15s ease;
 	}
-
-	.audio-rate:hover {
-		color: var(--text-primary);
-		border-color: var(--text-tertiary);
-	}
-
-	.audio-icon-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-		width: 1.75rem;
-		height: 1.75rem;
-		border-radius: 0.375rem;
-		color: var(--text-tertiary);
-		transition:
-			color 0.15s ease,
-			background-color 0.15s ease;
-	}
-
-	.audio-icon-btn:hover {
-		color: var(--text-primary);
+	.transport {
+		position: relative;
+		width: 60px;
+		height: 60px;
+		overflow: hidden;
+		border-radius: 9px;
 		background: var(--bg-surface-hover);
+		color: var(--text-primary);
 	}
-
-	.audio-bottom {
-		display: flex;
-		align-items: center;
-		gap: 0.625rem;
-		min-width: 0;
+	.transport span {
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
 	}
-
-	.audio-progress {
-		flex: 1;
-		min-width: 0;
-		height: 0.375rem;
-		margin: 0;
-		-webkit-appearance: none;
-		appearance: none;
-		border-radius: 9999px;
-		background:
-			linear-gradient(
-				to right,
-				var(--brand) 0%,
-				var(--brand) var(--seek-percent, 0%),
-				var(--border-subtle) var(--seek-percent, 0%),
-				var(--border-subtle) 100%
-			);
+	.backed {
+		color: var(--overlay-control-text);
+		background: var(--overlay-scrim);
+	}
+	.compact .transport {
+		width: 44px;
+		height: 44px;
+	}
+	.time {
+		margin-right: auto;
+		color: var(--text-primary);
+	}
+	.total {
+		color: var(--text-secondary);
+	}
+	.rate {
+		width: 40px;
+	}
+	.changed {
+		color: var(--brand);
+	}
+	.volume {
+		width: 64px;
+		height: 28px;
 		cursor: pointer;
 	}
-
-	.audio-progress::-webkit-slider-thumb {
-		-webkit-appearance: none;
-		appearance: none;
-		width: 0.75rem;
-		height: 0.75rem;
-		border: none;
-		border-radius: 9999px;
+	.ruler {
+		position: relative;
+		height: 28px;
+	}
+	.ruler::before,
+	.ruler::after {
+		content: "";
+		position: absolute;
+	}
+	.ruler::before {
+		inset: 4px 0;
+		background: linear-gradient(
+			to right,
+			var(--brand) var(--fill),
+			var(--text-tertiary) var(--fill)
+		);
+		mask:
+			repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 5px) center/100% 45%
+				no-repeat,
+			repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 25px) center/100% 75%
+				no-repeat;
+	}
+	.ruler::after {
+		inset: 4px auto 4px clamp(0px, var(--fill), 100% - 2px);
+		width: 2px;
 		background: var(--brand);
-		box-shadow: 0 0 0 2px var(--bg-surface-muted, var(--bg-surface));
-		transition: transform 0.12s ease;
+		border-radius: 1px;
 	}
-
-	.audio-progress::-webkit-slider-thumb:hover {
-		transform: scale(1.15);
+	.ruler.dragging::after {
+		transform: scale(1.5, 1.2);
 	}
-
-	.audio-progress::-moz-range-thumb {
-		width: 0.75rem;
-		height: 0.75rem;
-		border: none;
-		border-radius: 9999px;
-		background: var(--brand);
-		box-shadow: 0 0 0 2px var(--bg-surface-muted, var(--bg-surface));
+	.ruler input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		z-index: 1;
+		cursor: pointer;
 	}
-
-	.audio-progress:disabled {
-		opacity: 0.5;
-		cursor: default;
+	.ruler:has(:disabled) {
+		opacity: 0.4;
 	}
-
-	.audio-time {
-		flex-shrink: 0;
-		color: var(--text-tertiary);
-		font-size: 0.6875rem;
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
+	.ruler:has(:focus-visible),
+	button:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: 1px;
 	}
-
-	.audio-time-divider {
-		margin-inline: 0.25rem;
-		opacity: 0.6;
+	@media (hover: hover) {
+		button:hover {
+			background: var(--bg-surface-hover);
+			color: var(--text-primary);
+		}
 	}
-
-	.audio-extra {
-		display: flex;
-		align-items: center;
-		gap: 0.375rem;
-		min-width: 0;
+	@media (prefers-reduced-motion: no-preference) {
+		.transport span {
+			transition: transform 120ms var(--ease-out);
+		}
+		.transport:active span {
+			transform: scale(0.94);
+		}
 	}
-
-	.audio-extra .audio-icon-btn {
-		width: 1.5rem;
-		height: 1.5rem;
+	@container (max-width:330px) {
+		.volume {
+			display: none;
+		}
+		.transport {
+			width: 44px;
+			height: 44px;
+		}
 	}
-
-	.audio-volume {
-		flex: 0 1 8rem;
-		min-width: 3rem;
-		background:
-			linear-gradient(
-				to right,
-				var(--text-tertiary) 0%,
-				var(--text-tertiary) var(--seek-percent, 0%),
-				var(--border-subtle) var(--seek-percent, 0%),
-				var(--border-subtle) 100%
-			);
+	@container (max-width:245px) {
+		.total,
+		small {
+			display: none;
+		}
+		.row {
+			gap: 0;
+		}
 	}
-
-	.audio-volume::-webkit-slider-thumb {
-		width: 0.625rem;
-		height: 0.625rem;
-		background: var(--text-tertiary);
-	}
-
-	.audio-volume::-moz-range-thumb {
-		width: 0.625rem;
-		height: 0.625rem;
-		background: var(--text-tertiary);
-	}
-
-	.audio-error-icon {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-		width: 2.25rem;
-		height: 2.25rem;
-		border-radius: 9999px;
-		background: color-mix(in srgb, var(--error-400) 14%, transparent);
-		color: var(--error-400);
-	}
-
-	.audio-error-body {
-		display: flex;
-		flex: 1;
-		min-width: 0;
-		flex-direction: column;
-		gap: 0.125rem;
-	}
-
-	.audio-error-hint {
-		color: var(--text-tertiary);
-		font-size: 0.75rem;
+	@media (pointer: coarse) {
+		.ruler,
+		.row button {
+			height: 36px;
+		}
+		.row button {
+			min-width: 36px;
+		}
 	}
 </style>

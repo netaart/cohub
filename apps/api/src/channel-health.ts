@@ -1,46 +1,13 @@
-import type {
-  ChannelHealth,
-  ChannelHealthReasonCode,
-  ChannelRuntimeState,
+import {
+  gatewayListenerChatInfoKey,
+  gatewayListenerReceivedKey,
+  gatewayListenerChatsKey,
+  gatewayListenerHealthKey as healthKey,
+  gatewayListenerHealthLogKey,
+  readListenerHealth,
+  type ChannelHealth,
 } from "@cohub/protocol/gateway";
 import { redisCommandClient } from "./redis.js";
-
-const healthKey = (channelId: string) => `gateway:channel:${channelId}:health`;
-
-function parseHealthHash(raw: Record<string, string> | null | undefined): ChannelHealth | null {
-  if (!raw || Object.keys(raw).length === 0) return null;
-
-  const state = (raw.state as ChannelRuntimeState | undefined) ?? "connecting";
-  let meta: Record<string, string> | null = null;
-  if (raw.meta) {
-    try {
-      const parsed = JSON.parse(raw.meta) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        meta = Object.fromEntries(
-          Object.entries(parsed as Record<string, unknown>)
-            .filter(([, value]) => value != null && String(value).trim())
-            .map(([key, value]) => [key, String(value)]),
-        );
-      }
-    } catch {
-      meta = null;
-    }
-  }
-
-  return {
-    state,
-    reasonCode: (raw.reasonCode as ChannelHealthReasonCode | undefined) || null,
-    message: raw.message?.trim() || null,
-    detail: raw.detail?.trim() || null,
-    lastReadyAt: raw.lastReadyAt?.trim() || null,
-    lastErrorAt: raw.lastErrorAt?.trim() || null,
-    lastInboundAt: raw.lastInboundAt?.trim() || null,
-    lastOutboundAt: raw.lastOutboundAt?.trim() || null,
-    nodeId: raw.nodeId?.trim() || null,
-    updatedAt: raw.updatedAt?.trim() || new Date(0).toISOString(),
-    meta,
-  };
-}
 
 /** When a channel is bound but has never reported health, surface connecting. */
 export function fallbackBoundChannelHealth(): ChannelHealth {
@@ -59,27 +26,15 @@ export function fallbackBoundChannelHealth(): ChannelHealth {
   };
 }
 
-export async function getChannelHealthMap(channelIds: string[]): Promise<Map<string, ChannelHealth | null>> {
-  const uniqueIds = Array.from(new Set(channelIds.filter((id) => Boolean(id?.trim()))));
-  const result = new Map<string, ChannelHealth | null>();
-  if (uniqueIds.length === 0) return result;
+/** Health of the listeners on these connections, as their gateway nodes report it. */
+export const getChannelHealthMap = (connectionIds: string[]) => readListenerHealth(redisCommandClient, connectionIds);
 
-  const pipeline = redisCommandClient.pipeline();
-  for (const channelId of uniqueIds) {
-    pipeline.hgetall(healthKey(channelId));
-  }
-  const rows = await pipeline.exec();
-
-  uniqueIds.forEach((channelId, index) => {
-    const entry = rows?.[index];
-    const raw = entry && entry[0] == null ? (entry[1] as Record<string, string>) : null;
-    result.set(channelId, parseHealthHash(raw));
-  });
-
-  return result;
+export async function clearChannelHealth(connectionId: string) {
+  if (!connectionId.trim()) return;
+  await redisCommandClient.del(healthKey(connectionId)).catch(() => undefined);
 }
 
-export async function clearChannelHealth(channelId: string) {
-  if (!channelId.trim()) return;
-  await redisCommandClient.del(healthKey(channelId)).catch(() => undefined);
+export async function forgetConnectionListening(connectionId: string) {
+  await redisCommandClient.del(healthKey(connectionId), gatewayListenerHealthLogKey(connectionId), gatewayListenerChatsKey(connectionId), gatewayListenerChatInfoKey(connectionId), gatewayListenerReceivedKey(connectionId))
+    .catch(() => undefined);
 }

@@ -74,6 +74,7 @@ export const COHUB_BILLING_USAGE_TYPES = {
   spaceStorage: "space.storage",
   workConsumption: "work.consumption",
   appDomain: "app.domain",
+  giftSend: "gift.send",
 } as const;
 
 export const COHUB_BILLING_BENEFITS = {
@@ -300,6 +301,7 @@ export type BillingCatalogProduct = {
   description: string | null;
   status: string;
   visibility: string;
+  billingChannel?: "billing" | "store";
   billingType: string;
   billingPeriod: string;
   billingIntervalCount: number;
@@ -365,6 +367,7 @@ export type BillingCheckoutActionState = {
 };
 
 export type BillingHistoryListInput = BillingUserRef & {
+  createCustomer?: boolean;
   page?: number;
   limit?: number;
 };
@@ -377,9 +380,10 @@ export type BillingSubscriptionHistoryStatus = {
   productName: string;
   status: string;
   amountMinor: number;
-  amountUsd: number;
+  amountUsd: number | null;
+  currencyExponent?: number;
   paidAmountMinor: number;
-  paidAmountUsd: number;
+  paidAmountUsd: number | null;
   currency: string;
   billingPeriod: string;
   billingIntervalCount: number;
@@ -411,7 +415,7 @@ export type BillingSubscriptionHistoryList = BillingUserRef & {
 
 export type BillingCheckoutInput = BillingUserRef & {
   purchaseId?: string;
-  walletCheckout?: { id: string; actorUserId: string; spaceId: string };
+  walletCheckout?: { id: string; actorUserId: string; spaceId: string; app?: { id: string; versionId?: string } };
   productKey: string;
   returnUrl?: string;
   promotionCode?: string;
@@ -473,6 +477,7 @@ export type BillingRedemptionInput = BillingUserRef & {
 export type BillingRedemptionResult = BillingUserRef & {
   billing: BillingPluginStatus;
   redeemed: boolean;
+  codeId?: string | null;
   message: string | null;
   redemptionRecordId: string | null;
   itemCount: number;
@@ -553,14 +558,16 @@ export type BillingBalanceActivityListInput = BillingUserRef & {
   createCustomer?: boolean;
   tokenType?: CohubBillingTokenType;
   cursor?: string | null;
-  offset?: number;
   limit?: number;
   filter?: BillingBalanceActivityFilter;
   /** Quota tokens whose fully covered usage appears in the feed at no charge. */
   quotaTokenTypes?: readonly string[];
+  usageType?: CohubBillingUsageType;
 };
 
 export type BillingCreditGrantScope = "available" | "all" | "none";
+
+export type BillingCreditGrantKind = "purchased" | "plan_period" | "manual" | "promo";
 
 export type BillingUsageRecordInput = BillingUserRef & {
   amountUsd: number;
@@ -594,6 +601,7 @@ export type BillingTransactionTotals = {
   grantUsd: number;
   consumeUsd: number;
   reversalUsd: number;
+  sourceId?: string | null;
 };
 
 export type BillingUsageConsumption = {
@@ -668,14 +676,72 @@ export interface BusinessBillingOperations {
   consume(input: BusinessCreditConsumeInput): Promise<BusinessCreditConsumeResult>;
 }
 
+export type BillingPayment = {
+  userId: string;
+  paidAt: Date;
+  productKey: string;
+  paidAmountUsd: number | null;
+};
+
+export type BillingGiftProduct = {
+  productKey: string;
+  name: string;
+  amountUsd: number;
+  priceUsd: number;
+};
+
+export type BillingGiftCatalog = {
+  products: BillingGiftProduct[];
+  payment: BillingPaymentStatus;
+};
+
+export type BillingRedemptionCodeStatus = "draft" | "active" | "revoked" | "archived";
+
+export type BillingRedemptionCodeMeta = Record<string, string | number>;
+
+export type BillingRedemptionCode = {
+  id: string;
+  status: BillingRedemptionCodeStatus;
+  redeemedCount: number;
+  meta: BillingRedemptionCodeMeta;
+  revokeReasonCode: string | null;
+  createdAt: string;
+};
+
+export type BillingCodeRedemption = {
+  codeId: string;
+  userId: string;
+  orderIds: string[];
+  redeemedAt: string;
+};
+
 export type BillingWebhookEvent = {
   id: string;
   type: string;
-  /** Set when the event is a real-money payment by a personal-business customer. */
-  payment: { userId: string; paidAt: Date } | null;
+  /** Set when the event is a paid charge by a personal-business customer. */
+  payment: BillingPayment | null;
+};
+
+export type ApplePurchaseScope = BillingUserRef & { appId: string };
+
+export type AppleReceipt = {
+  receiptId: string;
+  finishAllowed: boolean;
+  rejected: boolean;
 };
 
 export interface BillingOperations {
+  getAppleCatalog(input: ApplePurchaseScope): Promise<{
+    accountToken: string | null;
+    products: { id: string; sku: string; months: number | null; purchasable: boolean }[];
+  }>;
+  prepareApplePurchase(input: ApplePurchaseScope & { productId: string; requestId: string }): Promise<{
+    accountToken: string;
+    sku: string;
+    manageSubscription: boolean;
+  }>;
+  submitApplePurchase(input: ApplePurchaseScope & { signedTransaction: string }): Promise<AppleReceipt>;
+  getAppleReceipt(input: ApplePurchaseScope & { receiptId: string }): Promise<AppleReceipt>;
   readonly status: BillingPluginStatus;
   ensureCustomer(input: BillingUserRef): Promise<BillingUserRef>;
   getState(input: BillingUserRef): Promise<BillingAccountState>;
@@ -684,7 +750,8 @@ export interface BillingOperations {
   /** Raw-unit consume; `overage` is the part the balance did not cover. */
   consumeQuota(input: BillingQuotaConsumeInput): Promise<{ amount: number; overage: number }>;
   reverseQuota(input: BillingQuotaReversalInput): Promise<{ amount: number; overageCancelled: number }>;
-  getCreditStatus(input: BillingUserRef & { tokenType?: CohubBillingTokenType; createCustomer?: boolean; grants?: BillingCreditGrantScope; grantKind?: "purchased" }): Promise<BillingCreditStatus>;
+  getCreditStatus(input: BillingUserRef & { tokenType?: CohubBillingTokenType; createCustomer?: boolean; grants?: BillingCreditGrantScope }): Promise<BillingCreditStatus>;
+  listCreditGrants(input: BillingUserRef & { grantKind: BillingCreditGrantKind; tokenType?: CohubBillingTokenType }): Promise<BillingCreditGrantStatus[]>;
   getCatalog(input?: BillingUserRef): Promise<BillingCatalog>;
   previewPromotionCode(input: BillingPromotionCodePreviewInput): Promise<BillingPromotionCodePreview>;
   listSubscriptions(input: BillingHistoryListInput): Promise<BillingSubscriptionHistoryList>;
@@ -697,6 +764,19 @@ export interface BillingOperations {
   getSubscriptionPaymentAction(input: BillingUserRef & { subscriptionId: string }): Promise<{ checkoutUrl: string | null; reason: string | null }>;
   cancelSubscriptionAutoRenew(input: BillingUserRef & { subscriptionId: string }): Promise<BillingSubscriptionHistoryStatus>;
   redeemCode(input: BillingRedemptionInput): Promise<BillingRedemptionResult>;
+  getGiftCatalog(): Promise<BillingGiftCatalog>;
+  resolveGiftProduct?(productKey: string): Promise<BillingGiftProduct | null>;
+  createRedemptionCode(input: { name: string; meta: BillingRedemptionCodeMeta; allowedUserIds?: string[] }): Promise<{ codeId: string; code: string }>;
+  getRedemptionCode(codeId: string): Promise<BillingRedemptionCode | null>;
+  findRedemptionCodes(meta: BillingRedemptionCodeMeta): Promise<BillingRedemptionCode[]>;
+  updateRedemptionCodeMeta(input: { codeId: string; meta: BillingRedemptionCodeMeta }): Promise<void>;
+  addRedemptionCodeItem(input: { codeId: string; productKey: string; operationId: string }): Promise<void>;
+  activateRedemptionCode(codeId: string): Promise<void>;
+  revokeRedemptionCode(input: { codeId: string; reason: string; reasonCode?: string }): Promise<void>;
+  getCodeRedemption(codeId: string): Promise<BillingCodeRedemption | null>;
+  findOrderRedemption(input: BillingUserRef & { orderId: string }): Promise<BillingCodeRedemption | null>;
+  hasPaid(input: BillingUserRef): Promise<boolean>;
+  getPaymentAmountUsd(payment: BillingPayment): Promise<number>;
   grantReferralReward(input: BillingReferralRewardInput): Promise<BillingReferralRewardResult>;
   preflightUsage(input: BillingUsagePreflightInput): Promise<BillingUsagePreflight>;
   recordUsage(input: BillingUsageRecordInput): Promise<BillingUsageRecordResult>;

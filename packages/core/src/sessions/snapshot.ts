@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import {
@@ -10,7 +10,7 @@ import {
   sessionTurns,
   spaceSessions,
 } from "@cohub/db";
-import { SESSION_ARCHIVED_LABEL_SYSTEM_KEY } from "@cohub/protocol/model";
+import { readSessionInitiator, readSessionOriginInitiator, RECORD_ONLY_TURN_KINDS, SESSION_ARCHIVED_LABEL_SYSTEM_KEY } from "@cohub/protocol/model";
 import {
   getRealtimeSpaceRoom,
   type RealtimeRoom,
@@ -32,6 +32,7 @@ export type SessionSnapshotEvent = SessionUpdatedEvent & {
 
 const SNAPSHOT_FIELDS = [
   "title",
+  "initiator",
   "latestMessageText",
   "lastMessageAt",
   "lastMessageId",
@@ -80,13 +81,13 @@ export async function readSessionActiveTurns(
       and(
         eq(sessionTurns.sessionId, spaceSessions.id),
         inArray(sessionTurns.status, SETTLED_TURN_STATUSES),
-        ne(sessionTurns.executionKind, "note"),
+        notInArray(sessionTurns.executionKind, [...RECORD_ONLY_TURN_KINDS]),
       ),
     )
     .orderBy(desc(sessionTurns.sequence))
     .limit(1)
     .as("settled_turn");
-  // A queued follow-up must not hide the running Agent Turn.
+  // A queued follow-up must not hide the running or suspended Agent Turn.
   const activeTurn = db
     .select({
       id: sessionTurns.id,
@@ -104,7 +105,10 @@ export async function readSessionActiveTurns(
     .where(
       and(
         eq(sessionTurns.sessionId, spaceSessions.id),
-        sessionTurnIsActive(sessionTurns.status),
+        or(
+          sessionTurnIsActive(sessionTurns.status),
+          sql`${sessionTurns.status} = 'suspended'`,
+        ),
       ),
     )
     .orderBy(
@@ -271,6 +275,8 @@ export async function publishSessionSnapshot(
           createdAt: iso(session.createdAt),
           updatedAt: iso(session.updatedAt),
           participantUserUuids: readSessionParticipantUserUuids(session.meta),
+          initiator: readSessionInitiator(session) ?? undefined,
+          originInitiator: readSessionOriginInitiator(session) ?? undefined,
           ...active,
           ...(stats ? { stats } : {}),
         },

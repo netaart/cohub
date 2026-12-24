@@ -1,18 +1,33 @@
 <script lang="ts">
+import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import type {
 	MessageToolCallsFile,
 	SessionTurnRecord,
 	StoredIntermediateMessage,
 } from "@cohub/protocol/model";
+import type { GenerationTaskOutput } from "@neta-art/cohub";
 import { Loader2 } from "lucide-svelte";
 import { tick } from "svelte";
 import ChatMessageBubble from "#lib/components/ChatMessageBubble.svelte";
 import CompactionDivider from "#lib/components/CompactionDivider.svelte";
 import GenerationRuntimeStatusRow from "#lib/components/GenerationRuntimeStatusRow.svelte";
+import GenerationTurnResult from "#lib/components/generation/GenerationTurnResult.svelte";
+import {
+	generationTurnMediaItems,
+	generationTurnTileOutputs,
+} from "#lib/components/generation/generation-media.ts";
+import {
+	type MediaItem,
+	mediaLightbox,
+} from "#lib/components/media-lightbox.ts";
 import ProcessCard from "#lib/components/ProcessCard.svelte";
 import SentTurnsSummary from "#lib/components/SentTurnsSummary.svelte";
 import ToolExecutionCard from "#lib/components/ToolExecutionCard.svelte";
 import TurnCompactionNotice from "#lib/components/TurnCompactionNotice.svelte";
+import {
+	type ChatGenerationActions,
+	generationTurnView,
+} from "#lib/generation/generation-turn.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	getModelDisplayName,
@@ -29,6 +44,7 @@ type Props = {
 	bindListEl?: HTMLDivElement | null;
 	/** Lowest turn that must be mounted, e.g. a jump or scroll-restore target. */
 	revealTurnSequence?: number | null;
+	holdFill?: boolean;
 	/** Every loaded turn is mounted and the reader is near the top. */
 	onReachOldest?: () => void;
 	/** Whether the initial/tail turn window is loading */
@@ -38,6 +54,7 @@ type Props = {
 	modelsCatalog?: ModelCatalogItem[];
 	onMarkdownRenderStart?: (message: ChatMessage) => void;
 	onMarkdownRendered?: (message: ChatMessage) => void;
+	onBodyToggle?: () => void;
 	onLoadIntermediate?: (
 		turn: SessionTurnRecord,
 	) => Promise<StoredIntermediateMessage[]>;
@@ -52,6 +69,8 @@ type Props = {
 	onOpenUrl?: (href: string, event: MouseEvent) => void | Promise<void>;
 	onForkTurn?: (turn: SessionTurnRecord) => void;
 	forkingTurnId?: string | null;
+	generationActions?: ChatGenerationActions;
+	generationModels?: readonly PublicGenerationDeclaration[] | null;
 };
 
 let {
@@ -59,12 +78,14 @@ let {
 	timeline,
 	bindListEl = $bindable(null),
 	revealTurnSequence = null,
+	holdFill = false,
 	onReachOldest,
 	loading = false,
 	loadingOlder = false,
 	modelsCatalog,
 	onMarkdownRenderStart,
 	onMarkdownRendered,
+	onBodyToggle,
 	onLoadIntermediate,
 	onRequestIntermediateSync,
 	onLoadToolCalls,
@@ -72,6 +93,8 @@ let {
 	onOpenUrl,
 	onForkTurn,
 	forkingTurnId = null,
+	generationActions,
+	generationModels = null,
 }: Props = $props();
 
 const locale = $derived(getLocale());
@@ -80,29 +103,72 @@ const locale = $derived(getLocale());
 // reader nears the top; mounted turns are never unmounted.
 const INITIAL_MOUNTED_TURNS = 2;
 const MOUNT_BATCH_TURNS = 3;
-const PRELOAD_VIEWPORTS = 3;
+const PRELOAD_VIEWPORTS = 1;
+const FILL_IDLE_TIMEOUT_MS = 200;
 
 let observedNodes = new Set<HTMLElement>();
 let farObserver: IntersectionObserver | null = null;
 let mountFrom = $state<number | null>(null);
 let fillFrame = 0;
+let fillIdle = 0;
 
 type TimelineScrollAnchor = {
 	itemKey: string;
 	turnSequence: number;
-	kind: "user" | "assistant" | "process" | "compact";
+	kind: "user" | "assistant" | "process" | "compact" | "generation";
 };
+
+function generationModel(turn: SessionTurnRecord) {
+	const id = generationTurnView(turn).request.model;
+	return generationModels?.find((item) => item.model === id) ?? null;
+}
+
+function openGenerationMedia(
+	turn: SessionTurnRecord,
+	output: GenerationTaskOutput,
+) {
+	const items: MediaItem[] = [];
+	let index = 0;
+	for (const item of timeline) {
+		if (item.kind !== "generation") continue;
+		if (item.turn === turn)
+			index =
+				items.length +
+				Math.max(
+					0,
+					generationTurnTileOutputs(generationTurnView(turn)).indexOf(output),
+				);
+		items.push(
+			...generationTurnMediaItems(
+				item.turn,
+				generationModel(item.turn),
+				generationActions,
+				locale,
+			),
+		);
+	}
+	mediaLightbox.show(items, index);
+}
+
+function isActiveTurn(turn: SessionTurnRecord) {
+	return turn.status === "queued" || turn.status === "running";
+}
 
 function shouldFollowSessionTail(item: TimelineItem) {
 	if (item.kind === "process" || item.kind === "sent")
 		return item.streaming === true;
+	if (item.kind === "generation") return isActiveTurn(item.turn);
 	return item.kind === "turn_footer";
 }
 
 function getTimelineScrollAnchor(
 	item: TimelineItem,
 ): TimelineScrollAnchor | null {
-	if (item.kind === "process" || item.kind === "compact") {
+	if (
+		item.kind === "process" ||
+		item.kind === "compact" ||
+		item.kind === "generation"
+	) {
 		return {
 			itemKey: item.id,
 			turnSequence: item.turn.sequence,
@@ -128,7 +194,11 @@ function getTimelineScrollAnchor(
 }
 
 function getItemTurnSequence(item: TimelineItem) {
-	if (item.kind === "process" || item.kind === "compact")
+	if (
+		item.kind === "process" ||
+		item.kind === "compact" ||
+		item.kind === "generation"
+	)
 		return item.turn.sequence;
 	if (item.kind === "message") return item.message.meta?.turn?.sequence;
 	return undefined;
@@ -151,10 +221,14 @@ const mountFloor = $derived(
 		revealTurnSequence ?? Number.POSITIVE_INFINITY,
 	),
 );
-const mountStart = $derived.by(() => {
-	const index = turnStarts.findIndex((start) => start.sequence >= mountFloor);
-	return index < 0 ? turnStarts.length - 1 : index;
-});
+const mountStart = $derived(
+	turnStarts.length === 0
+		? -1
+		: Math.max(
+				0,
+				turnStarts.findLastIndex((start) => start.sequence <= mountFloor),
+			),
+);
 const oldestTurnSequence = $derived(turnStarts[0]?.sequence);
 const mountedTimeline = $derived(
 	mountStart > 0 ? timeline.slice(turnStarts[mountStart].index) : timeline,
@@ -164,14 +238,37 @@ $effect(() => {
 	if (turnStarts.length > 0 && mountFloor !== mountFrom) mountFrom = mountFloor;
 });
 
-function scheduleFill() {
-	fillFrame ||= requestAnimationFrame(() => void fillAbove());
+function cancelFill() {
+	cancelAnimationFrame(fillFrame);
+	if (fillIdle) cancelIdleCallback(fillIdle);
+	fillFrame = fillIdle = 0;
 }
 
+function runFill() {
+	cancelFill();
+	void fillAbove();
+}
+
+function scheduleFill(urgent = false) {
+	if (fillFrame) return;
+	if (urgent || typeof requestIdleCallback !== "function") {
+		cancelFill();
+		fillFrame = requestAnimationFrame(runFill);
+		return;
+	}
+	fillIdle ||= requestIdleCallback(runFill, { timeout: FILL_IDLE_TIMEOUT_MS });
+}
+
+const fillOnScroll = () => scheduleFill(true);
+
 async function fillAbove() {
-	fillFrame = 0;
 	const list = bindListEl;
-	if (!list || list.scrollTop > list.clientHeight * PRELOAD_VIEWPORTS) return;
+	if (
+		holdFill ||
+		!list ||
+		list.scrollTop > list.clientHeight * PRELOAD_VIEWPORTS
+	)
+		return;
 	if (mountStart < 0) return;
 	if (mountStart === 0) {
 		onReachOldest?.();
@@ -188,18 +285,17 @@ async function fillAbove() {
 }
 
 $effect(() => {
-	void [oldestTurnSequence, mountStart];
+	void [oldestTurnSequence, mountStart, holdFill];
 	scheduleFill();
 });
 
 $effect(() => {
 	const list = bindListEl;
 	if (!list) return;
-	list.addEventListener("scroll", scheduleFill, { passive: true });
+	list.addEventListener("scroll", fillOnScroll, { passive: true });
 	return () => {
-		list.removeEventListener("scroll", scheduleFill);
-		cancelAnimationFrame(fillFrame);
-		fillFrame = 0;
+		list.removeEventListener("scroll", fillOnScroll);
+		cancelFill();
 	};
 });
 
@@ -237,7 +333,7 @@ $effect(() => {
 <div
 	bind:this={bindListEl}
 	data-session-id={sessionId ?? undefined}
-	class="chat-timeline-scroll relative flex-1 min-h-0 overflow-y-auto bg-bg-content chat-gutter-x"
+	class="chat-timeline-scroll scrollbar-quiet relative flex-1 min-h-0 overflow-y-auto bg-bg-content chat-gutter-x"
 >
 	<div class={`mx-auto max-w-[var(--chat-content-max-width)] flex flex-col [&>*]:mt-2 pt-6 pb-6`}>
 		{#if loading && timeline.length === 0}
@@ -271,6 +367,7 @@ $effect(() => {
 							{modelsCatalog}
 							{onMarkdownRenderStart}
 							{onMarkdownRendered}
+							{onBodyToggle}
 							{onOpenFile}
 							{onOpenUrl}
 							onForkTurn={onForkTurn && forkTurn ? () => onForkTurn(forkTurn) : undefined}
@@ -299,9 +396,7 @@ $effect(() => {
 								: m.chat_waiting_model({}, { locale })
 						: item.phase === 'thinking'
 							? m.chat_thinking({}, { locale })
-						: item.phase === 'starting_generation'
-							? m.chat_starting_generation({}, { locale })
-							: m.chat_starting_agent({}, { locale })}
+						: m.chat_starting_agent({}, { locale })}
 					<div class="py-1">
 						<GenerationRuntimeStatusRow label={footerLabel} since={item.since} compact />
 					</div>
@@ -309,6 +404,17 @@ $effect(() => {
 					<div class="px-[var(--chat-msg-inset)]">
 						<ToolExecutionCard tool={item.tool} {onOpenFile} />
 					</div>
+				{:else if item.kind === 'generation'}
+					{@const generationTurn = item.turn}
+					<GenerationTurnResult
+						turn={generationTurn}
+						model={generationModel(generationTurn)}
+						actions={generationActions}
+						onOpenMedia={(output) => openGenerationMedia(generationTurn, output)}
+						onFork={onForkTurn ? () => onForkTurn(generationTurn) : undefined}
+						forkDisabled={Boolean(forkingTurnId)}
+						forking={forkingTurnId === generationTurn.id}
+					/>
 				{:else if item.kind === 'compact'}
 					<CompactionDivider turn={item.turn} />
 				{:else if item.kind === 'turn_compaction'}
@@ -328,9 +434,6 @@ $effect(() => {
 	.chat-timeline-scroll {
 		/* overflow-y alone computes overflow-x to auto; iOS then rubber-bands sideways. */
 		overflow-x: hidden;
-		overscroll-behavior-x: none;
-		scrollbar-width: none;
-		-ms-overflow-style: none;
 		/*
 		 * Mobile WebKit paints native text selection outside overflow:auto bounds,
 		 * so long selections can bleed into the header/composer while scrolling.
@@ -340,8 +443,21 @@ $effect(() => {
 		mask-image: linear-gradient(#000 0 0);
 	}
 
-	.chat-timeline-scroll::-webkit-scrollbar {
-		display: none;
+	/* Touch only: on desktop this would swallow trackpad back/forward swipes over the chat. */
+	@media (pointer: coarse) {
+		.chat-timeline-scroll {
+			overscroll-behavior-x: none;
+		}
+	}
+
+	@media (min-width: 64rem) {
+		.chat-timeline-scroll {
+			scrollbar-width: none;
+		}
+
+		.chat-timeline-scroll::-webkit-scrollbar {
+			display: none;
+		}
 	}
 
 	.chat-timeline-scroll :global([data-far]) {

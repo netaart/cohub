@@ -178,25 +178,38 @@ type LocalOptions struct {
 	RelayToken string
 }
 
-// LoadLocal builds a Config for local dial-out mode. The workspace is the
-// user-chosen directory and all access is fenced inside it. Platform/user
-// agents dirs point at a per-space cache under the user's home directory so
-// skills can be materialized later without touching the workspace.
+// LoadLocal builds a Config for local dial-out mode through the gateway relay.
 func LoadLocal(opts LocalOptions) (Config, error) {
-	if strings.TrimSpace(opts.SpaceID) == "" {
-		return Config{}, fmt.Errorf("space id is required")
-	}
 	if strings.TrimSpace(opts.RelayURL) == "" {
 		return Config{}, fmt.Errorf("relay url is required")
 	}
 	if strings.TrimSpace(opts.RelayToken) == "" {
 		return Config{}, fmt.Errorf("relay token is required")
 	}
+	cfg, err := LoadLocalWorkspace(opts.SpaceID, opts.RootDir)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.RelayURL = strings.TrimSpace(opts.RelayURL)
+	cfg.RelayToken = strings.TrimSpace(opts.RelayToken)
+	return cfg, nil
+}
 
-	rootDir := strings.TrimSpace(opts.RootDir)
-	if rootDir == "" {
+// LoadLocalWorkspace builds the Config of one Space a local sandboxd serves.
+// The workspace is the user-chosen directory and all access is fenced inside
+// it. Platform/user agents dirs point at a per-space cache under the user's
+// home directory so skills can be materialized later without touching the
+// workspace.
+func LoadLocalWorkspace(spaceID, root string) (Config, error) {
+	if strings.TrimSpace(spaceID) == "" {
+		return Config{}, fmt.Errorf("space id is required")
+	}
+
+	// A folder name may end in a space; only an empty value is missing.
+	if strings.TrimSpace(root) == "" {
 		return Config{}, fmt.Errorf("root dir is required")
 	}
+	rootDir := root
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
 		return Config{}, fmt.Errorf("resolve root dir: %w", err)
@@ -214,7 +227,7 @@ func LoadLocal(opts LocalOptions) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("resolve home dir: %w", err)
 	}
-	cacheDir := filepath.Join(homeDir, ".cache", "cohub", "spaces", opts.SpaceID)
+	cacheDir := filepath.Join(homeDir, ".cache", "cohub", "spaces", spaceID)
 	mountsDir := prepareMountsDir(cacheDir)
 	if mountsDir != "" {
 		cacheDir = mountsDir
@@ -223,7 +236,7 @@ func LoadLocal(opts LocalOptions) (Config, error) {
 	imageVersion := ResolveSandboxVersion("sandboxd:dev")
 
 	return Config{
-		SpaceID:           opts.SpaceID,
+		SpaceID:           spaceID,
 		Mode:              ModeLocal,
 		WorkspaceDir:      resolvedRoot,
 		PlatformAgentsDir: filepath.Join(cacheDir, "platform-agents"),
@@ -238,8 +251,6 @@ func LoadLocal(opts LocalOptions) (Config, error) {
 		SearchDownloadDir: filepath.Join(cacheDir, "search-bin"),
 		SearchIndexDir:    filepath.Join(cacheDir, "index", "workspace-candidates"),
 		SearchSocketPath:  filepath.Join(cacheDir, "search.sock"),
-		RelayURL:          strings.TrimSpace(opts.RelayURL),
-		RelayToken:        strings.TrimSpace(opts.RelayToken),
 		Fence:             true,
 		CacheDir:          mountsDir,
 		ModsDir:           modsDir(mountsDir),

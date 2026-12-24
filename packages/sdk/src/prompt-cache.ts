@@ -1,4 +1,4 @@
-import { resolveHarness } from "@cohub/protocol";
+import { readPromptCacheControl, resolveHarness } from "@cohub/protocol";
 import { isAgentTurn, type SessionTurnIndexItem } from "@cohub/protocol/model";
 import type { ModelCatalogEntry } from "./types.js";
 
@@ -6,7 +6,7 @@ const SETTLED_STATUSES = new Set(["completed", "failed", "interrupted"]);
 
 export type ColdResendTurn = Pick<
   SessionTurnIndexItem,
-  "id" | "sequence" | "status" | "completedAt" | "provider" | "model" | "executionKind" | "intent" | "harness" | "finalUsageIsTotal"
+  "id" | "sequence" | "status" | "completedAt" | "provider" | "model" | "executionKind" | "intent" | "harness" | "cacheTtl" | "finalUsageIsTotal"
 > & {
   finalUsage?: SessionTurnIndexItem["finalUsage"];
   totalUsage?: SessionTurnIndexItem["totalUsage"];
@@ -82,7 +82,8 @@ export function estimateColdResend(
   const sameModel = (cached.provider ?? "cohub") === selected.provider && cached.model === selected.id;
   let expiresAt = 0;
   if (sameModel) {
-    const ttlSeconds = positiveNumber(selected.model.promptCache, "short");
+    const ttl = cached.cacheTtl ?? readPromptCacheControl(cached.meta)?.ttl;
+    const ttlSeconds = positiveNumber(selected.model.promptCache, ttl === "1h" ? "long" : "short");
     if (ttlSeconds === null) return null;
     expiresAt = completedAt + ttlSeconds * 1000;
     if (!Number.isFinite(expiresAt)) return null;

@@ -29,6 +29,7 @@ export const SYSTEM_ENV_KEYS = [
   "COHUB_MODEL_ID",
   "COHUB_USER_UUID",
   "COHUB_GENERATION_POLICY_B64",
+  "COHUB_CHANNEL",
   // space hook context
   "COHUB_HOOK_PATH",
   "COHUB_HOOK_TASK_RUN_ID",
@@ -57,6 +58,8 @@ export const SYSTEM_ENV_KEYS = [
 ] as const;
 
 export const SYSTEM_ENV_KEY_SET: Set<string> = new Set(SYSTEM_ENV_KEYS);
+
+export const SPACE_ENV_SECRET_MIN_LENGTH = 8;
 
 /** Redis key pattern for space-level user env cache */
 export const SPACE_ENV_REDIS_KEY = (spaceId: string) => `space:env:${spaceId}`;

@@ -30,7 +30,7 @@ export type DeviceCode = {
   createdAt: number;
 };
 
-type AuthSession = {
+export type AuthSession = {
   schemaVersion: 1;
   env: CohubEnvironment;
   baseUrl?: string;
@@ -47,6 +47,11 @@ type AuthSession = {
   updatedAt: number;
 };
 
+export type AuthClearRecord = {
+  code: string;
+  clearedAt: string;
+};
+
 type LogtoTokenResponse = {
   access_token: string;
   refresh_token?: string;
@@ -57,9 +62,12 @@ type LogtoTokenResponse = {
 };
 
 export class AuthRequiredError extends Error {
-  constructor(message = "Not authenticated") {
+  readonly lastClear?: AuthClearRecord;
+
+  constructor(message = "Not authenticated", lastClear?: AuthClearRecord) {
     super(message);
     this.name = "AuthRequiredError";
+    this.lastClear = lastClear;
   }
 }
 
@@ -88,11 +96,14 @@ const endpointSuffix = (env: CohubEnvironment, baseUrl = resolveApiBaseUrl({ env
 };
 
 const sessionPath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `auth${endpointSuffix(env, baseUrl)}.json`);
+/** A file of this CLI's config for the current Cohub endpoint, like the auth session it belongs with. */
+export const endpointConfigPath = (name: string, extension = "json") => join(CONFIG_DIR, `${name}${endpointSuffix(currentEnv())}.${extension}`);
+const authErrorPath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `auth-error${endpointSuffix(env, baseUrl)}.json`);
 const deviceCodePath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `device-code${endpointSuffix(env, baseUrl)}.json`);
 const legacyTokenPath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `token${endpointSuffix(env, baseUrl)}`);
 const sessionBaseUrl = (session: AuthSession) => session.baseUrl ?? COHUB_ENVIRONMENTS[session.env].apiBaseUrl;
 
-const writePrivateJson = (path: string, value: unknown) => {
+export const writePrivateJson = (path: string, value: unknown) => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
@@ -111,7 +122,7 @@ const readJson = <T>(path: string): T | null => {
 };
 
 const removeIfExists = (path: string) => {
-  if (existsSync(path)) rmSync(path);
+  rmSync(path, { force: true });
 };
 
 const tokenEndpoint = (issuer: string) => `${issuer}/oidc/token`;
@@ -149,11 +160,6 @@ const authErrorCode = (data: unknown) => {
   return typeof error === "string" ? error : null;
 };
 
-const isUnrecoverableRefreshError = (data: unknown) => {
-  const code = authErrorCode(data);
-  return code === "invalid_grant" || code === "invalid_token";
-};
-
 const toSession = (token: LogtoTokenResponse, config: AuthConfig, env: CohubEnvironment, previous?: AuthSession): AuthSession => {
   const accessToken = toNonEmptyString(token.access_token, "access_token");
   const expiresIn = toPositiveNumber(token.expires_in, "expires_in");
@@ -183,10 +189,27 @@ export const readAuthSession = () => readJson<AuthSession>(sessionPath());
 
 export const authSessionPath = () => sessionPath();
 
+export const readLastAuthClear = (env = currentEnv(), baseUrl = resolveApiBaseUrl({ env })): AuthClearRecord | null => {
+  const record = readJson<Partial<AuthClearRecord>>(authErrorPath(env, baseUrl));
+  return typeof record?.code === "string" && typeof record.clearedAt === "string" ? { code: record.code, clearedAt: record.clearedAt } : null;
+};
+
+export const formatAuthClearReason = ({ code, clearedAt }: AuthClearRecord) =>
+  `signed out at ${clearedAt} because Logto rejected the refresh token (${code})`;
+
+export const authRequiredError = (env = currentEnv(), baseUrl = resolveApiBaseUrl({ env })) => {
+  const lastClear = readLastAuthClear(env, baseUrl) ?? undefined;
+  return new AuthRequiredError(
+    lastClear ? `Not authenticated: ${formatAuthClearReason(lastClear)}` : undefined,
+    lastClear,
+  );
+};
+
 export const clearAuthSession = (env = currentEnv(), baseUrl = resolveApiBaseUrl({ env })) => {
   removeIfExists(sessionPath(env, baseUrl));
   removeIfExists(deviceCodePath(env, baseUrl));
   removeIfExists(legacyTokenPath(env, baseUrl));
+  removeIfExists(authErrorPath(env, baseUrl));
 };
 
 export const authSource = (): AuthSource => {
@@ -195,64 +218,80 @@ export const authSource = (): AuthSource => {
   return null;
 };
 
-export async function resolveAccessToken(options?: { forceRefresh?: boolean }): Promise<string | null> {
-  const executionToken = process.env.COHUB_EXECUTION_TOKEN?.trim();
-  if (executionToken) return executionToken;
+/** A login the server ended is not signed out: it needs a new sign-in. */
+export const isSignedOut = () => authSource() === null && readLastAuthClear() === null;
+
+export async function resolveAccessToken(options?: {
+  forceRefresh?: boolean;
+  ignoreExecutionToken?: boolean;
+}): Promise<string> {
+  if (!options?.ignoreExecutionToken) {
+    const executionToken = process.env.COHUB_EXECUTION_TOKEN?.trim();
+    if (executionToken) return executionToken;
+  }
 
   const session = readAuthSession();
-  if (!session) throw new AuthRequiredError();
+  if (!session) throw authRequiredError();
   if (!options?.forceRefresh && session.accessTokenExpiresAt - Date.now() > EXPIRY_SKEW_MS) return session.accessToken;
   return refreshAccessToken(session);
 }
 
-export async function requireAccessToken(): Promise<string> {
-  const token = await resolveAccessToken();
-  if (!token) throw new AuthRequiredError();
-  return token;
+export function requireAccessToken(): Promise<string> {
+  return resolveAccessToken();
 }
 
-const refreshesInFlight = new Map<string, Promise<string | null>>();
+const isSameSession = (a: AuthSession, b: AuthSession) => a.refreshToken === b.refreshToken && a.updatedAt === b.updatedAt;
 
-export function refreshAccessToken(session = readAuthSession()): Promise<string | null> {
-  if (!session?.refreshToken) return Promise.reject(new AuthRequiredError());
-  const path = sessionPath(session.env, sessionBaseUrl(session));
+const refreshesInFlight = new Map<string, Promise<string>>();
+
+export function refreshAccessToken(session = readAuthSession()): Promise<string> {
+  if (!session?.refreshToken) {
+    return Promise.reject(authRequiredError(session?.env, session ? sessionBaseUrl(session) : undefined));
+  }
+  const baseUrl = sessionBaseUrl(session);
+  const path = sessionPath(session.env, baseUrl);
   const inFlight = refreshesInFlight.get(path);
   if (inFlight) return inFlight;
   const refresh = withRuntimeSpaceBindingsLock(async () => {
     const current = readJson<AuthSession>(path);
-    if (!current) throw new AuthRequiredError();
+    if (!current) throw authRequiredError(session.env, baseUrl);
     // Another process may already have rotated this refresh token.
-    if (current.refreshToken !== session.refreshToken || current.updatedAt !== session.updatedAt) return current.accessToken;
+    if (!isSameSession(current, session)) return current.accessToken;
     return performRefresh(current);
   }, { path, lockPath: `${path}.refresh.lock` }).finally(() => { refreshesInFlight.delete(path); });
   refreshesInFlight.set(path, refresh);
   return refresh;
 }
 
-async function performRefresh(session: AuthSession): Promise<string | null> {
+async function performRefresh(session: AuthSession): Promise<string> {
   const config = authConfig(session.env);
-  const path = sessionPath(session.env, sessionBaseUrl(session));
+  const baseUrl = sessionBaseUrl(session);
+  const path = sessionPath(session.env, baseUrl);
   const { response, data } = await formPost(tokenEndpoint(session.issuer), new URLSearchParams({
     client_id: session.clientId,
     grant_type: "refresh_token",
     refresh_token: session.refreshToken,
-    scope: session.scope,
     resource: session.resource,
   }));
 
-  if (!response.ok) {
-    if (isUnrecoverableRefreshError(data)) {
-      if (readJson<AuthSession>(path)?.refreshToken === session.refreshToken) clearAuthSession(session.env, sessionBaseUrl(session));
-      return null;
-    }
-    throw new Error(formatAuthError(data, response.status));
-  }
-
-  const next = toSession(data as LogtoTokenResponse, config, session.env, session);
   // Never overwrite a login/logout that completed while the request was in flight.
   const current = readJson<AuthSession>(path);
-  if (!current) throw new AuthRequiredError();
-  if (current.refreshToken !== session.refreshToken) return current.accessToken;
+  if (current && !isSameSession(current, session)) return current.accessToken;
+
+  if (!response.ok) {
+    const code = authErrorCode(data);
+    if (code !== "invalid_grant" && code !== "invalid_token") {
+      throw new Error(`Token refresh failed: ${formatAuthError(data, response.status)}`);
+    }
+    if (current) {
+      clearAuthSession(session.env, baseUrl);
+      try { writePrivateJson(authErrorPath(session.env, baseUrl), { code, clearedAt: new Date().toISOString() }); } catch {}
+    }
+    throw authRequiredError(session.env, baseUrl);
+  }
+
+  if (!current) throw authRequiredError(session.env, baseUrl);
+  const next = toSession(data as LogtoTokenResponse, config, session.env, session);
   writePrivateJson(path, next);
   return next.accessToken;
 }
@@ -308,6 +347,7 @@ export async function verifyDeviceCode(): Promise<AuthSession> {
   const session = { ...toSession(data as LogtoTokenResponse, config, env), baseUrl };
   writePrivateJson(sessionPath(env, sessionBaseUrl(session)), session);
   removeIfExists(deviceCodePath(env, baseUrl));
+  removeIfExists(authErrorPath(env, sessionBaseUrl(session)));
   return session;
 }
 

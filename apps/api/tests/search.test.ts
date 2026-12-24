@@ -3,7 +3,8 @@ import { after, test } from "node:test";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { buildChatSearchQuery, toChatCandidates, type ChatSearchInput, type ChatSearchRow } from "../src/search/chats.js";
 import { buildLabelSearchQuery, toLabelCandidates, type LabelSearchRow } from "../src/search/labels.js";
-import type { SearchCandidate } from "../src/search/shared.js";
+import { rankSearchCandidates, type SearchCandidate } from "../src/search/shared.js";
+import { buildSpaceSearchQuery, toSpaceCandidates, type SpaceSearchRow } from "../src/search/spaces.js";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
 
 const viewer = "viewer";
@@ -103,4 +104,41 @@ test("label items hide sessions whose own policy excludes outsiders", async () =
   );
   const { rows } = await client.query<LabelSearchRow>(compiled.sql, compiled.params);
   assert.deepEqual(toLabelCandidates(rows, "").map((item) => item.sessionId), [chat.publicForeign]);
+});
+
+test("Spaces rank by the viewer's own activity; Space-wide activity only breaks ties", async () => {
+  const client = await clientPromise;
+  const design = { mine: id(61), busy: id(62), shared: id(63), recent: id(64), stale: id(65) };
+  const spaces: Array<[string, string, string]> = [
+    [design.mine, "Design notes", "400 days"],
+    [design.busy, "Design board", "1 hour"],
+    [design.shared, "Design review", "200 days"],
+    [design.recent, "Design ideas", "2 days"],
+    [design.stale, "Design drafts", "90 days"],
+  ];
+  for (const [spaceId, name, age] of spaces) {
+    await client.query(
+      `INSERT INTO v2.spaces (id, user_uuid, name, last_activity_at) VALUES ($1, $2, $3, now() - $4::interval)`,
+      [spaceId, viewer, name, age],
+    );
+  }
+  const sessions: Array<[string, string, string, string, object | null]> = [
+    [id(71), design.mine, viewer, "60 days", null],
+    [id(72), design.busy, other, "1 hour", null],
+    [id(73), design.shared, other, "10 days", { participants: { userUuids: [other, viewer] } }],
+  ];
+  for (const [sessionId, spaceId, owner, age, meta] of sessions) {
+    await client.query(
+      `INSERT INTO v2.space_sessions (id, space_id, user_uuid, title, meta, last_message_at) VALUES ($1, $2, $3, 'sketch', $4, now() - $5::interval)`,
+      [sessionId, spaceId, owner, meta, age],
+    );
+  }
+  const compiled = dialect.sqlToQuery(buildSpaceSearchQuery({ viewerUuid: viewer, query: "design", spaceId: null, limit: 30 }));
+  const { rows } = await client.query<SpaceSearchRow>(compiled.sql, compiled.params);
+  const ranked = rankSearchCandidates(toSpaceCandidates(rows), { longQuery: false, limit: 30 });
+  assert.deepEqual(
+    ranked.map((candidate) => candidate.id),
+    [design.shared, design.mine, design.busy, design.recent, design.stale],
+    "shared and own sessions lead; Spaces the viewer never used follow by Space activity",
+  );
 });

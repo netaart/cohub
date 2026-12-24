@@ -29,12 +29,7 @@ export type AppPublishAssetJobResult = {
   sizeBytes: number;
   fileCount?: number;
   extracted?: AppPublishExtractedPageMeta | null;
-  /**
-   * Absent from workers predating content-kind publishing. The API derives a
-   * `web` descriptor in that case, so a rolling deploy in either order keeps
-   * publishing rather than failing on a missing field.
-   */
-  artifact?: AppArtifactDescriptor;
+  artifact: AppArtifactDescriptor;
 } | {
   ok: false;
   status: number;

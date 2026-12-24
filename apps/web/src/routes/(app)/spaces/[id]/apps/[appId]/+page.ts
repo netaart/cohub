@@ -9,7 +9,6 @@ export const load: PageLoad = async ({ params, url }) => {
 		spaceId: params.id,
 		view: "app" as const,
 		sessionId: null,
-		filePath: null,
 		checkpointId: null,
 		cronjobId: null,
 		taskId: null,

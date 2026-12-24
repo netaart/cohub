@@ -2,9 +2,9 @@
 @import "./themes/light.css";
 @import "./themes/solarized-dark.css";
 @import "./themes/solarized-light.css";
-@import "./themes/neta-studio.css";
 @import "./themes/neta-pixel.css";
 @import "./themes/neta-pixel-dark.css";
+@import "./themes/riot.css";
 
 /* ============================================================
    Board shape palette
@@ -24,6 +24,7 @@
 	--indicator-easing: ease-in-out;
 	--menu-radius: 8px;
 	--tab-key-selected-bg: var(--bg-elevated);
+	--tab-key-selected-fg: var(--text-primary);
 	--toast-shadow: 0 8px 24px
 		color-mix(in srgb, var(--overlay-scrim-strong) 18%, transparent);
 	--dialog-radius: 12px;
@@ -189,6 +190,11 @@
 	--spacing-workspace: 2rem;
 
 	/* Motion; mirrored in #lib/motion.ts */
+	--motion-touch: 100ms;
+	--motion-fast: 120ms;
+	--motion-standard: 160ms;
+	--default-transition-duration: var(--motion-fast);
+	--default-transition-timing-function: var(--ease-out);
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
@@ -271,6 +277,15 @@
 	--color-provider-wechat-bg-hover: var(--provider-wechat-bg-hover);
 	--color-provider-wechat-border: var(--provider-wechat-border);
 	--color-provider-wechat-border-hover: var(--provider-wechat-border-hover);
+	--color-provider-telegram: var(--provider-telegram);
+	--color-provider-telegram-bg: color-mix(in srgb, var(--provider-telegram) 10%, transparent);
+	--color-provider-telegram-border: color-mix(in srgb, var(--provider-telegram) 22%, transparent);
+	--color-provider-dingtalk: var(--provider-dingtalk);
+	--color-provider-dingtalk-bg: color-mix(in srgb, var(--provider-dingtalk) 10%, transparent);
+	--color-provider-dingtalk-border: color-mix(in srgb, var(--provider-dingtalk) 22%, transparent);
+	--color-provider-slack: var(--provider-slack);
+	--color-provider-slack-bg: color-mix(in srgb, var(--provider-slack) 10%, transparent);
+	--color-provider-slack-border: color-mix(in srgb, var(--provider-slack) 22%, transparent);
 
 	/* Semantic */
 	--color-success: var(--success-500);

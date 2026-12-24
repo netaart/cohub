@@ -1,0 +1,112 @@
+@layer components {
+	[data-theme="riot"] :is(.primary-key, .secondary-key, .danger-key) {
+		position: relative;
+	}
+}
+
+[data-theme="riot"] {
+	& :is(.primary-key, .secondary-key, .danger-key) {
+		--key-face: var(--riot-print);
+		--key-back: var(--riot-paper);
+		--key-ink: var(--riot-ink);
+		isolation: isolate;
+		border-color: transparent;
+		border-radius: 0;
+		background: transparent;
+		color: var(--key-ink);
+		font-weight: 800;
+		box-shadow: none;
+		transition: opacity var(--motion-fast) var(--ease-out);
+		&::before, &::after {
+			content: "";
+			position: absolute;
+			z-index: -1;
+			inset: 0;
+			pointer-events: none;
+		}
+		&::before { background: var(--key-back); clip-path: var(--riot-back); }
+		&::after { background: var(--key-face); clip-path: var(--riot-cut); }
+		&:focus-visible { outline: 2px solid var(--activity); outline-offset: 2px; }
+		&:active { scale: none; }
+		&:is(:disabled, [aria-disabled="true"]) {
+			--key-face: var(--bg-surface-hover);
+			--key-back: var(--border-strong);
+			--key-ink: var(--text-secondary);
+			opacity: 0.65;
+		}
+	}
+	& .secondary-key {
+		--key-face: var(--riot-paper);
+		--key-back: var(--border-strong);
+	}
+	& .danger-key {
+		--key-face: var(--error-900);
+		--key-ink: var(--error-700);
+		--key-back: var(--error-700);
+	}
+	& :is(.tool-key, .icon-key, .copy-feedback, .tab-key, .tag, .badge, .menu-item, .segmented, .segmented-item) {
+		border-radius: 1px;
+	}
+	& :is(.tool-key, .icon-key):is([aria-pressed="true"], [aria-expanded="true"]) {
+		background: var(--riot-paper);
+		color: var(--riot-ink);
+	}
+	& .segmented-thumb {
+		background: var(--riot-paper);
+		border-radius: 0;
+		clip-path: var(--riot-cut);
+		box-shadow: none;
+	}
+	& .tab-key {
+		--tab-key-selected-bg: linear-gradient(102deg, transparent 4px, var(--riot-paper) 4px calc(100% - 4px), transparent calc(100% - 4px));
+		--tab-key-selected-fg: var(--riot-ink);
+	}
+	& :is(.segmented-item, .tab-key):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+		font-weight: 750;
+	}
+	& .segmented-item:is([aria-selected="true"], [aria-checked="true"]) {
+		color: var(--riot-ink);
+		& .segmented-note { color: inherit; }
+	}
+	& :is(input, textarea, select).bg-bg-input {
+		border-radius: 1px;
+		caret-color: var(--brand);
+		&:focus { border-color: var(--riot-paper); box-shadow: 0 2px var(--riot-print); }
+		&[aria-invalid="true"] { border-color: var(--error-700); box-shadow: 0 2px var(--error-700); }
+	}
+	& :is(.dialog-surface, .menu-surface, .toast-surface, .toolbar-surface) {
+		border-color: var(--riot-paper);
+		background-color: var(--bg-input);
+		border-radius: 2px;
+		backdrop-filter: none;
+	}
+	& :is(.icon-key, .menu-item, .tab-key, .tool-key, .segmented-item):focus-visible {
+		outline: 2px solid var(--brand-600);
+		outline-offset: -2px;
+	}
+	& .dialog-surface.is-sheet {
+		box-shadow: 0 -3px var(--riot-print);
+		border-radius: 0;
+	}
+	& .dialog-surface :is(h1, h2, [role="heading"]) { font-weight: 850; letter-spacing: -0.025em; }
+	& .menu-item:not([data-tone="danger"], :disabled):is(:focus-visible, :active, [aria-selected="true"], [aria-checked="true"]) {
+		background: var(--riot-paper);
+		color: var(--riot-ink);
+		--color-text-tertiary: #443e38;
+		--color-text-secondary: var(--riot-ink);
+		--color-text-primary: var(--riot-ink);
+	}
+	& .menu-item[aria-checked="true"] > .lucide-check { color: var(--riot-ink); stroke-width: 3; }
+	@media (hover: hover) {
+		& .primary-key:not(:disabled, [aria-disabled="true"], [data-stop]):hover { --key-face: var(--brand); }
+		& .secondary-key:not(:disabled, [aria-disabled="true"]):hover { --key-back: var(--riot-print); }
+		& .danger-key:not(:disabled, [aria-disabled="true"]):hover { --key-ink: var(--riot-ink); --key-face: var(--error-700); }
+		& :is(.menu-item, .tool-key, .icon-key):not([data-tone="danger"], .is-danger, :disabled):hover {
+			background: linear-gradient(99deg, transparent 3px, var(--riot-paper) 3px calc(100% - 3px), transparent calc(100% - 3px));
+			color: var(--riot-ink);
+			--color-text-tertiary: #443e38;
+			--color-text-secondary: var(--riot-ink);
+			--color-text-primary: var(--riot-ink);
+		}
+	}
+}

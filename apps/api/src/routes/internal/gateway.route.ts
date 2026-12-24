@@ -1,5 +1,5 @@
 import { context, trace, SpanStatusCode } from "@opentelemetry/api";
-import { apps } from "@cohub/db";
+import { apps, boards, spaces } from "@cohub/db";
 import { AppRoomStore } from "@cohub/infra/app-room";
 import { createLogger } from "@cohub/infra/logging";
 import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
@@ -9,14 +9,15 @@ import { parseRealtimeRoom, type RealtimeRoomRejection } from "@cohub/protocol/r
 import { dispatchSpacePresenceUpdated } from "../../realtime-events.js";
 import { getSpacePresenceSnapshot } from "../../space-presence.js";
 import { Hono } from "hono";
-import { bindAllActiveSpaceChannelsToGateway, handleInboundEvent, resolveChannelInboundForEventWithLock } from "../../channels.js";
-import type { Permission } from "@cohub/core/permissions";
+import { handleInboundEvent, resolveChannelInboundForEventWithLock } from "../../channels.js";
+import { syncListeners } from "../../channel-listeners.js";
+import { connections } from "../../connections.js";
+import { notSuspended, type Permission } from "@cohub/core/permissions";
 import { hasPermission } from "../../permissions.js";
 import { type BoardAccess, canAccessBoard, readBoardSpace } from "../../board-access.js";
 import { ensureInternalRequest, getOptionalAuth, getAppSessionPrincipal, requireValidId, useAccountPrincipal } from "../../lib/middleware.js";
-import { getSpaceById } from "../../space-sessions.js";
 import { canViewPublishedApp } from "../../app-access.js";
-import { getSpaceSandboxBySpaceId } from "../../space-sandboxes.js";
+import { authorizeLocalSandbox } from "../../lib/sandbox/authorize-local-sandbox.js";
 import { reportLocalRuntimeStatus, type LocalRuntimeStatusReport } from "../../lib/sandbox/local-runtime-status.js";
 import { runtimeWorkspaceKey } from "@cohub/protocol";
 import { redisCommandClient } from "../../redis.js";
@@ -33,6 +34,8 @@ import { reconcileNativeTasks, recordNativeTask } from "../../native-tasks.js";
 import { publishNativeIngest } from "../../native-ingest-events.js";
 import { publishNativeProgress } from "../../native-turn-progress.js";
 import { ApprovalError, closeRuntimeApproval, openRuntimeApproval } from "../../runtime-approvals.js";
+import { openRuntimeAsk } from "../../runtime-asks.js";
+import { AskError } from "@cohub/core/asks";
 
 const nativeLogger = createLogger({ serviceName: "cohub-api" });
 const nativeErrorFields = ["code", "detail", "hint", "constraint", "table", "column", "schema", "position"] as const;
@@ -62,12 +65,21 @@ import {
 import { consumeUploadQuota, UploadRateLimitError, uploadRateLimitedResponse } from "../../upload-quota.js";
 import { enqueueSandboxUploadFilesJob } from "../../sandbox-bash-queue.js";
 import { db } from "../../db/index.js";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { isSpaceSuspended, spaceSuspended } from "../../space-suspension.js";
 import { getAppRoomById, serializeAppRoom, verifyAppRoomTicket, verifyHostedRoomTicket } from "../../app-rooms.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const tracer = getTracer("cohub-api");
 const router = new Hono();
+
+router.post("/suspensions", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const rows = await db.select({ spaceId: spaces.id, boardId: boards.id }).from(spaces)
+    .leftJoin(boards, eq(boards.spaceId, spaces.id)).where(isNotNull(spaces.suspendedAt));
+  return c.json({ spaceIds: [...new Set(rows.map((row) => row.spaceId))], boardIds: rows.flatMap((row) => row.boardId ?? []) });
+});
 
 const MAX_GATEWAY_ATTACHMENT_IMAGES = 8;
 const MAX_GATEWAY_ATTACHMENT_FILES = 20;
@@ -107,15 +119,42 @@ router.post("/reconcile-channels", async (c) => {
 
   const span = tracer.startSpan("api.gateway_channels.reconcile");
   try {
-    const stats = await bindAllActiveSpaceChannelsToGateway();
-    return c.json({ ok: true, stats });
+    return c.json({ ok: true, stats: await syncListeners() });
   } catch (error) {
     recordSpanError(span, error);
-    logger.error("[GatewayBinding] reconcile failed", error);
+    logger.error("[Listeners] reconcile failed", error);
     return c.json({ ok: false, message: "gateway channel reconcile failed" }, 500);
   } finally {
     span.end();
   }
+});
+
+router.post("/repository-access", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const { connectionId, repo, repositoryId } = await c.req.json<{ connectionId: string; repo: string; repositoryId: number }>();
+  if (!requireValidId(connectionId) || !Number.isSafeInteger(repositoryId)) return c.json({ allowed: false }, 400);
+  return c.json({ allowed: await connections.mayHearRepository(connectionId, repo, repositoryId) });
+});
+
+router.post("/listener-sign-in", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const body = await c.req.json<{ connectionId?: string }>().catch(() => null);
+  const signIn = body?.connectionId && requireValidId(body.connectionId) ? await connections.listenerSignIn(body.connectionId) : null;
+  if (!signIn) return c.json({ message: "connection is not available to listen on" }, 404);
+  c.header("Cache-Control", "no-store");
+  return c.json({ connector: signIn.connector, accountId: signIn.accountId, credentials: signIn.credentials });
+});
+
+router.post("/listener-refused", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const body = await c.req.json<{ connectionId?: string; reason?: string; rev?: number }>().catch(() => null);
+  if (!body?.connectionId || !requireValidId(body.connectionId)) return c.json({ message: "connectionId is required" }, 400);
+  if (typeof body.rev !== "number") return c.json({ message: "rev is required" }, 400);
+  await connections.refuse(body.connectionId, typeof body.reason === "string" && body.reason ? body.reason : "The service refused the sign-in", body.rev);
+  return c.json({ ok: true });
 });
 
 router.post("/space-presence-updated", async (c) => {
@@ -225,7 +264,7 @@ router.post("/authorize-app-room", async (c) => {
   }
   const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId })
     .from(apps)
-    .where(eq(apps.id, ticketPayload.appId))
+    .where(and(eq(apps.id, ticketPayload.appId), notSuspended(apps.spaceId)))
     .limit(1);
   const available = principal ? app?.spaceId === principal.spaceId : await canViewPublishedApp(account, ticketPayload.appId);
   if (app?.status !== "published" || !available) {
@@ -235,6 +274,7 @@ router.post("/authorize-app-room", async (c) => {
   return c.json({
     ok: true,
     room: serializeAppRoom(room),
+    spaceId: app.spaceId,
     participantId: ticketPayload.participantId,
     userKey: ticketPayload.userKey,
   });
@@ -256,11 +296,12 @@ router.post("/authorize-hosted-room", async (c) => {
   if (await store.renew(seat) !== "active") return c.json({ ok: false, message: "room seat is no longer active" }, 403);
   const room = await getAppRoomById(roomId);
   if (!room || room.appId !== ticket.appId) return c.json({ ok: false, message: "room not found" }, 404);
-  const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId }).from(apps).where(eq(apps.id, room.appId)).limit(1);
+  const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId }).from(apps).where(and(eq(apps.id, room.appId), notSuspended(apps.spaceId))).limit(1);
   if (app?.status !== "published") return c.json({ ok: false, message: "app is unavailable" }, 403);
   return c.json({
     ok: true,
     room: serializeAppRoom(room),
+    spaceId: app.spaceId,
     participantId: ticket.participantId,
   });
 });
@@ -299,6 +340,7 @@ router.post("/native-runtime-event", async (c) => {
   const ownerUserId = typeof body?.ownerUserId === "string" ? body.ownerUserId.trim() : "";
   const parsed = nativeRuntimeEventSchema.safeParse(body?.event);
   if (!requireValidId(spaceId) || !ownerUserId) return c.json({ message: "invalid native runtime event" }, 400);
+  if (await isSpaceSuspended(spaceId)) return spaceSuspended(c);
   // Earlier CLIs send `start` / `complete` / `heartbeat`; they keep running Cohub Turns, and this says why their native sync stopped.
   if (!parsed.success) return c.json({ message: "Unsupported native sync event; upgrade the Cohub CLI" }, 400);
   const event = parsed.data;
@@ -313,6 +355,7 @@ router.post("/native-runtime-event", async (c) => {
     if (event.type === "progress") return c.json({ result: await publishNativeProgress(spaceId, ownerUserId, event.sessionId, event.turnId, event.progress) });
     if (event.type === "approval") return c.json({ result: await openRuntimeApproval(spaceId, event.sessionId, event.turnId, event.approval) });
     if (event.type === "approval.closed") return c.json({ result: await closeRuntimeApproval(spaceId, event.sessionId, event.approvalId) });
+    if (event.type === "ask") return c.json({ result: await openRuntimeAsk(spaceId, ownerUserId, event) });
     if (event.type === "task") return c.json({ result: await recordNativeTask(spaceId, ownerUserId, event.input) });
     if (event.type === "tasks") return c.json({ result: await reconcileNativeTasks(spaceId, event.input.running) });
     return c.json({ result: await observeNativeTurn(spaceId, ownerUserId, event.sessionId, event.turnId, event.controllable) });
@@ -320,6 +363,7 @@ router.post("/native-runtime-event", async (c) => {
     // Business rejections keep their status; unexpected failures stay 500 so the Daemon retries the same batch.
     if (error instanceof NativeTurnError) return c.json({ message: error.message }, error.status);
     if (error instanceof ApprovalError) return c.json({ message: error.message }, error.status);
+    if (error instanceof AskError) return c.json({ code: error.code, message: error.message }, error.status);
     const identity = event.type === "ingest"
       ? { sessionId: null, turnId: event.input.turns[0]?.turnId ?? null }
       : event.type === "task" ? { sessionId: null, turnId: event.input.turnId }
@@ -331,33 +375,7 @@ router.post("/native-runtime-event", async (c) => {
   }
 });
 
-router.post("/local-sandbox/authorize", async (c) => {
-  const forbidden = ensureInternalRequest(c);
-  if (forbidden) return forbidden;
-
-  const user = getOptionalAuth(c);
-  if (!user) return c.json({ ok: false, message: "authentication is required" }, 401);
-
-  const body = await c.req.json<{ spaceId?: string }>().catch(() => null);
-  const spaceId = typeof body?.spaceId === "string" ? body.spaceId.trim() : "";
-  if (!spaceId || !requireValidId(spaceId)) return c.json({ ok: false, message: "spaceId is required" }, 400);
-
-  const space = await getSpaceById(spaceId);
-  if (!space) return c.json({ ok: false, message: "space not found" }, 404);
-
-  const allowed = await hasPermission(user, "sandbox.manage", { spaceId }).catch((error) => {
-    logger.warn("[LocalSandbox] failed to authorize connect", { spaceId, userId: user.uuid, error });
-    return false;
-  });
-  if (!allowed) return c.json({ ok: false, message: "missing sandbox.manage permission" }, 403);
-
-  const sandbox = await getSpaceSandboxBySpaceId(spaceId);
-  if (sandbox?.provider !== "local") {
-    return c.json({ ok: false, message: "space is not configured for a local sandbox" }, 409);
-  }
-
-  return c.json({ ok: true, spaceId, userId: user.uuid });
-});
+router.post("/local-sandbox/authorize", authorizeLocalSandbox);
 
 // POST /internal/gateway/local-sandbox/status
 // Called by the gateway relay to report a local sandbox's connection state. The
@@ -528,6 +546,7 @@ router.post("/attachments/materialize", async (c) => {
   const userId = body?.userId?.trim() || null;
   const files = Array.isArray(body?.files) ? body.files : [];
   if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  if (await isSpaceSuspended(spaceId)) return spaceSuspended(c);
   if (files.length === 0) return c.json({ message: "files are required" }, 400);
   if (files.length > MAX_GATEWAY_ATTACHMENT_FILES + MAX_GATEWAY_ATTACHMENT_IMAGES) {
     return c.json({ message: "too many files" }, 413);
@@ -624,7 +643,8 @@ router.post("/attachments/complete", async (c) => {
   const spaceId = body?.spaceId?.trim();
   const uploadId = body?.uploadId?.trim();
   const entryIds = Array.isArray(body?.entryIds) ? body.entryIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
-  if (!spaceId || !uploadId || entryIds.length === 0) return c.json({ message: "spaceId, uploadId and entryIds are required" }, 400);
+  if (!spaceId || !requireValidId(spaceId) || !uploadId || entryIds.length === 0) return c.json({ message: "spaceId, uploadId and entryIds are required" }, 400);
+  if (await isSpaceSuspended(spaceId)) return spaceSuspended(c);
 
   const completeState = await beginSpaceUploadComplete(spaceId, uploadId);
   if (!completeState.acquired) return c.json({ message: "upload is already being completed" }, 409);

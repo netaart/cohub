@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { BillingOperations } from "@cohub/billing";
 import { referrals, type ReferralStatus } from "@cohub/db";
-import { and, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { REFERRAL_CLAIM } from "./claims.js";
 
 export const REFERRAL_REWARD_LEASE_MS = 5 * 60_000;
 export const REFERRAL_REWARD_RETRY_COOLDOWN_MS = 5 * 60_000;
@@ -27,7 +28,10 @@ export type QualifyReferralInput = {
   db: ReferralsDb;
   inviteeUserId: string;
   paidAt: Date;
+  amountUsd: () => Promise<number>;
 };
+
+const UNSETTLED_STATUSES: ReferralStatus[] = ["pending", "expired"];
 
 export type RetryQualifiedReferralRewardsInput = {
   db: ReferralsDb;
@@ -260,25 +264,20 @@ export async function rewardQualifiedReferral(
   return updated ?? (await loadReferralById(db, current.id));
 }
 
-/**
- * Qualify the invitee's referral when their first payment falls inside the claim window, and return its current row.
- * Redelivered payment events are no-ops.
- */
+/** Settle the invitee's referral on their first payment: qualified at or above the minimum, otherwise ineligible. */
 export async function qualifyReferral(input: QualifyReferralInput): Promise<ReferralRow | null> {
-  const { db, inviteeUserId, paidAt } = input;
-  const [qualified] = await db
+  const { db, inviteeUserId, paidAt, amountUsd } = input;
+  const current = await loadReferralByInvitee(db, inviteeUserId);
+  if (!current?.expiresAt || !UNSETTLED_STATUSES.includes(current.status) || paidAt >= current.expiresAt) return current;
+
+  const qualifies = paidAt >= current.claimedAt && (await amountUsd()) >= REFERRAL_CLAIM.minFirstPaymentUsd;
+  const now = new Date();
+  const [settled] = await db
     .update(referrals)
-    .set({ status: "qualified", qualifiedAt: paidAt, updatedAt: new Date() })
-    .where(
-      and(
-        eq(referrals.inviteeUserId, inviteeUserId),
-        inArray(referrals.status, ["pending", "expired"]),
-        lte(referrals.claimedAt, paidAt),
-        gt(referrals.expiresAt, paidAt),
-      ),
-    )
+    .set(qualifies ? { status: "qualified", qualifiedAt: paidAt, updatedAt: now } : { status: "ineligible", updatedAt: now })
+    .where(and(eq(referrals.id, current.id), inArray(referrals.status, UNSETTLED_STATUSES)))
     .returning();
-  return qualified ?? (await loadReferralByInvitee(db, inviteeUserId));
+  return settled ?? (await loadReferralById(db, current.id));
 }
 
 export async function retryQualifiedReferralRewards(

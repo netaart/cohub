@@ -15,6 +15,7 @@ import { createClient } from "../client.js";
 import {
   error,
   excerptColumn,
+  turnUserColumn,
   handleHttp,
   json as outJson,
   jsonRequested,
@@ -159,6 +160,7 @@ export function toSpaceTurnRows(turns: SpaceTurnListItem[]): Row[] {
     sequence: turn.sequence,
     id: turn.id,
     status: turn.status,
+    ...(turn.executionKind === "system_prompt" ? { executionKind: turn.executionKind, systemPrompt: turn.systemPrompt } : {}),
     userPreview: turn.userPreview ?? "",
     assistantPreview: turn.assistantPreview ?? "",
   }));
@@ -251,7 +253,7 @@ export function registerSpaceTurns(
             { key: "id", label: "Turn ID" },
             { key: "meta", label: "By", format: (meta) => readTurnInitiator(meta) },
             { key: "status", label: "Status" },
-            excerptColumn("userText", "User"),
+            turnUserColumn("userText"),
             excerptColumn("assistantText", "Assistant"),
             { key: "updatedAt", label: "Updated" },
           ]);
@@ -271,7 +273,7 @@ export function registerSpaceTurns(
           { key: "sequence", label: "Seq" },
           { key: "id", label: "Turn ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userPreview", "User"),
+          turnUserColumn("userPreview"),
           excerptColumn("assistantPreview", "Assistant"),
         ]);
         if (result.pageInfo.hasMore && result.pageInfo.nextCursor) {

@@ -1,6 +1,6 @@
 {
   "name": "@neta-art/cohub",
-  "version": "13.38.0",
+  "version": "13.54.0",
   "description": "Cohub SDK for spaces, sessions, boards, and realtime agent collaboration.",
   "license": "Apache-2.0",
   "private": false,
@@ -59,6 +59,10 @@
       "./media": {
         "types": "./dist/media.d.ts",
         "import": "./dist/media.js"
+      },
+      "./generation-task": {
+        "types": "./dist/generation-task.d.ts",
+        "import": "./dist/generation-task.js"
       },
       "./board": {
         "types": "./dist/board/model/index.d.ts",
@@ -139,6 +143,10 @@
     "./media": {
       "types": "./src/media.ts",
       "import": "./src/media.ts"
+    },
+    "./generation-task": {
+      "types": "./src/generation-task.ts",
+      "import": "./src/generation-task.ts"
     },
     "./board": {
       "types": "./src/board/model/index.ts",

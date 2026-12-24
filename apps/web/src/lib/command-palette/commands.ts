@@ -5,7 +5,11 @@ import {
 } from "#lib/settings-nav.ts";
 import { commandItemKey } from "./merge-results.ts";
 import { allowsResourceType, type CommandPaletteSearchPlan } from "./scope.ts";
-import { sortCommandItems, textMatchScore } from "./score.ts";
+import {
+	compareCommandItems,
+	sortCommandItems,
+	textMatchScore,
+} from "./score.ts";
 import type { CommandPaletteItem } from "./types.ts";
 
 const COMMANDS: CommandPaletteItem[] = [
@@ -62,6 +66,40 @@ const COMMANDS: CommandPaletteItem[] = [
 	},
 	{
 		type: "command",
+		id: "connections",
+		spaceId: "",
+		sessionId: null,
+		title: "Connections",
+		excerpt: "Library",
+		spaceName: null,
+		matchedField: "command",
+		href: "/connections",
+		score: 0.91,
+		textScore: 0.91,
+		recencyScore: 0.5,
+		typePriorityScore: 0.6,
+		updatedAt: null,
+		source: "default",
+	},
+	{
+		type: "command",
+		id: "machines",
+		spaceId: "",
+		sessionId: null,
+		title: "Machines",
+		excerpt: "Library",
+		spaceName: null,
+		matchedField: "command",
+		href: "/machines",
+		score: 0.905,
+		textScore: 0.905,
+		recencyScore: 0.5,
+		typePriorityScore: 0.6,
+		updatedAt: null,
+		source: "default",
+	},
+	{
+		type: "command",
 		id: "open-changelog",
 		spaceId: "",
 		sessionId: null,
@@ -105,7 +143,6 @@ const SETTINGS_ALIASES: Record<SettingsSection, string[]> = {
 	referrals: ["referrals", "invite", "referral"],
 	billing: ["billing", "plan", "subscription", "balance", "credits"],
 	rules: ["rules", "user rules", "instructions"],
-	channels: ["channels", "integrations", "feishu", "discord", "wechat", "qq"],
 	byok: ["byok", "providers", "codex", "chatgpt"],
 };
 
@@ -149,6 +186,23 @@ function commandAliases(item: CommandPaletteItem) {
 		return ["new space", "create space", "space new"];
 	if (item.id === "manage-spaces")
 		return ["manage spaces", "space management", "organize spaces"];
+	if (item.id === "connections")
+		return [
+			"connections",
+			"channels",
+			"integrations",
+			"bots",
+			"feishu",
+			"discord",
+			"wechat",
+			"qq",
+			"telegram",
+			"dingtalk",
+			"slack",
+			"github",
+			"钉钉",
+		];
+	if (item.id === "machines") return ["machines", "computers", "pair", "local"];
 	if (item.id === "open-changelog")
 		return [
 			"changelog",
@@ -206,7 +260,14 @@ export function searchCommandItems(
 				source: "default" as const,
 			}));
 		return COMMANDS.filter(
-			(item) => !["open-changelog", "manage-spaces", "about"].includes(item.id),
+			(item) =>
+				![
+					"open-changelog",
+					"manage-spaces",
+					"connections",
+					"machines",
+					"about",
+				].includes(item.id),
 		).map((item) => ({ ...item, source: "default" as const }));
 	}
 	const items: CommandPaletteItem[] = [];
@@ -247,6 +308,27 @@ export function withLocalCommands(
 		return [...commands, ...topRest].slice(0, limit);
 	}
 	return sortCommandItems([...commands, ...topRest], longQuery).slice(0, limit);
+}
+
+export function insertLocalCommands(
+	ranked: readonly CommandPaletteItem[],
+	commands: CommandPaletteItem[],
+	limit = 30,
+	longQuery = false,
+): CommandPaletteItem[] {
+	const commandKeys = new Set(commands.map((item) => commandItemKey(item)));
+	const rest = ranked
+		.filter((item) => !commandKeys.has(commandItemKey(item)))
+		.slice(0, Math.max(0, limit - commands.length));
+	if (isNewSpaceFirst(commands)) return [...commands, ...rest].slice(0, limit);
+	const pending = sortCommandItems(commands, longQuery);
+	const merged: CommandPaletteItem[] = [];
+	for (const item of rest) {
+		while (pending[0] && compareCommandItems(pending[0], item, longQuery) < 0)
+			merged.push(pending.shift() as CommandPaletteItem);
+		merged.push(item);
+	}
+	return [...merged, ...pending].slice(0, limit);
 }
 
 function isNewSpaceFirst(commands: CommandPaletteItem[]) {

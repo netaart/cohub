@@ -6,13 +6,18 @@ import {
 	ListOrdered,
 	Pause,
 	Play,
+	RotateCcw,
+	SkipBack,
 	SkipForward,
 	Volume2,
 	VolumeX,
 	X,
 } from "lucide-svelte";
 import { onDestroy, untrack } from "svelte";
-import { formatBoardTime } from "#lib/board/animation-timeline.ts";
+import {
+	formatBoardTime,
+	snapBoardTime,
+} from "#lib/board/animation-timeline.ts";
 import { createBoardAnimationTransport } from "#lib/board/board-animation-transport.svelte.ts";
 import { boardAnimationReach } from "#lib/board/board-media-playback.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
@@ -24,6 +29,7 @@ import { m } from "#lib/paraglide/messages.js";
 
 const IDLE_MS = 2500;
 const SEEK_STEP_MS = 5000;
+const SNAP_PX = 6;
 
 const {
 	editor,
@@ -47,15 +53,28 @@ const transport = createBoardAnimationTransport({
 	playback: () => playback,
 	send: (command) => onPlayback(command),
 });
+const animation = $derived(transport.animation);
+const duration = $derived(Math.max(1, animation?.duration ?? 1));
+const steps = $derived(
+	animation?.markers.some((marker) => marker.pause) ?? false,
+);
+const ended = $derived(!transport.playing && transport.time >= duration);
 const playLabel = $derived(
 	transport.starting
 		? m.common_loading({}, { locale })
 		: transport.playing
 			? m.board_pause({}, { locale })
-			: m.board_play({}, { locale }),
+			: ended
+				? m.board_play_again({}, { locale })
+				: m.board_play({}, { locale }),
 );
-const animation = $derived(transport.animation);
-const duration = $derived(Math.max(1, animation?.duration ?? 1));
+const previousLabel = $derived(
+	animation?.markers.length
+		? m.board_previous_marker({}, { locale })
+		: m.board_restart({}, { locale }),
+);
+let trackWidth = $state(0);
+let pointing = false;
 const chapters = $derived(
 	animation?.markers.filter((marker) => marker.label) ?? [],
 );
@@ -141,6 +160,23 @@ function toggle() {
 	transport.toggle();
 }
 
+function scrub(at: number) {
+	const reach =
+		pointing && trackWidth > 0 ? (SNAP_PX / trackWidth) * duration : 0;
+	transport.scrub(
+		snapBoardTime(
+			at,
+			animation?.markers.map((marker) => marker.at) ?? [],
+			reach,
+		),
+	);
+}
+
+function release() {
+	pointing = false;
+	transport.release();
+}
+
 function seekBy(delta: number) {
 	transport.seek(Math.min(duration, Math.max(0, transport.time + delta)));
 }
@@ -190,6 +226,9 @@ export function contains(target: EventTarget | null): boolean {
 		onfocusin={(event) => { focused = (event.target as Element).matches(":focus-visible"); }}
 		onfocusout={(event) => { focused = bar?.contains(event.relatedTarget as Node | null) ?? false; }}
 	>
+		<button type="button" class="tool-key" title={previousLabel} aria-label={previousLabel} disabled={transport.starting || transport.time <= 0} onclick={transport.previous}>
+			<SkipBack class="h-3.5 w-3.5" />
+		</button>
 		<button
 			type="button"
 			class="tool-key"
@@ -198,8 +237,13 @@ export function contains(target: EventTarget | null): boolean {
 			disabled={transport.starting}
 			onclick={toggle}
 		>
-			{#if transport.playing}<Pause class="h-3.5 w-3.5" fill="currentColor" />{:else}<Play class="h-3.5 w-3.5" fill="currentColor" />{/if}
+			{#if transport.playing}<Pause class="h-3.5 w-3.5" fill="currentColor" />{:else if ended}<RotateCcw class="h-3.5 w-3.5" />{:else}<Play class="h-3.5 w-3.5" fill="currentColor" />{/if}
 		</button>
+		{#if steps}
+			<button type="button" class="tool-key" title={m.board_next_marker({}, { locale })} aria-label={m.board_next_marker({}, { locale })} disabled={transport.starting || !transport.nextMarker} onclick={transport.next}>
+				<SkipForward class="h-3.5 w-3.5" />
+			</button>
+		{/if}
 		{#if items.length > 1}
 			<button
 				bind:this={listAnchor}
@@ -214,24 +258,29 @@ export function contains(target: EventTarget | null): boolean {
 				<span>{animation.name || transport.animationId}</span>
 			</button>
 		{/if}
-		<input
-			class="scrub"
-			type="range"
-			min="0"
-			max={duration}
-			step="10"
-			value={transport.time}
-			aria-label={m.board_playhead({}, { locale })}
-			aria-valuetext={formatBoardTime(transport.time)}
-			disabled={transport.starting}
-			oninput={(event) => transport.seek(Number(event.currentTarget.value))}
-		/>
-		<span class="time">{formatBoardTime(transport.time)}</span>
-		{#if transport.nextMarker}
-			<button type="button" class="tool-key" title={m.board_next_marker({}, { locale })} aria-label={m.board_next_marker({}, { locale })} disabled={transport.starting} onclick={transport.next}>
-				<SkipForward class="h-3.5 w-3.5" />
-			</button>
-		{/if}
+		<div class="track" bind:clientWidth={trackWidth}>
+			{#each animation.markers as marker}
+				<span class="tick" style:--at={marker.at / duration}></span>
+			{/each}
+			<input
+				class="scrub"
+				type="range"
+				min="0"
+				max={duration}
+				step="10"
+				value={transport.time}
+				aria-label={m.board_playhead({}, { locale })}
+				aria-valuetext={formatBoardTime(transport.time)}
+				disabled={transport.starting}
+				onpointerdown={() => { pointing = true; }}
+				oninput={(event) => scrub(Number(event.currentTarget.value))}
+				onchange={release}
+				onpointerup={release}
+				onpointercancel={release}
+				onblur={release}
+			/>
+		</div>
+		<span class="time">{formatBoardTime(transport.time, 100)}<span class="total"> / {formatBoardTime(duration, 100)}</span></span>
 		{#if reach.sound && media}
 			<button
 				type="button"
@@ -250,6 +299,7 @@ export function contains(target: EventTarget | null): boolean {
 			<X class="h-3.5 w-3.5" />
 		</button>
 	</div>
+	<div class="progress" class:progress--asleep={!shown} style:--at={Math.min(1, transport.time / duration)} aria-hidden="true"></div>
 	{#if listOpen && listAnchor}
 		<BoardMenu anchor={listAnchor} {items} label={m.board_animation_select({}, { locale })} onClose={() => { listOpen = false; }} />
 	{/if}
@@ -267,6 +317,32 @@ export function contains(target: EventTarget | null): boolean {
 			opacity 200ms ease,
 			translate 200ms var(--ease-out);
 	}
+	.progress {
+		position: absolute;
+		bottom: 14px;
+		left: 50%;
+		z-index: 26;
+		width: min(560px, calc(100% - 28px));
+		height: 2px;
+		overflow: hidden;
+		translate: -50% 0;
+		border-radius: 1px;
+		background: color-mix(in srgb, var(--text-tertiary) 30%, transparent);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 200ms ease;
+	}
+	.progress::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: var(--brand);
+		transform-origin: left;
+		scale: var(--at) 1;
+	}
+	.progress--asleep {
+		opacity: 1;
+	}
 	.playback--asleep {
 		opacity: 0;
 		translate: -50% 6px;
@@ -282,14 +358,33 @@ export function contains(target: EventTarget | null): boolean {
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.scrub {
+	.track {
+		position: relative;
+		display: flex;
 		flex: 1;
+		align-items: center;
 		min-width: 60px;
+	}
+	.scrub {
+		position: relative;
+		width: 100%;
 		accent-color: var(--brand);
+	}
+	.tick {
+		position: absolute;
+		top: 50%;
+		left: calc(8px + (100% - 16px) * var(--at));
+		width: 2px;
+		height: 10px;
+		translate: -50% -50%;
+		border-radius: 1px;
+		background: var(--text-tertiary);
+		opacity: 0.7;
+		pointer-events: none;
 	}
 	.time {
 		flex: none;
-		min-width: 44px;
+		white-space: nowrap;
 		color: var(--text-tertiary);
 		font-family: var(--font-mono);
 		font-size: 11px;
@@ -306,14 +401,21 @@ export function contains(target: EventTarget | null): boolean {
 		white-space: nowrap;
 	}
 	@media (pointer: coarse) {
-		.playback {
-			--tool-key-size: 38px;
+		.playback,
+		.progress {
 			bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 			width: calc(100% - 16px);
 		}
+		.playback {
+			--tool-key-size: 38px;
+		}
+		.total {
+			display: none;
+		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.playback {
+		.playback,
+		.progress {
 			transition: none;
 		}
 	}

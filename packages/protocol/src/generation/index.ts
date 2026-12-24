@@ -1,4 +1,4 @@
-import type { GenerationContentBlock, GenerationModelDeclaration } from "@neta-art/generation";
+import type { GenerationContentBlock, GenerationContentBlockMeta, GenerationModelDeclaration } from "@neta-art/generation";
 import type { BillingPayload, ModelOffer, ModelQuotaOffer } from "../billing.js";
 import type { RequestSource } from "../provenance.js";
 import type { ModelCategory, ModelUsageOperation, UsageAttribution } from "../model-usage.js";
@@ -26,6 +26,8 @@ export const TURN_SPEECH_TASK_TYPE = "generation.speech" as const;
 export const isGenerationTaskType = (taskType: string) =>
   taskType === GENERATION_TASK_TYPE || taskType === TURN_SPEECH_TASK_TYPE;
 
+export const GENERATION_COUNT_MAX = 16;
+
 export type CreateGenerationTaskRequest = {
   spaceId: string;
   sessionId?: string | null;
@@ -34,15 +36,36 @@ export type CreateGenerationTaskRequest = {
   content: GenerationContentBlock[];
   parameters?: Record<string, unknown>;
   meta?: Record<string, unknown>;
+  /** Independent tasks to run, each billed on its own. Defaults to 1. */
+  count?: number;
 };
 
 export type CreateGenerationTaskResponse = {
   taskRunId: string;
+  taskRunIds?: string[];
   taskType: typeof GENERATION_TASK_TYPE;
   status: "pending";
   billing?: BillingPayload | null;
   /** Present when a whitelisted model held its reserve against the payer's balance. */
   reservation?: { amountUsd: number; status: "held" } | null;
+};
+
+export type GenerationEstimateContentBlock =
+  | GenerationContentBlock
+  | { type: Exclude<GenerationContentBlock["type"], "text">; meta?: GenerationContentBlockMeta };
+
+export type EstimateGenerationRequest = {
+  spaceId: string;
+  model: string;
+  content?: GenerationEstimateContentBlock[];
+  parameters?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  count?: number;
+};
+
+export type EstimateGenerationResponse = {
+  amountUsd: number | null;
+  listAmountUsd: number | null;
 };
 
 export type GenerationTaskData = {
@@ -61,8 +84,11 @@ export type GenerationTaskData = {
   modelDiscount?: GenerationModelDiscountSnapshot;
   /** Submission-time balance hold for whitelisted models; released when the task ends. */
   reserveHold?: GenerationReserveHold | null;
+  /** What this run was quoted at when a generation hook checked it. */
+  quoteUsd?: number;
   appId?: string | null;
   speech?: TurnSpeechTarget;
+  category?: ModelCategory;
 };
 
 /** Persisted in the task payload so the worker and queued-turn cancellation can release it. */

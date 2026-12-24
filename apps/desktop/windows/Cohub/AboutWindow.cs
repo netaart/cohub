@@ -11,6 +11,7 @@ namespace Cohub;
 internal sealed class AboutWindow : Window
 {
     private readonly StackPanel details = new() { Margin = new Thickness(0, 10, 0, 0) };
+    private readonly DockPanel update = new() { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     private readonly Brush attention;
     private readonly List<string> report;
 
@@ -35,6 +36,7 @@ internal sealed class AboutWindow : Window
         title.Children.Add(new TextBlock { Text = heading, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         root.Children.Add(title);
         root.Children.Add(details);
+        root.Children.Add(update);
         if (web is not null) AddLine(Strings.Format("Web {0}", web), false);
 
         var source = new Hyperlink(new Run("github.com/netaart/cohub")) { NavigateUri = new Uri(CliAbout.Repository), Foreground = Foreground };
@@ -60,6 +62,18 @@ internal sealed class AboutWindow : Window
         buttons.Children.Add(close);
         root.Children.Add(buttons);
         Content = root;
+    }
+
+    public void ShowUpdate(string? version, Action restart)
+    {
+        if (version is null) return;
+        var button = new Button { Content = Strings.L("Restart to Update"), Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(12, 0, 0, 0) };
+        button.Click += (_, _) => restart();
+        DockPanel.SetDock(button, Dock.Right);
+        update.Children.Clear();
+        update.Children.Add(button);
+        update.Children.Add(new TextBlock { Text = Strings.Format("Cohub {0} is ready", version), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 });
+        update.Visibility = Visibility.Visible;
     }
 
     public void ShowCommandLine(CliAbout about)

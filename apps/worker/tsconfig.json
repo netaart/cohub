@@ -57,6 +57,9 @@
       "@cohub/infra/tracing/db": [
         "../../packages/infra/src/tracing/db.ts"
       ],
+      "@cohub/infra/config-runtime/sandbox-placement": [
+        "../../packages/infra/src/config-runtime/sandbox-placement.ts"
+      ],
       "@cohub/infra/config-runtime/models": [
         "../../packages/infra/src/config-runtime/models.ts"
       ],

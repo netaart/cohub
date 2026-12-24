@@ -52,3 +52,27 @@ export async function copyTextToClipboard(text: string): Promise<void> {
 		throw new Error("Failed to copy to clipboard");
 	}
 }
+
+export type RichClipboardContent = { text: string; html: string };
+
+export async function copyRichToClipboard({
+	text,
+	html,
+}: RichClipboardContent): Promise<void> {
+	if (
+		typeof ClipboardItem !== "undefined" &&
+		typeof navigator !== "undefined" &&
+		navigator.clipboard?.write
+	) {
+		try {
+			await navigator.clipboard.write([
+				new ClipboardItem({
+					"text/html": new Blob([html], { type: "text/html" }),
+					"text/plain": new Blob([text], { type: "text/plain" }),
+				}),
+			]);
+			return;
+		} catch {}
+	}
+	await copyTextToClipboard(text);
+}

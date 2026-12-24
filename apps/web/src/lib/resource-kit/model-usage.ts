@@ -53,6 +53,8 @@ export function modelUsageOperationLabel(
 			return m.model_usage_op_generation({}, { locale });
 		case "speech":
 			return m.model_usage_op_speech({}, { locale });
+		case "voice_call":
+			return m.model_usage_op_voice_call({}, { locale });
 		default:
 			return m.model_usage_other({}, { locale });
 	}

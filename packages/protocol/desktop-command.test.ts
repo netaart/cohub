@@ -22,8 +22,6 @@ import {
 const APP_ID = "123e4567-e89b-42d3-a456-426614174000";
 const open = (target: unknown, call?: unknown) =>
   parseDesktopCommand({ type: "desktop.open", target, ...(call ? { call } : {}) });
-const show = (preview: unknown, request?: unknown) =>
-  parseDesktopCommand({ type: "preview.show", preview, ...(request ? { request } : {}) });
 
 describe("parseDesktopCommand", () => {
   it("normalizes a full command, prefixing query and hash", () => {
@@ -57,23 +55,6 @@ describe("parseDesktopCommand", () => {
       open({ kind: "file", path: "main.ts" }, { method: "selection.get" }).error ?? "",
       /only supported for app targets/,
     );
-  });
-
-  it("normalizes the legacy preview.show shape into the canonical command", () => {
-    assert.deepEqual(
-      show(
-        { kind: "work", workId: APP_ID, label: "Launch", launch: { hash: "today" } },
-        { method: "selection.get", input: { scope: "active" } },
-      ).command,
-      open(
-        { kind: "app", appId: APP_ID, label: "Launch", launch: { hash: "today" } },
-        { method: "selection.get", input: { scope: "active" } },
-      ).command,
-    );
-    assert.deepEqual(show({ kind: "file", path: "src/main.ts" }).command, {
-      type: "desktop.open",
-      target: { kind: "file", path: "src/main.ts" },
-    });
   });
 
   it("rejects invalid targets, calls and command types", () => {
@@ -110,6 +91,7 @@ describe("parseDesktopCommand", () => {
       assert.match(open(target, call).error ?? "", expected, String(expected));
     }
     assert.match(parseDesktopCommand({ type: "desktop.open.window" }).error ?? "", /command\.type/);
+    assert.match(parseDesktopCommand({ type: "preview.show", preview: { kind: "app", appId: APP_ID } }).error ?? "", /command\.type/);
   });
 
   it("keeps a maximal legal command inside the envelope cap", () => {

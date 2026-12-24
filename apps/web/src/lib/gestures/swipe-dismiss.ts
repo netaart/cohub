@@ -5,7 +5,8 @@
  * pointer events and drives the transform directly for a 1:1 finger feel.
  */
 
-import { EASE_OUT } from "#lib/motion.ts";
+import { prefersReducedMotion } from "svelte/motion";
+import { DURATION_DRAWER_OUT, EASE_OUT } from "#lib/motion.ts";
 
 export const SWIPE_DISMISS_DIRECTION_LOCK_PX = 8;
 export const SWIPE_DISMISS_DIRECTION_RATIO = 1.2;
@@ -88,15 +89,16 @@ export function swipeDismiss(node: HTMLElement, options: SwipeDismissOptions) {
 	let dragging = false;
 	let swallowClick = false;
 
-	const duration = () => opts.durationMs ?? 180;
+	let settleTimer = 0;
+	let dismissing = false;
+	let width = 1;
+	const duration = () => opts.durationMs ?? DURATION_DRAWER_OUT;
 	const settleTransition = () =>
 		`transform ${duration()}ms ${EASE_OUT}, opacity ${duration()}ms ${EASE_OUT}`;
 
 	function setTransform(deltaX: number) {
 		node.style.transform = `translate3d(${deltaX}px, 0, 0)`;
-		node.style.opacity = String(
-			swipeDismissOpacity(deltaX, node.offsetWidth || 1),
-		);
+		node.style.opacity = String(swipeDismissOpacity(deltaX, width));
 	}
 
 	function clearTransform() {
@@ -114,23 +116,28 @@ export function swipeDismiss(node: HTMLElement, options: SwipeDismissOptions) {
 	}
 
 	function settleBack() {
+		if (prefersReducedMotion.current) return clearTransform();
 		// Force a style flush so the pending `transition: none` from the drag
 		// doesn't swallow the settle animation.
 		void node.offsetWidth;
 		node.style.transition = settleTransition();
 		setTransform(0);
-		window.setTimeout(clearTransform, duration());
+		settleTimer = window.setTimeout(clearTransform, duration());
 	}
 
 	function animateOut(deltaX: number) {
-		const width = node.offsetWidth || window.innerWidth;
+		dismissing = true;
+		if (prefersReducedMotion.current) {
+			node.style.opacity = "0";
+			return opts.onDismiss();
+		}
 		const target =
 			(deltaX < 0 ? -1 : 1) * (width + SWIPE_DISMISS_EXIT_PADDING_PX);
 		void node.offsetWidth;
 		node.style.transition = settleTransition();
 		node.style.transform = `translate3d(${target}px, 0, 0)`;
 		node.style.opacity = "0";
-		window.setTimeout(() => opts.onDismiss(), duration());
+		settleTimer = window.setTimeout(() => opts.onDismiss(), duration());
 	}
 
 	function findTouch(list: TouchList) {
@@ -142,9 +149,11 @@ export function swipeDismiss(node: HTMLElement, options: SwipeDismissOptions) {
 	}
 
 	function onTouchStart(event: TouchEvent) {
-		if (opts.enabled === false || touchId !== null) return;
+		if (opts.enabled === false || dismissing || touchId !== null) return;
 		const touch = event.changedTouches[0];
 		if (!touch) return;
+		window.clearTimeout(settleTimer);
+		width = node.offsetWidth || 1;
 		touchId = touch.identifier;
 		startX = touch.clientX;
 		startY = touch.clientY;
@@ -194,15 +203,17 @@ export function swipeDismiss(node: HTMLElement, options: SwipeDismissOptions) {
 		if (!touch) return;
 		const deltaX = touch.clientX - startX;
 		const wasDragging = dragging;
+		const dismiss =
+			wasDragging &&
+			event.type === "touchend" &&
+			shouldDismissOnSwipe({ deltaX, velocityX, width });
 		reset();
 		if (!wasDragging) {
 			clearTransform();
 			opts.onGestureEnd?.();
 			return;
 		}
-		if (
-			shouldDismissOnSwipe({ deltaX, velocityX, width: node.offsetWidth || 1 })
-		) {
+		if (dismiss) {
 			animateOut(deltaX);
 			return;
 		}
@@ -228,6 +239,7 @@ export function swipeDismiss(node: HTMLElement, options: SwipeDismissOptions) {
 			opts = next;
 		},
 		destroy() {
+			window.clearTimeout(settleTimer);
 			node.removeEventListener("touchstart", onTouchStart);
 			node.removeEventListener("touchmove", onTouchMove);
 			node.removeEventListener("touchend", finish);

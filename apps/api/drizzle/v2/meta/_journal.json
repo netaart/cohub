@@ -666,6 +666,104 @@
       "when": 1796560885816,
       "tag": "0094_model_usage_stats_hourly",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1796789918109,
+      "tag": "0095_session_turns_system_prompt",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1796918188207,
+      "tag": "0096_user_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1796925668619,
+      "tag": "0097_user_connections_renewal",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796958665481,
+      "tag": "0098_space_channel_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1796960248653,
+      "tag": "0099_space_channel_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796990713497,
+      "tag": "0100_connection_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797075256898,
+      "tag": "0101_space_sessions_user_space_last_message",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797311033571,
+      "tag": "0102_space_suspension",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797333604320,
+      "tag": "0103_session_asks",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797391541014,
+      "tag": "0104_account_deactivation",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797499065646,
+      "tag": "0105_ask_suspension",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797858658978,
+      "tag": "0106_space_env",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797877892765,
+      "tag": "0107_live_asks",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1797913485281,
+      "tag": "0108_machines",
+      "breakpoints": true
     }
   ]
 }

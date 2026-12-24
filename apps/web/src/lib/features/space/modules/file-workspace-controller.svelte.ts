@@ -1,10 +1,9 @@
 import type {
 	SpaceFsEntry,
-	SpaceFsFileResponse,
 	SpaceFsSymlink,
 	SpacePendingDiffFileResponse,
 } from "@neta-art/cohub";
-import { HttpError, isSpaceFsSymlink } from "@neta-art/cohub";
+import { HttpError, symlinkOf } from "@neta-art/cohub";
 
 import { ensureBoardExtension } from "#lib/board/board-file.ts";
 import {
@@ -21,8 +20,9 @@ import {
 } from "#lib/resource-kit/diff.ts";
 import { sdk } from "#lib/sdk.ts";
 import {
-	isTextFileResponse,
-	tryResolveTextFileResponse,
+	type FileView,
+	isFileUrlExpired,
+	isTooLargeToView,
 } from "#lib/space-file-text.ts";
 import type { SpaceFsNode } from "#lib/space-fs.ts";
 
@@ -41,6 +41,7 @@ import {
 import { createFileAutosaveCoordinator } from "./file-autosave-coordinator.ts";
 import {
 	buildFsEntry,
+	canKeepStreamPreview,
 	classifySaveConflict,
 	getParentDirPath,
 	hasSameFileVersion,
@@ -64,7 +65,7 @@ type FileDiffState = {
 };
 
 export type FileWorkspaceInlineFile = {
-	response: SpaceFsFileResponse | null;
+	response: FileView | null;
 	symlink: SpaceFsSymlink | null;
 	/** Only a target listed as a file, reached through real directories, is a link. */
 	symlinkTargetIsFile: boolean;
@@ -144,10 +145,6 @@ export function createFileWorkspaceController(
 	const ownFileMutationIds = new Set<string>();
 	const fileSaveRetryAttempts = new Map<string, number>();
 	const inlineFileRefreshTokens = new Map<string, number>();
-	const inlineFileRefreshTimers = new Map<
-		string,
-		ReturnType<typeof setTimeout>
-	>();
 	const pendingDraftPersistTimers = new Map<
 		string,
 		ReturnType<typeof setTimeout>
@@ -179,6 +176,11 @@ export function createFileWorkspaceController(
 		inlineFileTabs = inlineFileTabs.map((tab) =>
 			tab.path === path ? updater(tab) : tab,
 		);
+	}
+
+	function isDirty(tab: FileWorkspaceInlineFile | null | undefined) {
+		const saved = tab?.response?.text;
+		return typeof saved === "string" && tab?.draft !== saved;
 	}
 
 	function makeInlineFileTab(
@@ -287,15 +289,15 @@ export function createFileWorkspaceController(
 		context = getWorkspaceContext(),
 	) {
 		const tab = inlineFileTabs.find((item) => item.path === path);
-		if (!tab?.response || !isTextFileResponse(tab.response))
-			return Promise.resolve();
+		const saved = tab?.response;
+		if (!tab || !saved || saved.text === null) return Promise.resolve();
 		const input = {
 			spaceId: context.spaceId,
 			path,
 			draft: tab.draft,
-			baseContent: tab.response.content,
-			baseMtimeMs: tab.response.mtimeMs,
-			baseSize: tab.response.size,
+			baseContent: saved.text,
+			baseMtimeMs: saved.mtimeMs,
+			baseSize: saved.size,
 			mutationId,
 		};
 		return queuePendingDraftTask(context, path, async () => {
@@ -329,12 +331,7 @@ export function createFileWorkspaceController(
 		const context = getWorkspaceContext();
 		await Promise.all(
 			inlineFileTabs
-				.filter(
-					(tab) =>
-						tab.response &&
-						isTextFileResponse(tab.response) &&
-						tab.draft !== tab.response.content,
-				)
+				.filter((tab) => isDirty(tab))
 				.map((tab) =>
 					persistPendingDraft(tab.path, crypto.randomUUID(), context),
 				),
@@ -344,10 +341,10 @@ export function createFileWorkspaceController(
 	async function restorePendingDraft(
 		path: string,
 		requestToken: number,
-		file: SpaceFsFileResponse,
+		text: string,
 		context: WorkspaceContext,
 	) {
-		if (!isTextFileResponse(file) || options.getActiveFsReadonly()) return;
+		if (options.getActiveFsReadonly()) return;
 		const pending = await readFilePendingDraft(context.spaceId, path);
 		const tab = inlineFileTabs.find((item) => item.path === path);
 		if (
@@ -357,11 +354,11 @@ export function createFileWorkspaceController(
 			!isCurrentWorkspaceContext(context)
 		)
 			return;
-		if (pending.draft === file.content) {
+		if (pending.draft === text) {
 			await clearPendingDraft(path, context);
 			return;
 		}
-		const baselineMatches = pending.baseContent === file.content;
+		const baselineMatches = pending.baseContent === text;
 		setInlineFileTab(path, (item) => ({
 			...item,
 			draft: pending.draft,
@@ -380,8 +377,9 @@ export function createFileWorkspaceController(
 		if (options.getActiveFsReadonly() || !options.getCanEditFiles()) return;
 		fileSaveRetryAttempts.delete(path);
 		const tab = inlineFileTabs.find((item) => item.path === path);
-		if (!tab?.response || !isTextFileResponse(tab.response)) return;
-		const clean = draft === tab.response.content;
+		const saved = tab?.response?.text;
+		if (!tab || saved == null) return;
+		const clean = draft === saved;
 		setInlineFileTab(path, (item) => ({
 			...item,
 			draft,
@@ -411,12 +409,7 @@ export function createFileWorkspaceController(
 	}
 
 	function hasDirtyInlineFiles() {
-		return inlineFileTabs.some(
-			(tab) =>
-				tab.response &&
-				isTextFileResponse(tab.response) &&
-				tab.draft !== tab.response.content,
-		);
+		return inlineFileTabs.some((tab) => isDirty(tab));
 	}
 
 	function clearInlinePreviews(context = getWorkspaceContext()) {
@@ -425,11 +418,7 @@ export function createFileWorkspaceController(
 			const timer = pendingDraftPersistTimers.get(tab.path);
 			if (timer) clearTimeout(timer);
 			pendingDraftPersistTimers.delete(tab.path);
-			if (
-				tab.response &&
-				isTextFileResponse(tab.response) &&
-				tab.draft !== tab.response.content
-			) {
+			if (isDirty(tab)) {
 				void persistPendingDraft(tab.path, crypto.randomUUID(), context);
 			}
 			fileAutosave.cancel(tab.path);
@@ -532,41 +521,29 @@ export function createFileWorkspaceController(
 	}
 
 	function cancelInlineFileRefresh(path: string) {
-		const timer = inlineFileRefreshTimers.get(path);
-		if (timer) clearTimeout(timer);
-		inlineFileRefreshTimers.delete(path);
 		inlineFileRefreshTokens.delete(path);
 	}
 
 	function clearInlineFileRefreshes() {
-		for (const timer of inlineFileRefreshTimers.values()) clearTimeout(timer);
-		inlineFileRefreshTimers.clear();
 		inlineFileRefreshTokens.clear();
 	}
 
-	function scheduleInlineFileRefresh(
+	async function loadInlineFile(
 		path: string,
-		retryAfterMs: number,
-		prepareAttempt: number,
-	) {
-		const existing = inlineFileRefreshTimers.get(path);
-		if (existing) clearTimeout(existing);
-		inlineFileRefreshTimers.set(
-			path,
-			setTimeout(
-				() => {
-					inlineFileRefreshTimers.delete(path);
-					void refreshInlineFile(path, prepareAttempt);
-				},
-				Math.max(500, Math.min(retryAfterMs, 10_000)),
-			),
-		);
+	): Promise<{ view: FileView } | { symlink: SpaceFsSymlink }> {
+		let view: FileView | null;
+		try {
+			view = await getActiveFsClient().view(path);
+		} catch (error) {
+			const symlink = symlinkOf(error);
+			if (symlink) return { symlink };
+			throw error;
+		}
+		if (!view) throw new Error("File not found.");
+		return { view };
 	}
 
-	async function refreshInlineFile(path: string, prepareAttempt = 0) {
-		const scheduled = inlineFileRefreshTimers.get(path);
-		if (scheduled) clearTimeout(scheduled);
-		inlineFileRefreshTimers.delete(path);
+	async function refreshInlineFile(path: string) {
 		const initial = inlineFileTabs.find((tab) => tab.path === path);
 		if (!initial?.response) return;
 		if (isInlineFileDirty(path)) {
@@ -582,43 +559,7 @@ export function createFileWorkspaceController(
 		inlineFileRefreshTokens.set(path, refreshToken);
 
 		try {
-			const rawFile = await readActiveFsFile(path);
-			const current = inlineFileTabs.find((tab) => tab.path === path);
-			if (
-				!current?.response ||
-				current.requestToken !== requestToken ||
-				inlineFileRefreshTokens.get(path) !== refreshToken ||
-				!isCurrentWorkspaceContext(context) ||
-				options.getActiveFsSourceKey() !== sourceKey
-			)
-				return;
-			if (isInlineFileDirty(path)) {
-				markInlineFileExternalChange(path);
-				return;
-			}
-			if (isSpaceFsSymlink(rawFile)) {
-				setInlineFileTab(path, (tab) => ({ ...tab, draft: "", error: null }));
-				await showSymlink(path, rawFile, requestToken);
-				return;
-			}
-			if (!("content" in rawFile)) {
-				const retrying = prepareAttempt < 4;
-				setInlineFileTab(path, (tab) => ({
-					...tab,
-					error: retrying
-						? "File is being prepared. Retrying..."
-						: "File is still being prepared. Retry to refresh.",
-				}));
-				if (retrying)
-					scheduleInlineFileRefresh(
-						path,
-						rawFile.retryAfterMs,
-						prepareAttempt + 1,
-					);
-				return;
-			}
-
-			const { file, error } = await tryResolveTextFileResponse(rawFile);
+			const loaded = await loadInlineFile(path);
 			const latest = inlineFileTabs.find((tab) => tab.path === path);
 			if (
 				!latest?.response ||
@@ -632,24 +573,27 @@ export function createFileWorkspaceController(
 				markInlineFileExternalChange(path);
 				return;
 			}
+			if ("symlink" in loaded) {
+				setInlineFileTab(path, (tab) => ({ ...tab, draft: "", error: null }));
+				await showSymlink(path, loaded.symlink, requestToken);
+				return;
+			}
+			const file = loaded.view;
+			if (!latest.error && canKeepStreamPreview(latest.response, file)) return;
 			if (
 				!hasSameFileVersion(latest.response, baseline) &&
 				!hasSameFileVersion(latest.response, file)
 			)
 				return;
-			if (error) {
-				setInlineFileTab(path, (tab) => ({ ...tab, error }));
-				return;
-			}
 			setInlineFileTab(path, (tab) => ({
 				...tab,
 				response: file,
-				draft: isTextFileResponse(file) ? file.content : "",
+				draft: file.text ?? "",
 				saving: false,
 				syncStatus: "idle",
 				saveError: null,
 				error: null,
-				tooLarge: false,
+				tooLarge: isTooLargeToView(file),
 			}));
 			invalidateFileDiff(path);
 		} catch (error) {
@@ -718,8 +662,8 @@ export function createFileWorkspaceController(
 		return getActiveFsClient().list(path);
 	}
 
-	function readActiveFsFile(path: string, signal?: AbortSignal) {
-		return getActiveFsClient().read(path, signal);
+	function getActiveFsFile(path: string) {
+		return getActiveFsClient().get(path);
 	}
 
 	const resolveActiveFsAsset: ResolveWorkspaceAsset = Object.assign(
@@ -922,7 +866,10 @@ export function createFileWorkspaceController(
 	function downloadInlineFile() {
 		const inlineFile = getActiveInlineFile();
 		if (inlineFile)
-			void getActiveFsClient().save(inlineFile.path, inlineFile.response);
+			void getActiveFsClient().save(
+				inlineFile.path,
+				inlineFile.response?.mimeType,
+			);
 	}
 
 	async function openInlineFile(
@@ -956,11 +903,11 @@ export function createFileWorkspaceController(
 			options.onActivateFilePreview?.();
 		}
 		if (existingTab) {
-			// Re-fetch when forced, errored, or content was never loaded.
 			const needsReload =
 				optionsArg.forceReload ||
 				Boolean(existingTab.error) ||
-				!existingTab.response;
+				!existingTab.response ||
+				isFileUrlExpired(existingTab.response);
 			setInlineFileTab(path, (tab) => ({
 				...tab,
 				position: optionsArg.position ?? tab.position,
@@ -991,7 +938,7 @@ export function createFileWorkspaceController(
 			];
 		}
 		try {
-			const rawFile = await readActiveFsFile(path);
+			const loaded = await loadInlineFile(path);
 			const targetTab = inlineFileTabs.find((tab) => tab.path === path);
 			if (
 				!targetTab ||
@@ -999,7 +946,7 @@ export function createFileWorkspaceController(
 				sourceKey !== options.getActiveFsSourceKey()
 			)
 				return;
-			if (isSpaceFsSymlink(rawFile)) {
+			if ("symlink" in loaded) {
 				setInlineFileTab(path, (tab) => ({
 					...tab,
 					draft: "",
@@ -1007,61 +954,27 @@ export function createFileWorkspaceController(
 					error: null,
 					tooLarge: false,
 				}));
-				await showSymlink(path, rawFile, requestToken);
+				await showSymlink(path, loaded.symlink, requestToken);
 				return;
 			}
-			if (!("content" in rawFile)) {
-				// Preparing: keep meta so the panel can offer Download + Retry.
-				setInlineFileTab(path, (tab) => ({
-					...tab,
-					symlink: null,
-					response: {
-						path: rawFile.path,
-						name: rawFile.name,
-						size: rawFile.size,
-						mimeType: rawFile.mimeType,
-						mtimeMs: rawFile.mtimeMs,
-						kind: "binary",
-						encoding: "base64",
-						content: "",
-					},
-					draft: "",
-					loading: false,
-					error: "File is being prepared. Retry in a moment.",
-					tooLarge: false,
-				}));
-				return;
-			}
-			const { file, error: hydrateError } =
-				await tryResolveTextFileResponse(rawFile);
-			const hydratedTab = inlineFileTabs.find((tab) => tab.path === path);
-			if (
-				!hydratedTab ||
-				hydratedTab.requestToken !== requestToken ||
-				sourceKey !== options.getActiveFsSourceKey()
-			)
-				return;
-			const isText = isTextFileResponse(file);
-			// Content ready when text and either inline body present or no hydrate error.
-			const textReady = isText && !hydrateError;
+			const file = loaded.view;
 			setInlineFileTab(path, (tab) => ({
 				...tab,
 				response: file,
 				symlink: null,
-				draft: textReady ? file.content : "",
+				draft: file.text ?? "",
 				loading: false,
 				saving: false,
 				syncStatus: "idle",
 				saveError: null,
-				// Soft-fail: keep response so Download still works.
-				error: hydrateError,
-				tooLarge: false,
+				error: null,
+				tooLarge: isTooLargeToView(file),
 				viewMode: defaultFileViewMode(
-					textReady && filePreviewModel(file).hasRenderedPreview,
+					filePreviewModel(file).hasRenderedPreview,
 				),
 			}));
-			if (textReady)
-				await restorePendingDraft(path, requestToken, file, context);
+			if (file.text !== null)
+				await restorePendingDraft(path, requestToken, file.text, context);
 			if (activeInlineFilePath === path) clearFileDiff();
 		} catch (error) {
 			const targetTab = inlineFileTabs.find((tab) => tab.path === path);
@@ -1071,37 +984,15 @@ export function createFileWorkspaceController(
 				sourceKey !== options.getActiveFsSourceKey()
 			)
 				return;
-			if (error instanceof HttpError && error.status === 413) {
-				setInlineFileTab(path, (tab) => ({
-					...tab,
-					// Keep a minimal response so Download remains available.
-					symlink: null,
-					response: tab.response ?? {
-						path,
-						name: path.split("/").pop() ?? path,
-						size: 0,
-						mimeType: null,
-						mtimeMs: Date.now(),
-						kind: "binary",
-						encoding: "base64",
-						content: "",
-					},
-					draft: "",
-					loading: false,
-					error: null,
-					tooLarge: true,
-				}));
-			} else {
-				setInlineFileTab(path, (tab) => ({
-					...tab,
-					// Preserve prior response when reloading fails.
-					response: tab.response,
-					draft: tab.draft,
-					loading: false,
-					error: error instanceof Error ? error.message : "Failed to open file",
-					tooLarge: false,
-				}));
-			}
+			setInlineFileTab(path, (tab) => ({
+				...tab,
+				// Preserve prior response when reloading fails.
+				response: tab.response,
+				draft: tab.draft,
+				loading: false,
+				error: error instanceof Error ? error.message : "Failed to open file",
+				tooLarge: false,
+			}));
 		}
 	}
 
@@ -1154,11 +1045,7 @@ export function createFileWorkspaceController(
 	function closeInlineFile(path = activeInlineFilePath, skipConfirm = false) {
 		if (!path) return;
 		const tab = inlineFileTabs.find((item) => item.path === path);
-		const dirty = Boolean(
-			tab?.response &&
-				isTextFileResponse(tab.response) &&
-				tab.draft !== tab.response.content,
-		);
+		const dirty = isDirty(tab);
 		if (dirty && !skipConfirm) {
 			if (tab?.syncStatus === "error" || tab?.syncStatus === "conflict") {
 				if (!confirm(`Close ${path} with unsynced changes?`)) return;
@@ -1274,14 +1161,14 @@ export function createFileWorkspaceController(
 			!options.getCanEditFiles() ||
 			!inlineFile ||
 			!response ||
-			!isTextFileResponse(response)
+			response.text === null
 		)
 			return "blocked" as const;
 		const requestToken = inlineFile.requestToken;
 		const force = forcedOverwritePaths.delete(path);
 		if (inlineFile.syncStatus === "conflict" && !force)
 			return "blocked" as const;
-		if (inlineFile.draft === response.content) {
+		if (inlineFile.draft === response.text) {
 			setInlineFileTab(path, (tab) => ({
 				...tab,
 				saving: false,
@@ -1294,6 +1181,7 @@ export function createFileWorkspaceController(
 
 		const nextContent = inlineFile.draft;
 		const baseResponse = response;
+		const baseContent = response.text;
 		const mutationId = pendingSaveMutationIds.get(path) ?? crypto.randomUUID();
 		await persistPendingDraft(path, mutationId, context);
 		if (
@@ -1339,7 +1227,7 @@ export function createFileWorkspaceController(
 			let saved: {
 				size: number;
 				mtimeMs: number;
-				response?: SpaceFsFileResponse;
+				response?: FileView;
 			} | null = null;
 			try {
 				const result = await write(
@@ -1353,32 +1241,26 @@ export function createFileWorkspaceController(
 					throw error;
 
 				// Recover once only when fresh content proves the version conflict was stale.
-				const fresh = await readActiveFsFile(path);
+				const loaded = await loadInlineFile(path);
 				if (
 					!isCurrentWorkspaceContext(context) ||
 					inlineFileTabs.find((tab) => tab.path === path)?.requestToken !==
 						requestToken
 				)
 					return "blocked" as const;
-				if (!("content" in fresh)) throw new Error("File is not ready");
-				const resolved = await tryResolveTextFileResponse(fresh);
-				if (resolved.error) throw new Error(resolved.error);
+				const fresh = "view" in loaded ? loaded.view : null;
 				const resolution = classifySaveConflict(
-					resolved.file,
-					baseResponse.content,
+					fresh?.text,
+					baseContent,
 					nextContent,
 				);
-				if (resolution === "conflict") return markConflict();
+				if (!fresh || resolution === "conflict") return markConflict();
 				if (resolution === "already-saved") {
-					saved = {
-						size: resolved.file.size,
-						mtimeMs: resolved.file.mtimeMs,
-						response: resolved.file,
-					};
+					saved = { size: fresh.size, mtimeMs: fresh.mtimeMs, response: fresh };
 				} else {
 					const result = await write({
-						mtimeMs: resolved.file.mtimeMs,
-						size: resolved.file.size,
+						mtimeMs: fresh.mtimeMs,
+						size: fresh.size,
 					});
 					saved = { size: result.size, mtimeMs: result.mtimeMs };
 				}
@@ -1400,12 +1282,12 @@ export function createFileWorkspaceController(
 				response:
 					saved.response ??
 					(tab.response
-						? ({
+						? {
 								...tab.response,
-								content: nextContent,
+								text: nextContent,
 								size: savedSize,
 								mtimeMs: savedMtimeMs,
-							} as SpaceFsFileResponse)
+							}
 						: tab.response),
 				saving: false,
 				syncStatus: tab.draft === nextContent ? "idle" : "dirty",
@@ -1471,12 +1353,7 @@ export function createFileWorkspaceController(
 						? {
 								...tab,
 								saving: false,
-								syncStatus:
-									tab.response &&
-									isTextFileResponse(tab.response) &&
-									tab.draft === tab.response.content
-										? "idle"
-										: "dirty",
+								syncStatus: isDirty(tab) ? "dirty" : "idle",
 							}
 						: tab,
 				);
@@ -1534,7 +1411,7 @@ export function createFileWorkspaceController(
 
 	async function copyInlineFileContent() {
 		const inlineFile = getActiveInlineFile();
-		if (!inlineFile || !isTextFileResponse(inlineFile.response)) return;
+		if (inlineFile?.response?.text == null) return;
 		await navigator.clipboard.writeText(inlineFile.draft);
 		setInlineFileTab(inlineFile.path, (tab) => ({ ...tab, copied: true }));
 		if (inlineFileCopiedTimer) clearTimeout(inlineFileCopiedTimer);
@@ -1744,7 +1621,10 @@ export function createFileWorkspaceController(
 			deletingPaths.has(node.path)
 		)
 			return false;
-		if (!confirm(`Delete ${node.name}?`)) return false;
+		const prompt =
+			node.type === "dir" ? m.folder_delete_confirm : m.file_delete_confirm;
+		if (!confirm(prompt({ name: node.name }, { locale: getLocale() })))
+			return false;
 		const context = getWorkspaceContext();
 		const parentPath = getParentDirPath(node.path);
 		deletingPaths.add(node.path);
@@ -1842,11 +1722,7 @@ export function createFileWorkspaceController(
 
 	function isInlineFileDirty(path: string) {
 		const tab = inlineFileTabs.find((item) => item.path === path);
-		return Boolean(
-			tab?.response &&
-				isTextFileResponse(tab.response) &&
-				tab.draft !== tab.response.content,
-		);
+		return isDirty(tab);
 	}
 
 	function dispose() {
@@ -1880,6 +1756,10 @@ export function createFileWorkspaceController(
 				response: tab.response
 					? {
 							...tab.response,
+							// A stream ticket is bound to the old path even if the bytes didn't change.
+							...(tab.response.urlExpiresAt !== undefined
+								? { urlExpiresAt: 0 }
+								: {}),
 							path: nextPath,
 							name: nextPath.split("/").pop() ?? nextPath,
 						}
@@ -1935,11 +1815,7 @@ export function createFileWorkspaceController(
 		},
 		get inlineFileDirty() {
 			const tab = getActiveInlineFile();
-			return Boolean(
-				tab?.response &&
-					isTextFileResponse(tab.response) &&
-					tab.draft !== tab.response.content,
-			);
+			return isDirty(tab);
 		},
 		get inlineFilePreview() {
 			return filePreviewModel(getActiveInlineFile()?.response);
@@ -2052,8 +1928,15 @@ export function createFileWorkspaceController(
 		activateInlineFile: (path: string) => {
 			if (activeInlineFilePath && activeInlineFilePath !== path)
 				void fileAutosave.flush(activeInlineFilePath);
-			activeInlineFilePath = path;
 			const tab = inlineFileTabs.find((item) => item.path === path);
+			if (tab && !tab.loading && isFileUrlExpired(tab.response)) {
+				void openInlineFile(path, {
+					preserveHistory: true,
+					skipHistoryPush: true,
+				});
+				return;
+			}
+			activeInlineFilePath = path;
 			if (tab?.viewMode === "diff") void ensureInlineFileDiff();
 			else if (inlineFileDiff.path !== path) clearFileDiff();
 			options.onActivateFilePreview?.();
@@ -2080,7 +1963,7 @@ export function createFileWorkspaceController(
 		handleUploadFiles,
 		handleUploadComplete,
 		patchFsDirectory,
-		readActiveFsFile,
+		getActiveFsFile,
 		resolveActiveFsAsset,
 		listActiveFsDir,
 		markFileSavePending,

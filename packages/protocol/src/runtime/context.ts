@@ -1,5 +1,6 @@
 import type { ContentBlock } from "../core/content.js";
 import { imageBlockToPi } from "../core/image.js";
+import { isSystemPromptMessage } from "../model/chat.js";
 import type { RuntimeContextMessage } from "./index.js";
 
 const createEmptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
@@ -88,6 +89,8 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
     const timestamp = Number.isFinite(recordedAt) ? recordedAt : 0;
     if (message.role === "system") {
       // Compaction is materialized by the caller as a native boundary; other system rows drop.
+      const projected = isSystemPromptMessage(message) ? projectContent(message.content) : [];
+      if (projected.length) result.push({ role: "user", content: projected, timestamp, meta });
       continue;
     }
     if (message.role !== "assistant") {

@@ -3,7 +3,7 @@ const offsets = new Map<string, number>();
 export type ScrollMemoryOptions = {
 	key: string;
 	ready: boolean;
-	onRestore?: (offset: number) => void;
+	onRestore?: (offset: number, saved: boolean) => void;
 };
 
 export function scrollMemory(node: HTMLElement, initial: ScrollMemoryOptions) {
@@ -14,11 +14,11 @@ export function scrollMemory(node: HTMLElement, initial: ScrollMemoryOptions) {
 		if (restored || !options.ready) return;
 		restored = true;
 		node.scrollTop = offsets.get(options.key) ?? 0;
-		options.onRestore?.(node.scrollTop);
+		options.onRestore?.(node.scrollTop, offsets.has(options.key));
 	}
 
 	function save() {
-		offsets.set(options.key, node.scrollTop);
+		if (restored) offsets.set(options.key, node.scrollTop);
 	}
 
 	restore();

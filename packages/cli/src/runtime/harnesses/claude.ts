@@ -6,11 +6,11 @@ import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { copyNativeArchive } from "../native/archive.js";
 import { projectChainedSession, projectionMeta, projectionToolId, rebindSessionId } from "./chained-projection.js";
 import { projectDirectory, projectTranscript } from "./chained-transcript.js";
-import { answerClaudeApproval, claudeApprovalMode, claudeApprovalModes, claudePermissionMode, SessionGrants } from "./claude-approval.js";
+import { answerClaudeApproval, answerClaudeQuestion, claudeApprovalMode, claudeApprovalModes, claudePermissionMode, SessionGrants } from "./claude-approval.js";
 import { CLAUDE_REPLY_ENDED, claudeSessionHeader, claudeSubagent, readClaudeTranscript } from "./claude-transcript.js";
 import { array, harnessCommand, text } from "./process.js";
 import { catalogCommand, listedCommands, unsupportedCommands } from "./commands.js";
-import { DEFAULT_MODEL, READ_ONLY_ARGS, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
+import { DEFAULT_MODEL, READ_ONLY_ARGS, resumesFromProjects, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
 import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessModel, LocalHarnessAdapter } from "./types.js";
 
@@ -120,7 +120,9 @@ const profile: StreamJsonProfile = {
     const permission = claudePermissionMode(mode);
     return {
       args: [...(modes.length ? ["--permission-prompt-tool", "stdio"] : []), ...(permission ? ["--permission-mode", permission] : [])],
-      ...(modes.length ? { answer: (request, signal) => answerClaudeApproval(request, input, executor.approvals, grants, signal) } : {}),
+      ...(modes.length ? { spawnArgs: grants.args(input.sessionId, mode), answer: (request, signal) => request.tool_name === "AskUserQuestion"
+        ? answerClaudeQuestion(request, input, executor.asks, signal)
+        : answerClaudeApproval(request, input, mode, executor.approvals, grants, signal) } : {}),
     };
   },
 };
@@ -243,6 +245,7 @@ export const claudeHarness: LocalHarnessAdapter = {
   session: {
     path: (nativeSessionId, cwd) => join(claudeProjectDirectory(cwd), `${nativeSessionId}.jsonl`),
     startsWithoutFile: true,
+    resumes: (session) => resumesFromProjects(profile, session),
     project: (input) => withAssistantIds(projectChainedSession(input, "claude", { id: "uuid", parent: "parentUuid" }, (segment) => {
       const content = segment.blocks.map(anthropicBlock).filter((block) => block !== null);
       return [{

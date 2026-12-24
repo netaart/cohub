@@ -60,6 +60,8 @@ object HostProtocol {
         const val SHARE_FILE_URL = "share.fileUrl"
         const val NOTIFICATIONS_PUSH = "notifications.push"
         const val NAVIGATION_OPEN = "navigation.open"
+        const val BILLING_APPLE = "billing.apple"
+        const val APP_UPDATE = "app.update"
     }
 
     object Methods {
@@ -68,6 +70,9 @@ object HostProtocol {
         const val AUTH_GET_SESSION_VERSION = "auth.getSessionVersion"
         const val AUTH_GET_SESSION = "auth.getSession"
         const val AUTH_SIGN_IN = "auth.signIn"
+        const val BILLING_PRODUCTS = "billing.products"
+        const val BILLING_PURCHASE = "billing.purchase"
+        const val BILLING_RESTORE = "billing.restore"
         const val AUTH_SIGN_OUT = "auth.signOut"
         const val NOTIFICATIONS_REGISTER = "notifications.register"
         const val NOTIFICATIONS_SHOW = "notifications.show"
@@ -88,6 +93,8 @@ object HostProtocol {
         const val APP_LAUNCH_AT_LOGIN = "app.launchAtLogin"
         const val APP_GLOBAL_SHORTCUT = "app.globalShortcut"
         const val APP_ABOUT = "app.about"
+        const val APP_UPDATE_STATUS = "app.update.status"
+        const val APP_UPDATE_APPLY = "app.update.apply"
         const val SHARE_TAKE = "share.take"
         const val SHARE_READ_FILE = "share.readFile"
         const val APPEARANCE_SET = "appearance.set"
@@ -118,14 +125,17 @@ object HostProtocol {
         const val AUTH_CHANGED = "auth.changed"
         const val AUTH_SIGNED_OUT = "auth.signedOut"
         const val AUTH_FLOW = "auth.flow"
+        const val BILLING_CHANGED = "billing.changed"
         const val NAVIGATION_BACK = "navigation.back"
         const val NAVIGATION_OPEN = "navigation.open"
         const val APP_FOREGROUND = "app.foreground"
         const val APP_BACKGROUND = "app.background"
+        const val NETWORK_CHANGED = "network.changed"
         const val RUNTIME_CHANGED = "runtime.changed"
         const val DISPLAY_CHANGED = "display.changed"
         const val DISPLAY_OPEN = "display.open"
         const val FILES_PROGRESS = "files.progress"
+        const val APP_UPDATE_CHANGED = "app.update.changed"
     }
 
     object Errors {

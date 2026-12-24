@@ -6,6 +6,7 @@ import { type Download, downloads } from "#lib/downloads.svelte.ts";
 import { formatBytes } from "#lib/format-bytes.ts";
 import { hostPlatform } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { overlay } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 const MAX_VISIBLE = 3;
@@ -74,6 +75,7 @@ const running = (item: Download) =>
 		{#each visible as item (item.id)}
 			{@const fraction = progress(item)}
 			<div
+				transition:overlay|global={{ kind: "toast" }}
 				class="download-toast toast-surface"
 				data-phase={item.phase}
 				role="group"
@@ -201,7 +203,7 @@ const running = (item: Download) =>
 		font-size: 12px;
 		font-weight: 500;
 		white-space: nowrap;
-		transition: background-color 120ms ease;
+		transition: background-color var(--motion-fast) var(--ease-out);
 	}
 
 	.download-close {
@@ -214,8 +216,8 @@ const running = (item: Download) =>
 		border-radius: 5px;
 		color: var(--text-tertiary);
 		transition:
-			background-color 120ms ease,
-			color 120ms ease;
+			background-color var(--motion-fast) var(--ease-out),
+			color var(--motion-fast) var(--ease-out);
 	}
 
 	.download-action:hover,
@@ -231,7 +233,7 @@ const running = (item: Download) =>
 		background: var(--activity);
 		transform: scaleX(var(--fraction));
 		transform-origin: left;
-		transition: transform 120ms linear;
+		transition: transform var(--motion-fast) var(--ease-out);
 	}
 
 	.download-progress--indeterminate {
@@ -249,28 +251,15 @@ const running = (item: Download) =>
 		}
 	}
 
-	@media (prefers-reduced-motion: no-preference) {
-		.download-toast {
-			animation: download-enter 140ms ease-out;
-		}
-	}
-
 	@media (prefers-reduced-motion: reduce) {
+		.download-progress {
+			transition: none;
+		}
+
 		.download-progress--indeterminate {
 			width: 100%;
 			opacity: 0.4;
 			animation: none;
-		}
-	}
-
-	@keyframes download-enter {
-		from {
-			opacity: 0;
-			transform: translateY(6px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
 		}
 	}
 </style>

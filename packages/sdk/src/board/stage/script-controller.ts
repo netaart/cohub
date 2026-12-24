@@ -10,7 +10,8 @@ import { createBoardScriptObservers, type BoardScriptWorldGesture } from "../mod
 import { boardScriptAttachments, isBoardRootScript } from "../model/script-index.js";
 import { BOARD_SCRIPT_EVENT_QUEUE, boardScriptBroadcast, boardScriptEmit, boardScriptModelsLoaded } from "../model/script-events.js";
 import { buildBoardScene } from "../model/scene.js";
-import { composeBoardScriptCamera, composeBoardScriptItems, prepareBoardScriptOutput } from "../model/script-scene.js";
+import type { BoardShotPlacement } from "../model/sampling.js";
+import { type BoardScriptScreen, composeBoardScriptCamera, composeBoardScriptItems, prepareBoardScriptOutput } from "../model/script-scene.js";
 import {
   BOARD_SCRIPT_EXPORT_ENV,
   BOARD_SCRIPT_INPUT_LOG_BYTES,
@@ -33,7 +34,6 @@ import {
   type BoardScriptSense,
   type BoardScriptSnapshot,
 } from "../model/script.js";
-import type { BoardScriptScreen } from "../render/renderers/board-renderer-registry.js";
 import type { BoardScriptHostCallbacks, BoardScriptRuntimeHost } from "../render/script-host.js";
 import { type BoardScriptTimer, createBoardScriptCommits } from "./script-commits.js";
 import {
@@ -114,7 +114,7 @@ export function createBoardScriptController(options: BoardScriptControllerOption
   const keyListeners = new Set<string>();
   let env: BoardScriptEnv = BOARD_SCRIPT_EXPORT_ENV;
   let version = 0;
-  let composed = { version: -1, document: null as BoardDocument | null, zoom: 0, pan: "", playhead: "", moving: false, gesture: false };
+  let composed = { version: -1, document: null as BoardDocument | null, zoom: 0, pan: "", shot: "", playhead: "", moving: false, gesture: false };
   let hover: BoardScriptPointerTarget | null = null;
   let focus: string | null = null;
   const router = createBoardScriptPointerRouter();
@@ -305,25 +305,27 @@ export function createBoardScriptController(options: BoardScriptControllerOption
     } else if (!wanted && host) stop();
   }
 
-  function compose(camera: BoardViewport, moving: boolean, place?: (point: { x: number; y: number }) => { x: number; y: number }) {
+  function compose(camera: BoardViewport, moving: boolean, place?: (point: { x: number; y: number }) => { x: number; y: number }, shot: BoardShotPlacement | null = null) {
     if (!host || (!outputs.size && composed.version === version)) return;
     const playhead = `${editor.playhead?.animationId ?? ""}:${editor.playhead?.time ?? ""}`;
     const gesture = screens.size > 0 && editor.gestureActive;
-    const pan = place && screens.size ? `${camera.x},${camera.y},${camera.pitch},${camera.bearing}` : [...screens].some((id) => isBoardRootScript(editor.document, id)) ? `${camera.x},${camera.y}` : "";
+    const shots = [...screens].some((id) => outputs.get(id)?.shot);
+    const pan = place && screens.size ? `${camera.x},${camera.y},${camera.pitch},${camera.bearing}` : shots || [...screens].some((id) => isBoardRootScript(editor.document, id)) ? `${camera.x},${camera.y}` : "";
+    const framed = shots && shot ? `${shot.x},${shot.y},${shot.scale}` : "";
     if (
       composed.version === version && composed.document === editor.document && !gesture && !composed.gesture &&
-      !moving && !composed.moving && composed.zoom === camera.zoom && composed.pan === pan && composed.playhead === playhead
+      !moving && !composed.moving && composed.zoom === camera.zoom && composed.pan === pan && composed.shot === framed && composed.playhead === playhead
     )
       return;
     const animation = editor.animationItems();
-    const items = composeBoardScriptItems(editor.document, editor.scene, outputs, animation, place ? { ...camera, place } : camera,
+    const items = composeBoardScriptItems(editor.document, editor.scene, outputs, animation, { ...camera, ...(place ? { place } : {}), shot },
       (owner, error) => host?.fault(owner, error instanceof Error ? error.message : String(error)),
       editor.gestureActive ? editor.scene.layout : undefined);
     const presented = new Set([...outputs.values()].flatMap((output) => Object.keys(output.patches)));
     for (const id of animation.keys()) if (!presented.has(id)) items.delete(id);
     const at = now();
     for (const id of editor.setScriptItems(items)) if (items.has(id)) moved.set(id, at);
-    composed = { version, document: editor.document, zoom: camera.zoom, pan, playhead, moving, gesture };
+    composed = { version, document: editor.document, zoom: camera.zoom, pan, shot: framed, playhead, moving, gesture };
   }
 
   function localGesture(): Gesture | null {

@@ -9,10 +9,8 @@ export function splitStreamingText(
 	active: boolean,
 ): StreamingTextSnapshot {
 	if (!currentText) return { stableText: "", tailText: "" };
-	if (!active) return { stableText: currentText, tailText: "" };
-	if (!previousText) return { stableText: "", tailText: currentText };
-	if (!currentText.startsWith(previousText)) {
-		return { stableText: "", tailText: currentText };
+	if (!active || !previousText || !currentText.startsWith(previousText)) {
+		return { stableText: currentText, tailText: "" };
 	}
 	return {
 		stableText: previousText,

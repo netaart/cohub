@@ -2,6 +2,7 @@ import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { inboxItems, pushTargets, userProfiles } from "@cohub/db";
 import { isNotificationKind, notificationTag, type NotificationPushJobData, type PushTargetInput, type PushTransport } from "@cohub/protocol";
 import type { PushResult, PushSender } from "@cohub/infra/notifications";
+import { isSpaceSuspended } from "../permissions/index.js";
 import { readInboxSummary } from "./inbox.js";
 import { renderNotice, resolveNotificationLocale } from "./render.js";
 import { readNotificationPreferences, type NotificationDb } from "./store.js";
@@ -39,6 +40,7 @@ const NOTHING = { pushed: 0, retryTargetIds: [] as string[] };
 
 async function stillPending(deps: PushDeliveryDeps, job: NotificationPushJobData, visible: Set<string>) {
   if (!isNotificationKind(job.notice.kind) || (job.revision === null && visible.size > 0)) return false;
+  if (job.notice.spaceId && await isSpaceSuspended(deps.db, job.notice.spaceId)) return false;
   const preferences = await readNotificationPreferences(deps.db, job.recipientId);
   if (!preferences.kinds[job.notice.kind].push) return false;
   if (job.revision === null) return true;

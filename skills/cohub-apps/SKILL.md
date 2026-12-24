@@ -61,9 +61,11 @@ Start with empty scopes. Add the smallest permission set needed for the App. Pub
 
 Anything outside that list — other Spaces, generation, account data — raises a viewer
 consent dialog at runtime through `client.auth.authorize()`. Pass an explicit
-`target` (`{ kind: "account" }`, `{ kind: "space", spaceId }`, or
-`{ kind: "pick-space" }`) and act on the Space the result reports, which may
-differ from the request when the viewer cannot use it.
+`target` (`{ kind: "account" }`, `{ kind: "space", spaceId }`,
+`{ kind: "pick-space" }`, or `{ kind: "viewer-home" }`) and act on the Space the
+result reports, which may differ from the request when the viewer cannot use it.
+To save to the viewer's own Home, use `{ kind: "viewer-home" }`: one consent, no
+picker, no `user.space.list`.
 
 ```ts
 const consent = await client.auth.authorize({
@@ -140,7 +142,7 @@ Open an App window on the Cohub desktop that started this chat:
 cohub desktop open "$app"
 ```
 
-Add `--call <method>` to invoke a method the App registered.
+Add `--call <method>` to invoke a method the App registered. When the App waits on a person (a picker, a review), add `--reply`: the command returns at once and the outcome arrives as a new message, so end your turn instead of waiting.
 
 ## Identity Setup
 

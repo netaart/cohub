@@ -3,6 +3,9 @@ import type { JobsOptions } from "bullmq";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import {
+  AGENT_TURN_JOB_NAME,
+  type AgentTurnJobData,
+  agentWakeupOptions,
   createAgentTurnsQueue,
   type AgentRuntimeRecoveryJobData,
   type AgentSessionArchiveJobData,
@@ -11,6 +14,7 @@ import {
   AGENT_RUN_COMMAND_JOB_NAME,
   AGENT_SANDBOX_FS_MUTATION_JOB_NAME,
   AGENT_SANDBOX_FS_INSTALL_JOB_NAME,
+  AGENT_PROMPT_HOOK_JOB_NAME,
   buildAgentSandboxBashJobId,
   buildAgentRunCommandJobId,
   buildAgentSandboxFsMutationJobId,
@@ -24,11 +28,13 @@ import {
   type AgentSandboxFsInstallEntryResult,
   type AgentSandboxFsInstallJobData,
   type AgentSandboxFsInstallJobResult,
+  type AgentPromptHookJobData,
+  type AgentPromptHookJobResult,
 } from "@cohub/infra/agent-queue";
 import { env } from "./env.js";
 
 export const AGENT_TURN_QUEUE_NAME = COHUB_AGENT_TURNS_QUEUE;
-export const AGENT_TURN_JOB_NAME = "agent_turns";
+export { AGENT_TURN_JOB_NAME, type AgentTurnJobData };
 export const AGENT_SESSION_FORK_JOB_NAME = "agent_session_fork";
 export {
   AGENT_SANDBOX_BASH_JOB_NAME,
@@ -36,8 +42,11 @@ export {
   AGENT_RUN_COMMAND_JOB_NAME,
   AGENT_SANDBOX_FS_MUTATION_JOB_NAME,
   AGENT_SANDBOX_FS_INSTALL_JOB_NAME,
+  AGENT_PROMPT_HOOK_JOB_NAME,
 };
 export type {
+  AgentPromptHookJobData,
+  AgentPromptHookJobResult,
   AgentSandboxBashUploadJobData,
   AgentRunCommandJobData,
   AgentRunCommandJobResult,
@@ -48,14 +57,6 @@ export type {
   AgentSandboxFsInstallEntryResult,
   AgentSandboxFsInstallJobData,
   AgentSandboxFsInstallJobResult,
-};
-
-export type AgentTurnJobData = {
-  spaceId: string;
-  sessionId: string;
-  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery" | "generation_complete" | "generation_failed";
-  requestId?: string | null;
-  trace?: Record<string, unknown>;
 };
 
 export type AgentSessionForkJobData = {
@@ -69,7 +70,7 @@ export type AgentSessionForkJobData = {
   trace?: Record<string, unknown>;
 };
 
-export type AgentJobData = AgentRuntimeRecoveryJobData | AgentSessionArchiveJobData | AgentTurnJobData | AgentSessionForkJobData | AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData;
+export type AgentJobData = AgentRuntimeRecoveryJobData | AgentSessionArchiveJobData | AgentTurnJobData | AgentSessionForkJobData | AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData | AgentPromptHookJobData;
 
 export const agentTurnQueue = createAgentTurnsQueue<AgentJobData, unknown>(env.BULLMQ_REDIS_URL, "cohub-agent");
 export const buildSandboxBashJobId = buildAgentSandboxBashJobId;
@@ -78,20 +79,11 @@ export const buildSandboxFsMutationJobId = buildAgentSandboxFsMutationJobId;
 
 export async function enqueueAgentTurnJob(data: AgentTurnJobData, options: JobsOptions = {}) {
   const trace = injectTrace();
-  const jobId = options.jobId ?? (data.reason === "drain" ? null : `agent-session-wakeup-${data.sessionId}`);
   return agentTurnQueue.add(AGENT_TURN_JOB_NAME, {
     ...data,
     requestId: getCurrentRequestId() ?? data.requestId ?? null,
     trace: Object.keys(trace).length > 0 ? trace : data.trace,
-  }, {
-    ...(jobId ? { jobId } : {}),
-    // Covers queue/DB failures before claim; claimed LLM turns retry in session-runtime.
-    attempts: 2,
-    backoff: { type: "fixed", delay: 1000 },
-    removeOnComplete: true,
-    removeOnFail: defaultJobRetention.removeOnFail,
-    ...options,
-  });
+  }, agentWakeupOptions(data.sessionId, options));
 }
 
 export async function enqueueAgentSessionForkJob(data: AgentSessionForkJobData, options: JobsOptions = {}) {

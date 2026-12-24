@@ -16,6 +16,7 @@ const MAIN_PANEL_WIDTH_VAR = "--main-panel-width";
 
 export function createWorkspaceLayoutController(options: {
 	getIsCompact: () => boolean;
+	getCanSplit: () => boolean;
 	getWorkspaceBodyEl: () => HTMLDivElement | null;
 	getFilesAvailable: () => boolean;
 	getHasPreview: () => boolean;
@@ -23,20 +24,23 @@ export function createWorkspaceLayoutController(options: {
 	let mobileSurface = $state<MobileSurface>("main");
 	let mainCollapsePending = $state(false);
 
+	const canSplit = $derived(options.getCanSplit());
 	const presentation = $derived(uiState.workspacePresentation);
 	const mainHidden = $derived(
 		uiState.mainPanelHidden &&
 			options.getHasPreview() &&
-			!uiState.filesColumnHidden &&
-			!options.getIsCompact(),
+			(options.getIsCompact() || !uiState.filesColumnHidden) &&
+			canSplit,
 	);
 
 	const treeVisible = $derived(
-		options.getFilesAvailable() && !uiState.rightSidebarCollapsed,
+		options.getFilesAvailable() &&
+			!options.getIsCompact() &&
+			!uiState.rightSidebarCollapsed,
 	);
 
 	function toggleFocus() {
-		if (options.getIsCompact()) return;
+		if (!canSplit) return;
 		if (presentation === "focus") uiState.exitFocus();
 		else uiState.enterFocus();
 	}
@@ -47,7 +51,7 @@ export function createWorkspaceLayoutController(options: {
 	}
 
 	function setMainHidden(hidden: boolean) {
-		if (options.getIsCompact() || uiState.mainPanelHidden === hidden) return;
+		if (!canSplit || uiState.mainPanelHidden === hidden) return;
 		uiState.setMainPanelHidden(hidden);
 	}
 
@@ -62,7 +66,15 @@ export function createWorkspaceLayoutController(options: {
 	 */
 	const mainResize: ResizeStart = () => {
 		const body = options.getWorkspaceBodyEl();
-		if (options.getIsCompact() || mainHidden || !body) return null;
+		if (
+			!canSplit ||
+			mainHidden ||
+			!body ||
+			(typeof window !== "undefined" &&
+				window.matchMedia("(horizontal-viewport-segments: 2)").matches)
+		) {
+			return null;
+		}
 		const startWidth =
 			body.querySelector<HTMLElement>(".workspace-main")?.offsetWidth ??
 			uiState.mainPanelWidth;
@@ -116,15 +128,18 @@ export function createWorkspaceLayoutController(options: {
 		setMobileSurface("main");
 	}
 
-	function handleCompactChange(isCompact: boolean) {
-		if (isCompact) {
+	function handleCompactChange(isCompact: boolean, splitAvailable: boolean) {
+		if (!splitAvailable) {
 			if (options.getHasPreview()) mobileSurface = "preview";
 			else if (uiState.mobileRightDrawerOpen) mobileSurface = "files";
 			else mobileSurface = "main";
 			return;
 		}
-		if (mobileSurface === "files") {
-			uiState.mobileRightDrawerOpen = false;
+		if (!isCompact) {
+			uiState.mobileDrawerOpen = false;
+			if (mobileSurface === "files" || uiState.mobileRightDrawerOpen) {
+				uiState.mobileRightDrawerOpen = false;
+			}
 		}
 		mobileSurface = "main";
 	}

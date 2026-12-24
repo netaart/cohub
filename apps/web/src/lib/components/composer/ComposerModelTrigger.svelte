@@ -1,10 +1,15 @@
 <script lang="ts">
-import { ChevronDown, LoaderCircle } from "lucide-svelte";
+import {
+	ChevronDown,
+	LoaderCircle,
+	type Icon as LucideIcon,
+} from "lucide-svelte";
 import type { Snippet } from "svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 let {
+	icon: Icon,
 	label,
 	meta = [],
 	keepMetaVisible = false,
@@ -17,6 +22,7 @@ let {
 	element = $bindable(null),
 	onclick,
 }: {
+	icon?: typeof LucideIcon;
 	label: string;
 	/** Trailing facts; `brand` marks a price offer. */
 	meta?: Array<string | { text: string; brand?: boolean }>;
@@ -40,7 +46,7 @@ const effectiveAriaLabel = $derived(
 <button
 	bind:this={element}
 	type="button"
-	class="group flex h-7 max-w-[min(100%,17rem)] items-center gap-1 overflow-hidden rounded-full border border-border-subtle px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-50"
+	class="group flex h-7 min-w-0 max-w-[min(100%,19rem)] items-center gap-1 overflow-hidden rounded-lg px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary aria-expanded:bg-bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-50"
 	{disabled}
 	aria-label={effectiveAriaLabel}
 	aria-haspopup="dialog"
@@ -48,6 +54,7 @@ const effectiveAriaLabel = $derived(
 	{onclick}
 >
 	{#if loading}<LoaderCircle class="h-3 w-3 shrink-0 animate-spin" />{/if}
+	{#if Icon}<Icon class="h-3.5 w-3.5 shrink-0" />{/if}
 	{@render leading?.()}
 	<span class="min-w-0 shrink truncate text-text-tertiary transition-colors group-hover:text-text-secondary">
 		{label}

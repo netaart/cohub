@@ -112,18 +112,59 @@ finite, non-negative number; other values throw `RangeError`. If you combine
 full Turns and index items, pass the full Turns first.
 
 The estimate returns `costUsd`, `contextTokens`, `expiresAt` (Unix milliseconds), and `turnId`
-for dismissing the notice. A model switch is treated as a cold cache. If there
+for remembering a skipped notice. A model switch is treated as a cold cache, and a chat Turn
+that requested `cacheControl.ttl: "1h"` uses the model's long cache lifetime. If there
 isn't enough usage, pricing, or cache lifetime data, the helper returns `null`.
-If the user chooses to compact, pass `compactFirst: true` with the next
-immediate agent message to the existing Cohub chat.
+Web compacts by default while the estimate is cold; to do the same, pass
+`compactFirst: true` with the next immediate agent message to the existing Cohub chat.
 
 ## Space files
 
-`space.files.read(path)` and `space.files.resolve(path)` share requests: reads
-made in the same task become one batched read, and concurrent reads of a file
-share one request. In browsers with realtime, resolved URLs are remembered per
-user across reloads, confirmed in the background and dropped when the file
-changes; call `clearFileUrlCache()` on sign-out.
+```ts
+const config = await space.files.get("cohub.json"); // SpaceFile | null
+const data = (await config?.json<Config>()) ?? DEFAULT_CONFIG;
+
+const entry = await space.files.stat("assets"); // SpaceFsEntry | null, without reading
+const { url } = (await space.files.resolve("cover.png")) ?? {}; // for <img>, <video>
+const { response } = await space.files.open("export.zip"); // stream a large file
+```
+
+`get(path)` returns `null` only when nothing is at `path`. It waits while a file
+is prepared for delivery (`timeoutMs`, default 15 s) and throws `file_preparing`
+if it is still not ready, so a slow file is never mistaken for a missing one. A
+symlink throws `symlink_not_supported`; `symlinkOf(error)` returns the link for
+viewers that show it. A local Runtime follows symlinks instead. Content is read on the first `text()`,
+`json()` or `bytes()`: inline content is decoded, CDN-delivered bytes are fetched
+without credentials. Check `size` before reading a file you would rather stream.
+`mtimeMs` and `size` are the `expected` version for a guarded `write`.
+
+Reads made in the same task become one batched request, and concurrent reads of
+a file share one request. `bytes()` of a text file is its UTF-8 encoding; stream
+`open()` for the exact bytes. In browsers with
+realtime, resolved URLs are remembered per user across reloads, confirmed in the
+background and dropped when the file changes; call `clearFileUrlCache()` on
+sign-out.
+
+## Chat images
+
+Models take JPEG, PNG, GIF and WebP only. In the browser, prepare an image
+before sending it so a BMP, an oversized photo or an EXIF-rotated picture
+arrives as an upright WebP of at most 1984 px:
+
+```ts
+import { prepareImage } from "@neta-art/cohub/media";
+
+const prepared = await prepareImage(file, { maxEdge: 1984 });
+if (prepared.kind === "image") {
+	await client.publicAssets.uploadChatAttachment({ file: prepared.blob, mimeType: prepared.mimeType, filename: prepared.name });
+} else {
+	// "not_raster" (SVG, PDF…) or "undecodable" (TIFF outside Safari): upload `file` as a file.
+}
+```
+
+`isPreparableImageFile(file)` tells from the declared type and name whether to
+try. The server converts BMP, TIFF and AVIF that arrive unprepared, and a model
+never receives an image type it rejects.
 
 ## Boards
 
@@ -467,6 +508,7 @@ const funding = await wallet.funding();
 const tier = funding.tiers[0];
 
 // Pay from purchased personal balance. Reuse the ID to retry an uncertain request.
+// Either path takes an optional `appId` to credit a published App of this Space.
 const transfer = await wallet.transfer({ id: crypto.randomUUID(), amountUsd: tier.amountUsd });
 // transfer.state: "completed" | "processing" | "refunded"; poll wallet.getTransfer(transfer.id).
 
@@ -483,8 +525,8 @@ await client.space(spaceId).profile({ fundingEnabled: true });
 ```
 
 Open `checkout.checkoutUrl` to pay. Confirmation requires the contributor's
-session; a payment redirect is not proof of settlement. Only purchased balance
-can be transferred; a transfer that cannot be credited is returned to the
+session; a payment redirect is not proof of settlement. Only paid balance (credit
+purchases and subscription credits) can be transferred; a transfer that cannot be credited is returned to the
 original credits automatically. Space funds pay whole
 usage charges when sufficient, otherwise the original user's balance is used.
 Personal balance transfers and withdrawals are not supported.

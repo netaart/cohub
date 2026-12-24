@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { sql, and, gte, lt, ne } from "drizzle-orm";
+import { sql, and, gte, inArray, isNull, lt, ne } from "drizzle-orm";
 import { db } from "../db/index.js";
 import * as schema from "@cohub/db";
 import { getSpacePublicProfile } from "../lib/middleware.js";
@@ -390,9 +390,18 @@ async function loadGenerationTrendingModels() {
 
 // ─── Routes ───────────────────────────────────────────────────────────
 
+async function visibleRankings<T extends { spaceId: string }>(rows: T[]) {
+  if (!rows.length) return [];
+  const { spaces } = schema;
+  const active = await db.select({ id: spaces.id }).from(spaces)
+    .where(and(inArray(spaces.id, rows.map((row) => row.spaceId)), isNull(spaces.suspendedAt)));
+  const ids = new Set(active.map((row) => row.id));
+  return rows.filter((r) => ids.has(r.spaceId)).map((row, i) => ({ ...row, rank: i + 1 }));
+}
+
 router.get("/spaces", async (c) => {
-  setTrendingCacheHeaders(c);
-  return c.json(await getCachedTrending("spaces", loadTrendingSpaces));
+  c.header("Cache-Control", "no-cache");
+  return c.json(await visibleRankings(await getCachedTrending("spaces", loadTrendingSpaces)));
 });
 
 router.get("/users", async (c) => {
@@ -406,8 +415,8 @@ router.get("/models", async (c) => {
 });
 
 router.get("/generations/spaces", async (c) => {
-  setTrendingCacheHeaders(c);
-  return c.json(await getCachedTrending("generations-spaces", loadGenerationTrendingSpaces));
+  c.header("Cache-Control", "no-cache");
+  return c.json(await visibleRankings(await getCachedTrending("generations-spaces", loadGenerationTrendingSpaces)));
 });
 
 router.get("/generations/users", async (c) => {

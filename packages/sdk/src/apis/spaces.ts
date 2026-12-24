@@ -4,7 +4,8 @@ import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
 import type { SpacePublicEndpoints } from "@cohub/protocol/ports";
 import type { SandboxSetupInfo } from "@cohub/protocol/sandbox";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER } from "@cohub/protocol";
+import { ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, isAskSettled, SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type AnswerAskInput, type Ask, type AskAnswer, type ConnectionActionFile, type ConnectionActionResponse, type CreateAskInput } from "@cohub/protocol";
+import { connectionActionInit, downloadConnectionAction, type ConnectionActionOptions } from "./connection-action.js";
 import type {
   PublicFileCreateUploadInput,
   PublicFileCreateUploadResponse,
@@ -16,7 +17,7 @@ import type {
 } from "@cohub/protocol";
 import { getRealtimeSpaceRoom } from "@cohub/protocol/realtime/types";
 import { requireSessionContext } from "./session-context.js";
-import { readBoardId, SpaceBoardsApi } from "../board/client/index.js";
+import { filesThrough, readBoardId, SpaceBoardsApi } from "../board/client/index.js";
 import { isBoardPath } from "../board/model/index.js";
 import { ensureRealtimeConnected } from "../realtime.js";
 import { SpaceWalletApi } from "./space-wallet.js";
@@ -115,11 +116,14 @@ import type {
   SpaceConfigInput,
   SpaceConfigResponse,
   SpaceConfigUpdateResponse,
-  ChannelConfig,
-  ChannelHealth,
+  SpaceChannel,
+  SpaceChannelInput,
   PublicSlugRedirect,
+  SpaceFsEntry,
 } from "../types.js";
 import type { ResolvedFile, ResolveFileOptions } from "../media.js";
+import { isHttpErrorCode } from "../http-error.js";
+import { abortReason, deliveredSpaceFile, pause, preparingRetryMs, spaceFile, untilPrepared, type GetSpaceFileOptions, type SpaceFile } from "./space-file.js";
 import { SpaceInvitationsApi } from "./invitations.js";
 import { fileReadPath, symlinkReadError, type SpaceFileRead } from "./space-file-reads.js";
 import { inlineFileDataUrl, type ResolveSpaceFileOptions, type SpaceFileServices } from "./space-file-urls.js";
@@ -180,7 +184,7 @@ export type SessionSubscriptionHandlers = {
 };
 
 export type SessionEventName = "created" | "updated" | "turn.created" | "turn.patch" | "turn.lifecycle" | "turn.updated" | "turn.finalized" | "turn.error" | "message.persisted";
-export type SpaceEventName = SessionEventName | "fs.changed" | "ports.changed" | "presence.updated" | "app.version.published" | "app.domain.updated" | "app.domain.removed" | "task.created" | "task.updated" | "event";
+export type SpaceEventName = SessionEventName | "fs.changed" | "ports.changed" | "presence.updated" | "channels.changed" | "app.version.published" | "app.domain.updated" | "app.domain.removed" | "task.created" | "task.updated" | "event";
 
 const toSessionEventName = (type: WebsocketEventPayload["type"]): SessionEventName | null => {
   switch (type) {
@@ -242,12 +246,7 @@ export type SpaceListFilter = "recent" | "all" | "mine" | "pinned" | "archived";
 export class SpacesApi {
   constructor(private readonly transport: HttpTransport) {}
 
-  list(options?: SpaceListOptions, customFetch?: Fetch): Promise<SpaceListPage>;
-  list(customFetch: Fetch): Promise<SpaceListPage>;
-  list(optionsOrFetch: SpaceListOptions | Fetch = {}, customFetch?: Fetch): Promise<SpaceListPage> {
-    // The SDK is published, so keep the legacy `list(customFetch)` call shape working.
-    const options = typeof optionsOrFetch === "function" ? {} : optionsOrFetch;
-    const fetch = typeof optionsOrFetch === "function" ? optionsOrFetch : customFetch;
+  list(options: SpaceListOptions = {}, customFetch?: Fetch): Promise<SpaceListPage> {
     const params = new URLSearchParams();
     params.set("filter", options.filter ?? "recent");
     if (options.limit) params.set("limit", String(options.limit));
@@ -258,7 +257,7 @@ export class SpacesApi {
       params.append("recentSpaceId", recent.id);
       params.append("recentSpaceAt", new Date(recent.timestamp).toISOString());
     }
-    return this.transport.request<SpaceListPage>(`/api/spaces?${params}`, { fetch });
+    return this.transport.request<SpaceListPage>(`/api/spaces?${params}`, { fetch: customFetch });
   }
 
   /** Landing Space within the user's own Spaces; use `ensureHome()` for a write target. */
@@ -267,6 +266,10 @@ export class SpacesApi {
       method: "GET",
       fetch: customFetch,
     });
+  }
+
+  availability(spaceId: string) {
+    return this.transport.request<{ available: true }>(`/api/spaces/${spaceId}/availability`);
   }
 
   get(spaceId: string, customFetch?: Fetch) {
@@ -345,32 +348,11 @@ export type WaitForSpaceFsCopyOptions = {
   onProgress?: (progress: SpaceFsCopyStats) => void;
 };
 
-function spaceFileAbortReason(signal: AbortSignal) {
-  return signal.reason ?? new DOMException("The operation was aborted", "AbortError");
-}
-
-function waitForSpaceFileRetry(ms: number, signal?: AbortSignal) {
-  if (signal?.aborted) return Promise.reject(spaceFileAbortReason(signal));
-  return new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(finish, ms);
-    const onAbort = () => {
-      if (signal) finish(spaceFileAbortReason(signal));
-    };
-    function finish(error?: unknown) {
-      clearTimeout(timeout);
-      signal?.removeEventListener("abort", onAbort);
-      if (error !== undefined) reject(error);
-      else resolve();
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 function createSpaceFileDeadlineSignal(signal: AbortSignal | undefined, timeoutMs: number) {
   const controller = new AbortController();
   let timedOut = false;
   const onAbort = () => {
-    if (signal) controller.abort(spaceFileAbortReason(signal));
+    if (signal) controller.abort(abortReason(signal));
   };
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
@@ -387,6 +369,11 @@ function createSpaceFileDeadlineSignal(signal: AbortSignal | undefined, timeoutM
       signal?.removeEventListener("abort", onAbort);
     },
   };
+}
+
+function nullWhenMissing(error: unknown): null {
+  if (isHttpErrorCode(error, "path_not_found")) return null;
+  throw error;
 }
 
 export class SpacePublicFilesApi {
@@ -461,6 +448,44 @@ export class SpaceFilesApi {
     return this.services.local.run(this.spaceId, mode, local, remote);
   }
 
+  /** The file at `path`, or null when nothing is there. Waits while it is prepared for delivery. */
+  async get(path: string, options: GetSpaceFileOptions = {}): Promise<SpaceFile | null> {
+    const { reads } = this.services;
+    const { signal } = options;
+    try {
+      const file = await untilPrepared(
+        await reads.read(this.spaceId, path, { signal }),
+        (waitMs) => reads.wait(this.spaceId, path, waitMs, { signal }),
+        options,
+      );
+      if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
+      return deliveredSpaceFile(file, (url) => this.transport.fetchExternal(url, { signal }));
+    } catch (error) {
+      if (isHttpErrorCode(error, "path_not_found")) return null;
+      if (isHttpErrorCode(error, "file_too_large")) return this.streamed(path, signal);
+      throw error;
+    }
+  }
+
+  /** The entry at `path` without reading it, or null when nothing is there. */
+  stat(path: string, options: { signal?: AbortSignal } = {}): Promise<SpaceFsEntry | null> {
+    const params = new URLSearchParams({ path });
+    return this.serve("read", (workspace) => workspace.fs.stat(path), () => this.transport.request<SpaceFsEntry>(
+      `/api/spaces/${this.spaceId}/fs/stat?${params.toString()}`,
+      { signal: options.signal },
+    )).catch(nullWhenMissing);
+  }
+
+  private async streamed(path: string, signal?: AbortSignal): Promise<SpaceFile | null> {
+    const entry = await this.stat(path, { signal });
+    if (!entry) return null;
+    return spaceFile(entry, async () => {
+      const { response } = await this.open(path, { signal });
+      return new Uint8Array(await response.arrayBuffer());
+    });
+  }
+
+  /** @deprecated Use `get()`, `stat()` or `resolve()`. */
   read(path: string, customFetch?: Fetch, signal?: AbortSignal): Promise<SpaceFileRead> {
     if (customFetch)
       return this.transport.requestRevalidated(fileReadPath(this.spaceId, path), { fetch: customFetch, signal });
@@ -506,8 +531,7 @@ export class SpaceFilesApi {
         if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs <= 0) return null;
-        const retryAfterMs = Math.max(250, Math.min(file.retryAfterMs, 2_000));
-        await waitForSpaceFileRetry(Math.min(retryAfterMs, remainingMs), deadline.signal);
+        await pause(Math.min(preparingRetryMs(file.retryAfterMs), remainingMs), deadline.signal);
       }
     } catch (error) {
       if (deadline.timedOut()) return null;
@@ -534,6 +558,7 @@ export class SpaceFilesApi {
     );
   }
 
+  /** @deprecated Use `get()`. */
   readMany(paths: string[], customFetch?: Fetch) {
     const remote = () => this.transport.request<SpaceFsReadFilesResponse>(
       `/api/spaces/${this.spaceId}/fs/files`,
@@ -599,7 +624,7 @@ export class SpaceFilesApi {
       const remainingMs = deadlineAt - Date.now();
       if (remainingMs <= 0) throw new HttpError("File is being prepared. Please retry shortly.", 202, body);
       const retryAfterMs = typeof body?.retryAfterMs === "number" ? body.retryAfterMs : 2_000;
-      await waitForSpaceFileRetry(Math.min(Math.max(250, Math.min(retryAfterMs, 2_000)), remainingMs), options.signal);
+      await pause(Math.min(preparingRetryMs(retryAfterMs), remainingMs), options.signal);
     }
   }
 
@@ -615,7 +640,7 @@ export class SpaceFilesApi {
     const deadline = createSpaceFileDeadlineSignal(options.signal, timeoutMs);
     const read = () => this.read(path, options.fetch, deadline.signal).catch((error: unknown) => {
       // Too large to read inline (local runtimes): stream the bytes instead.
-      if (error instanceof SpaceFsError && error.status === 413) return null;
+      if (isHttpErrorCode(error, "file_too_large")) return null;
       throw error;
     });
     let file: SpaceFileRead | null;
@@ -624,7 +649,7 @@ export class SpaceFilesApi {
       while (file && !("content" in file) && !isSpaceFsSymlink(file)) {
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs <= 0) throw new HttpError("File is being prepared. Please retry shortly.", 202, file);
-        await waitForSpaceFileRetry(Math.min(Math.max(250, Math.min(file.retryAfterMs, 2_000)), remainingMs), deadline.signal);
+        await pause(Math.min(preparingRetryMs(file.retryAfterMs), remainingMs), deadline.signal);
         file = await read();
       }
     } catch (error) {
@@ -1086,6 +1111,46 @@ export class SessionClient {
     );
   }
 
+  private asksPath(askId?: string) {
+    return `/api/spaces/${this.spaceId}/sessions/${this.id}/asks${askId ? `/${askId}` : ""}`;
+  }
+
+  async ask(input: CreateAskInput, options: { wait?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Ask> {
+    const { ask } = await this.transport.request<{ ask: Ask }>(this.asksPath(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal: options.signal,
+    });
+    return options.wait ? this.getAsk(ask.id, { wait: true, timeoutMs: options.timeoutMs, signal: options.signal }) : ask;
+  }
+
+  async asks(options: { status?: "pending" | "all"; signal?: AbortSignal } = {}): Promise<Ask[]> {
+    const query = options.status === "all" ? "?status=all" : "";
+    return (await this.transport.request<{ asks: Ask[] }>(`${this.asksPath()}${query}`, { signal: options.signal })).asks;
+  }
+
+  async getAsk(askId: string, options: { wait?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Ask> {
+    const deadline = Date.now() + (options.timeoutMs ?? ASK_WAIT_DEFAULT_MS);
+    for (;;) {
+      const waitMs = options.wait ? Math.max(0, Math.min(ASK_POLL_MAX_MS, deadline - Date.now())) : 0;
+      const { ask } = await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}${waitMs ? `?waitMs=${waitMs}` : ""}`, { signal: options.signal });
+      if (!options.wait || isAskSettled(ask) || Date.now() >= deadline) return ask;
+    }
+  }
+
+  async answerAsk(askId: string, answers: Record<string, AskAnswer>): Promise<Ask> {
+    return (await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answers } satisfies AnswerAskInput),
+    })).ask;
+  }
+
+  async cancelAsk(askId: string): Promise<Ask> {
+    return (await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}/cancel`, { method: "POST" })).ask;
+  }
+
   get(customFetch?: Fetch) {
     return this.transport.request<{ space: SpaceRecord; session: SessionRecord }>(
       `/api/sessions/${this.id}`,
@@ -1342,6 +1407,10 @@ export class SpaceEventsApi {
         handler(event);
         return;
       }
+      if (type === "channels.changed" && event.type === "space.channels.changed") {
+        handler(event);
+        return;
+      }
       if (type === "app.version.published" && event.type === "app.version.published") {
         handler(event);
         return;
@@ -1480,24 +1549,7 @@ export class SpaceActivityApi {
   }
 }
 
-export type SpaceChannelBindingRecord = {
-  id: string;
-  spaceId: string;
-  channelId: string;
-  config: ChannelConfig | null;
-  createdAt: string;
-  channel: {
-    id: string;
-    userUuid: string;
-    provider: string;
-    name: string;
-    status: string;
-    createdAt: string;
-    updatedAt: string;
-  } | null;
-  health?: ChannelHealth | null;
-};
-
+/** Connections bound to a Space. Messaging channels can open Chats; GitHub delivers repository events to hooks only. */
 export class SpaceChannelsApi {
 
   constructor(
@@ -1506,36 +1558,52 @@ export class SpaceChannelsApi {
   ) {}
 
   list() {
-    return this.transport.request<SpaceChannelBindingRecord[]>(
+    return this.transport.request<SpaceChannel[]>(
       `/api/spaces/${this.spaceId}/channels`,
     );
   }
 
-  bind(channelId: string, config?: ChannelConfig | null) {
-    return this.transport.request<SpaceChannelBindingRecord>(
-      `/api/spaces/${this.spaceId}/channels/${channelId}`,
+  /** Bind a connection. Scope contains chat ids or GitHub owner/repo names; null covers the remaining ones. */
+  bind(connectionId: string, input: SpaceChannelInput = {}) {
+    return this.transport.request<SpaceChannel>(
+      `/api/spaces/${this.spaceId}/channels/${connectionId}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: config ?? null }),
+        body: JSON.stringify(input),
       },
     );
   }
 
-  updateConfig(channelId: string, config?: ChannelConfig | null) {
-    return this.transport.request<SpaceChannelBindingRecord>(
-      `/api/spaces/${this.spaceId}/channels/${channelId}`,
+  /** Changes what is given: `config` keys merge into the current config, and `config: null` clears it. */
+  update(connectionId: string, input: SpaceChannelInput) {
+    return this.transport.request<SpaceChannel>(
+      `/api/spaces/${this.spaceId}/channels/${connectionId}`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: config ?? null }),
+        body: JSON.stringify(input),
       },
     );
   }
 
-  unbind(channelId: string) {
+  /** Runs a connector action the channel allows (`actions`), as the connection's owner. Pass `file` for an `upload` action. */
+  run<T = unknown>(connectionId: string, action: string, input: Record<string, unknown> = {}, options?: ConnectionActionOptions) {
+    return this.transport.request<ConnectionActionResponse<T>>(this.actionPath(connectionId, action), connectionActionInit(input, options));
+  }
+
+  /** Runs a `download` action the channel allows and returns the file it answered with. */
+  download(connectionId: string, action: string, input: Record<string, unknown> = {}): Promise<ConnectionActionFile> {
+    return downloadConnectionAction(this.transport, this.actionPath(connectionId, action), input);
+  }
+
+  private actionPath(connectionId: string, action: string) {
+    return `/api/spaces/${this.spaceId}/channels/${connectionId}/actions/${encodeURIComponent(action)}`;
+  }
+
+  unbind(connectionId: string) {
     return this.transport.request<{ ok: true }>(
-      `/api/spaces/${this.spaceId}/channels/${channelId}`,
+      `/api/spaces/${this.spaceId}/channels/${connectionId}`,
       { method: "DELETE" },
     );
   }
@@ -1652,13 +1720,13 @@ export class SpaceEnvApi {
     );
   }
 
-  update(name: string, value: string) {
+  update(name: string, input: string | Partial<Omit<SpaceEnvInput, "name">>) {
     return this.transport.request<{ env: SpaceEnvInput[] }>(
       `/api/spaces/${this.spaceId}/env/${encodeURIComponent(name)}`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value }),
+        body: JSON.stringify(typeof input === "string" ? { value: input } : input),
       },
     );
   }
@@ -1978,12 +2046,23 @@ export class SpaceCheckpointFilesApi {
     return listDirectory(this.transport, `/api/spaces/${this.spaceId}/checkpoints/${this.checkpointId}/fs/tree`, path, options);
   }
 
-  read(path: string, customFetch?: Fetch) {
+  /** @deprecated Use `get()` or `resolve()`. */
+  read(path: string, customFetch?: Fetch, signal?: AbortSignal) {
     const params = new URLSearchParams({ path });
     return this.transport.request<SpaceFsFileResponse>(
       `/api/spaces/${this.spaceId}/checkpoints/${this.checkpointId}/fs/file?${params.toString()}`,
-      { fetch: customFetch },
+      { fetch: customFetch, signal },
     );
+  }
+
+  async get(path: string, options: { signal?: AbortSignal } = {}): Promise<SpaceFile | null> {
+    const { signal } = options;
+    try {
+      const file = await this.read(path, undefined, signal);
+      return deliveredSpaceFile(file, (url) => this.transport.fetchExternal(url, { signal }));
+    } catch (error) {
+      return nullWhenMissing(error);
+    }
   }
 
   async saveSource(path: string, customFetch?: Fetch): Promise<SpaceFileSaveSource> {
@@ -2112,7 +2191,9 @@ export class SpaceCheckpointApi {
 
   /** The Board as this checkpoint captured it, by id or by `.board` path. */
   async board(target: string, customFetch?: Fetch) {
-    const boardId = isBoardPath(target) ? await readBoardId(this.files, target, customFetch) : target;
+    const boardId = isBoardPath(target)
+      ? await readBoardId(customFetch ? filesThrough(this.files, customFetch) : this.files, target)
+      : target;
     return this.transport.request<BoardCheckpointReadResult>(
       `/api/spaces/${this.spaceId}/checkpoints/${this.id}/boards/${encodeURIComponent(boardId)}`,
       { fetch: customFetch },
@@ -2280,6 +2361,12 @@ export class SpaceClient {
     // JSON turns NaN/Infinity into null, which the API reads as "not set".
     if (input.contextWindow != null && !(Number.isSafeInteger(input.contextWindow) && input.contextWindow > 0)) {
       return Promise.reject(new Error("contextWindow must be a positive integer"));
+    }
+    if (input.temperature != null && !Number.isFinite(input.temperature)) {
+      return Promise.reject(new Error("temperature must be a finite number"));
+    }
+    if (input.maxTokens != null && !(Number.isSafeInteger(input.maxTokens) && input.maxTokens > 0)) {
+      return Promise.reject(new Error("maxTokens must be a positive integer"));
     }
     return this.transport.request<CreateSpacePromptResponse>(
       `/api/spaces/${this.id}/prompt`,

@@ -64,7 +64,7 @@ async function ownerProfiles(candidates: readonly RankedSearchCandidate[], viewe
 }
 
 function toResult(candidate: RankedSearchCandidate, profiles: Awaited<ReturnType<typeof ownerProfiles>>) {
-  const { ownerUserUuid, spaceAvatarUrl, viewerTier: _viewerTier, ...result } = candidate;
+  const { ownerUserUuid, spaceAvatarUrl, viewerTier: _viewerTier, recencyAt: _recencyAt, ...result } = candidate;
   return {
     ...result,
     ownerProfile:

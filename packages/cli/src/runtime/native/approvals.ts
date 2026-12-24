@@ -10,17 +10,22 @@ export type ApprovalRequest = Omit<RuntimeApproval, "id" | "requestedAt" | "expi
 /** Asks the web for a decision over the control connection; without one, it declines. */
 export class ApprovalBroker {
   private send: Send | null = null;
+  private showsScopes = false;
   private readonly pending = new Map<string, { sessionId: string; turnId: string; resolve: (decision: ApprovalDecision) => void }>();
 
   constructor(private readonly timeoutMs = APPROVAL_TIMEOUT_MS) {}
 
   /** `null` when the Gateway cannot relay decisions; open cards are then declined. */
-  connect(send: Send | null): void {
+  connect(send: Send | null, scopes = false): void {
     this.send = send;
+    this.showsScopes = send !== null && scopes;
     if (!send) for (const entry of this.pending.values()) entry.resolve("decline");
   }
 
   get available(): boolean { return this.send !== null; }
+
+  /** Older Gateways reject `remembers`. */
+  get scopes(): boolean { return this.showsScopes; }
 
   async request(sessionId: string, turnId: string, request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalDecision> {
     const send = this.send;

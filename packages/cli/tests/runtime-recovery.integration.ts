@@ -86,3 +86,54 @@ for (const harness of ["pi", "codex"] as const) test(`${harness}: cold Runtime r
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a recovery learns that a detached Turn still runs, and a stop reaches it", { timeout: 20_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "cohub-runtime-running-"));
+  const server = createServer(), sockets = new WebSocketServer({ noServer: true });
+  const spaceId = crypto.randomUUID(), turnId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+  const registered: { current: RuntimeRegistration | null } = { current: null };
+  let port = 0;
+  const relay = createRuntimeRelay({ secret: "secret", endpoint: (_space, connection) => `ws://127.0.0.1:${port}/peer?connection=${connection}`, authorize: async () => ({ ok: true, userId: "owner" }),
+    claim: async (_space, record) => { registered.current = record; return true; },
+    renew: async () => true,
+    update: async (_space, _previous, next) => { registered.current = next; return true; },
+    release: async (_space, record) => { if (registered.current === record) registered.current = null; },
+  });
+  server.on("upgrade", (request, socket, head) => sockets.handleUpgrade(request, socket, head, (ws) => {
+    if (request.url?.startsWith("/peer")) relay.peer(ws, request, spaceId); else relay.control(ws);
+  }));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert(address && typeof address !== "string"); port = address.port;
+  const controller = new AbortController();
+  const runtime = await testNativeRuntime({ spaceId, root, harnesses: ["pi"] });
+  let onReady = () => {};
+  const nextReady = () => new Promise<void>((resolve) => { onReady = resolve; });
+  const ready = nextReady();
+  const running = serveRuntime({ spaceId, cwd: root, url: `ws://127.0.0.1:${port}/runtime`, capabilities: { harnesses: ["pi"], models: [] }, token: async () => "token", signal: controller.signal, executor: runtime.native.executor, onReady: () => onReady() });
+  const turn: RuntimeTurnInput = { spaceId, sessionId, turnId, userMessageId: turnId, harness: "pi", accessMode: "full_access",
+    messages: [{ turnId, userMessageId: turnId, userId: "author", content: [{ type: "text", text: "wait for abort" }] }], context: { complete: true, revision: "initial", throughTurnId: null, messages: [] } };
+  const exchange = { input: turn, signal: new AbortController().signal, endpoint: async () => { if (!registered.current) throw new Error("offline"); return registered.current.endpoint; }, headers: { "x-worker-secret": "secret" } };
+  try {
+    await ready;
+    const reconnected = nextReady();
+    await assert.rejects(exchangeRuntimeTurn({ ...exchange, requestId: turnId, reconnectMs: 0, event: async (event) => { if (event.type === "text.delta") await relay.closeAll(); } }), RuntimeExecutionUncertainError);
+    await reconnected;
+    let reported = 0;
+    const stopReasons: Array<string | null | undefined> = [];
+    await exchangeRuntimeTurn({ ...exchange, recovery: true, ackMs: 1000,
+      onRunning: async () => { reported++; setTimeout(() => relay.stop({ spaceId, sessionId, turnId }), 1500); },
+      event: async (event, send, requestId) => {
+        if (event.type !== "turn.end") return;
+        stopReasons.push(event.message.stopReason);
+        send({ type: "turn.ack", requestId, turnId, revision: "completed" });
+      },
+    });
+    assert.equal(reported, 1, "a running Turn outlasts the wait for a saved result");
+    assert.deepEqual(stopReasons, ["aborted"]);
+  } finally {
+    controller.abort(); await running; await runtime.close();
+    for (const socket of sockets.clients) socket.terminate();
+    await new Promise<void>((resolve) => sockets.close(() => server.close(() => resolve())));
+    await rm(root, { recursive: true, force: true });
+  }
+});

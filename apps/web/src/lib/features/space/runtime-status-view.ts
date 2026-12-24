@@ -38,14 +38,15 @@ export function freshWatcher(
 
 /**
  * `offline` when no Runtime is connected, `attention` when it is online but its
- * file monitoring is degraded or unavailable, otherwise `online`.
+ * file monitoring is degraded or unavailable or a connected machine cannot serve
+ * the Space, otherwise `online`.
  */
 export function runtimeTone(
 	status: RuntimeStatus | null | undefined,
 	now: number,
 ): RuntimeTone {
 	if (status?.observedAt && isStale(status.observedAt, now)) return "unknown";
-	if (!status?.online) return "offline";
+	if (!status?.online) return status?.machine?.online ? "attention" : "offline";
 	if (
 		status.workspace &&
 		(!status.workspace.online ||
@@ -56,6 +57,26 @@ export function runtimeTone(
 	const watcher = freshWatcher(status, now);
 	return watcher && watcher.state !== "running" ? "attention" : "online";
 }
+
+/**
+ * Whether local Harnesses can run here. A machine whose Cohub predates them, or
+ * one its owner shared, serves the Space without reporting any.
+ */
+export const runsLocalHarnesses = (status: RuntimeStatus | null | undefined) =>
+	status?.kind === "local" && !(status.machine && !status.capabilities);
+
+/** Keeps the last reported Harnesses while a local Runtime is away. */
+export const mergeRuntimeStatus = (
+	status: RuntimeStatus,
+	previous: RuntimeStatus | null | undefined,
+): RuntimeStatus => ({
+	...status,
+	capabilities:
+		status.capabilities ??
+		(status.machine && (status.online || !previous?.machine)
+			? null
+			: (previous?.capabilities ?? null)),
+});
 
 /** Local model counts per Harness, for the capability summary. */
 export function harnessModelCounts(

@@ -73,6 +73,7 @@ export type SpaceFileDomainProps = {
 	canEditFiles: boolean;
 	activeFsSidebarSubtitle: string;
 	isMobile: boolean;
+	isPreviewMobile?: boolean;
 	isRightDrawerVisible: boolean;
 	previewFocusMode: boolean;
 	previewMainHidden: boolean;
@@ -149,7 +150,7 @@ export type SpaceFileDomainProps = {
 	onOpenWorkspaceFile: (path: string) => void | Promise<void>;
 	/** Lets the viewer pick which App opens this file, just this once. */
 	onOpenFileWith: (path: string) => void;
-	onOpenInlineFile: (path: string) => void | Promise<void>;
+	onOpenSpaceFile: (path: string, spaceId: string) => void | Promise<void>;
 	onOpenLinkedInlineFile: (
 		target: string | WorkspaceFileLinkTarget,
 	) => void | Promise<void>;
@@ -242,6 +243,7 @@ let {
 	canEditFiles,
 	activeFsSidebarSubtitle,
 	isMobile,
+	isPreviewMobile = isMobile,
 	isRightDrawerVisible,
 	previewFocusMode,
 	previewMainHidden,
@@ -309,7 +311,7 @@ let {
 	onDownloadNode,
 	onUploadFiles,
 	onInsertPathReference,
-	onOpenInlineFile,
+	onOpenSpaceFile,
 	onOpenLinkedInlineFile,
 	resolveWorkspaceAsset,
 	onOpenTask,
@@ -522,7 +524,7 @@ function previewContentOut(node: Element) {
 		{inlineFileCopied}
 		inlineFileSpaceId={spaceId}
 		{inlineFileApp}
-		{isMobile}
+		isMobile={isPreviewMobile}
 		bind:inlineFileZoom
 		bind:inlineFilePanX
 		bind:inlineFilePanY
@@ -567,14 +569,14 @@ function previewContentOut(node: Element) {
 		{chrome}
 		onActivateWindow={activateWindow}
 		onCloseWindow={closeWindow}
-		{isMobile}
+		isMobile={isPreviewMobile}
 		collaborators={boardCollaborators}
 		onOpenActivity={onOpenBoardActivity}
 		onCommit={onCommitInlineBoard}
 		onPlayback={onPlayInlineBoard}
 		onRetrySave={onRetryInlineBoardSave}
 		onViewStateChange={onBoardViewStateChange}
-		onOpenFile={onOpenInlineFile}
+		onOpenFile={onOpenSpaceFile}
 		onOpenTask={onOpenTask}
 		onOpenApp={onOpenApp}
 		{onOpenSession}
@@ -600,7 +602,7 @@ function previewContentOut(node: Element) {
 		url={inlinePortEndpoint?.url ?? inlinePortPreview.url}
 		status={inlinePortEndpoint?.status ?? "unknown"}
 		observedAt={inlinePortEndpoint?.observedAt}
-		{isMobile}
+		isMobile={isPreviewMobile}
 		onPublish={() => onOpenAppPublish("port", inlinePortPreview!.port)}
 		/>
 	</div>
@@ -623,7 +625,7 @@ function previewContentOut(node: Element) {
 			{chrome}
 			onActivateWindow={activateWindow}
 			onCloseWindow={closeWindow}
-			{isMobile}
+			isMobile={isPreviewMobile}
 			canControl={canControlDisplays}
 			people={onlineUsers}
 		/>
@@ -647,7 +649,7 @@ function previewContentOut(node: Element) {
 			{chrome}
 			onActivateWindow={activateWindow}
 			onCloseWindow={closeWindow}
-			{isMobile}
+			isMobile={isPreviewMobile}
 			onRetry={onRetryInlineApp}
 			onRegisterSurface={onRegisterAppSurface}
 			onComposerChip={onAppComposerChip}

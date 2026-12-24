@@ -9,10 +9,11 @@ import { onMount } from "svelte";
 import type { BoardAssetSource } from "#lib/board/board-asset-source.ts";
 import { playableBoardMediaList } from "#lib/board/board-media-playback.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
+import AudioPlayer from "#lib/components/AudioPlayer.svelte";
+import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { m } from "#lib/paraglide/messages.js";
-import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 
 const {
 	editor,
@@ -34,6 +35,7 @@ const locale = $derived(getLocale());
 
 let videoEl: HTMLVideoElement | null = $state(null);
 let audioEl: HTMLAudioElement | null = $state(null);
+let audioPlayer = $state<ReturnType<typeof AudioPlayer>>();
 const mediaEl = $derived<HTMLMediaElement | null>(videoEl ?? audioEl);
 let activeMediaId = $state<string | null>(null);
 let activeItemId: string | null = null;
@@ -47,6 +49,14 @@ const media = $derived(
 	playlist.find((entry) => entry.id === activeMediaId) ?? playlist[0] ?? null,
 );
 const natural = $derived(item ? boardMediaNaturalSize(item) : null);
+const poster = $derived.by(() => {
+	if (item?.type !== "task") return;
+	const artifact = item.props.snapshot.artifacts.find(
+		(entry) => entry.id === media?.id,
+	);
+	if (artifact?.type === "audio" || artifact?.type === "video")
+		return artifact.previewUrl;
+});
 let posterSize = $state<MediaVariantSize>(MEDIA_VARIANT_SIZES[0]);
 const activeIndex = $derived(
 	media ? playlist.findIndex((entry) => entry.id === media.id) : -1,
@@ -59,7 +69,7 @@ const layout = $derived.by(() => {
 	const nodeHeight = item.frame.height * zoom;
 	const width = Math.max(nodeWidth, media.kind === "audio" ? 240 : 1);
 	const height =
-		media.kind === "audio" ? Math.max(100, nodeHeight) : nodeHeight;
+		media.kind === "audio" ? Math.max(126, nodeHeight) : nodeHeight;
 	const centerX = (item.frame.x + item.frame.width / 2) * zoom + camera.x;
 	const centerY = (item.frame.y + item.frame.height / 2) * zoom + camera.y;
 	return {
@@ -139,13 +149,13 @@ $effect(() => {
 	const url = src;
 	if (!element || !url || !active) return;
 	queueMicrotask(() => {
-		element.focus({ preventScroll: true });
+		if (element !== mediaEl || !active) return;
+		if (element === audioEl) audioPlayer?.focus();
+		else element.focus({ preventScroll: true });
 		void element.play().catch(() => {});
 	});
 	return () => {
 		element.pause();
-		element.removeAttribute("src");
-		element.load();
 	};
 });
 
@@ -255,14 +265,15 @@ function stopPropagation(event: Event) {
 		{#if src}
 			{#key `${playingId}:${media.id}:${src}`}
 				{#if media.kind === "video"}
-					<MediaVideo
+					<VideoPlayer
 						bind:element={videoEl}
 						class="board-video-el"
+						nativeOnly={layout.width < 240 || layout.height < 160}
 						{src}
 						size={posterSize}
+						{poster}
 						naturalWidth={natural?.width}
 						naturalHeight={natural?.height}
-						controls
 						playsinline
 						preload="metadata"
 						aria-label={media.title}
@@ -270,19 +281,19 @@ function stopPropagation(event: Event) {
 						onerror={handleMediaError}
 					>
 						<track kind="captions" src="data:text/vtt,WEBVTT" srclang="en" label="Captions" />
-					</MediaVideo>
+					</VideoPlayer>
 				{:else}
 					<div class="board-audio-content">
-						<audio
-							bind:this={audioEl}
-							class="board-audio-el"
+						<AudioPlayer
+							bind:this={audioPlayer}
+							bind:element={audioEl}
+							compact
+							cover={poster}
 							{src}
-							controls
-							preload="metadata"
-							aria-label={media.title}
+							title={media.title}
 							onended={handleEnded}
 							onerror={handleMediaError}
-						></audio>
+						/>
 					</div>
 				{/if}
 			{/key}
@@ -388,11 +399,6 @@ function stopPropagation(event: Event) {
 		padding: 0 8px 8px;
 	}
 
-	.board-audio-el {
-		display: block;
-		width: 100%;
-		height: 32px;
-	}
 
 	.board-media-status {
 		display: flex;

@@ -356,7 +356,7 @@ onDestroy(() => {
 		<div class="replay-bar">
 			<button type="button" class="replay-icon" aria-label={m.display_replay_previous({}, { locale })} title={m.display_replay_previous({}, { locale })} disabled={!chapters.length} onclick={() => step(-1)}><ChevronLeft class="h-4 w-4" /></button>
 			{#if meta}
-				<button type="button" class="replay-icon" aria-label={playing ? m.display_replay_pause({}, { locale }) : m.display_replay_play({}, { locale })} onclick={toggle}>
+				<button type="button" class="replay-icon media-transport" data-playing={playing} aria-label={playing ? m.display_replay_pause({}, { locale }) : m.display_replay_play({}, { locale })} onclick={toggle}>
 					{#if playing}<Pause class="h-4 w-4" />{:else}<Play class="h-4 w-4" />{/if}
 				</button>
 			{/if}

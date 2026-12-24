@@ -1,5 +1,222 @@
 # @neta-art/cohub
 
+## 13.54.0
+
+### Minor Changes
+
+- a7fe3ec: Spaces served by your machine now run its local Harnesses: Claude Code, Codex, Pi and the others installed on the computer appear in the model picker, as with `cohub runtime up`. `cohub machine serve <folder>` offers to sync the folder's terminal chats. Spaces of people you share a machine with keep using Cohub.
+  
+  由你的机器提供的 Space 现在可以使用它的本地 Harness：电脑上安装的 Claude Code、Codex、Pi 等会出现在模型选择器中，与 `cohub runtime up` 一样。`cohub machine serve <文件夹>` 会询问是否同步该文件夹的终端对话。你把机器共享给他人后，对方的 Space 仍使用 Cohub。
+- 23b0c18: `cohub machine up` now sets a computer up in one step: it pairs, runs in the background, comes back after a restart and lets you view its screen from Cohub. Use `--foreground` to stay in the terminal, `-d` to skip automatic startup and `--no-display` to keep the screen private. Allow ports and folders on another of your machines with `-m`, or `client.machines.allowPort`, `disallowPort` and `allowFolder`. Read what it logged with `cohub machine logs`. A Space served by a machine now reports `machine` in its Runtime status.
+  
+  `cohub machine up` 现在一步完成设置：配对、转到后台运行、重启后自动恢复，并允许你在 Cohub 中查看它的屏幕。`--foreground` 留在终端运行，`-d` 不设置自动启动，`--no-display` 不开放屏幕。加上 `-m`，或使用 `client.machines.allowPort`、`disallowPort` 和 `allowFolder`，可以在其他设备上允许自己机器的端口和文件夹。用 `cohub machine logs` 查看运行日志。由机器提供的 Space 现在会在 Runtime 状态中返回 `machine`。
+
+## 13.53.0
+
+### Minor Changes
+
+- f6d5fc6: `session.prompt.submit` and `generation.submit` hooks receive `context.locale`, the language the user reads Cohub in, and `context.env`, what the client sent with the prompt, so a hook can word its question for the person it asks. `session.prompt.submit` 和 `generation.submit` hook 现在会收到 `context.locale`（用户使用 Cohub 的语言）和 `context.env`（客户端随消息附带的环境变量），便于用对方的语言提问。
+- a9b21e4: Use `cohub machine ls` to discover machines, `cp` to transfer files, `ports` to preview allowed HTTP services, `display` for screen snapshots and input, and `service` for automatic startup. The SDK exposes these remote actions under `client.machines`.
+  
+  用 `cohub machine ls` 查看可用机器，`cp` 传输文件，`ports` 预览允许的 HTTP 服务，`display` 查看和操作屏幕，`service` 管理自动启动。SDK 通过 `client.machines` 提供远程操作。
+  
+  Machines: pair a computer with Cohub and serve Spaces from its folders through the relay. `client.machines` lists, pairs, renames and removes machines and serves or stops serving a Space from a folder; `cohub machine up` pairs this computer (or another with `cohub machine pair` and `--pair <code>`) and serves its Spaces, `cohub machine serve [dir]` makes a folder a Space, `cohub run -m <machine>` runs a command on a machine as a Task Run and streams its output from there (`client.machines.run`, `client.machines.output`), and `cohub machine share` / `unshare` / `leave` (`client.machines.share`, `unshare`, `leave`) share a machine with other users by username, who reach it as `<owner>/<name>`. 机器：把电脑与 Cohub 配对，经 Relay 从其文件夹提供 Space。`client.machines` 可列出、配对、重命名、移除机器，并从文件夹提供或停止提供 Space；`cohub machine up` 配对本机（或用 `cohub machine pair` 与 `--pair <code>` 配对另一台）并提供其 Space，`cohub machine serve [dir]` 把文件夹作为 Space 提供，`cohub run -m <machine>` 在机器上以任务形式运行命令，并从机器实时读取输出（`client.machines.run`、`client.machines.output`），`cohub machine share` / `unshare` / `leave`（`client.machines.share`、`unshare`、`leave`）按用户名与他人共享机器，对方以 `<所有者>/<名称>` 使用它。
+
+### Patch Changes
+
+- e1219ba: A local Turn that keeps running through dropped connections no longer stays marked as stopped reporting: after reconnecting, the Runtime reports it as still running, and stopping it from Cohub works.
+
+## 13.52.0
+
+### Minor Changes
+
+- 7c8f0d4: Apps can hold full-duplex voice calls with `client.voice.startCall()`. A call no longer needs a Session: pass a `spaceId` with `generation.create` and it keeps nothing but usage. Set the voice's `instructions` and `voice` (`VOICE_CALL_VOICES`), seed `context`, and give it `tools` whose `run` executes in the App; `call.say()` speaks a text word for word and `call.setTools()` replaces the tools mid-call. Calls made with an App token only reach what that App was granted. App 现在可以用 `client.voice.startCall()` 发起全双工语音通话。通话不再必须绑定 Session：传入有 `generation.create` 权限的 `spaceId` 即可，除用量外不保存任何内容。可以设置语音的 `instructions` 和 `voice`（`VOICE_CALL_VOICES`）、带入 `context`，并提供在 App 内执行 `run` 的 `tools`；`call.say()` 原样念出一段文字，`call.setTools()` 在通话中替换工具。用 App token 发起的通话只能访问该 App 被授予的权限。
+- 286a1d5: Published Boards expose `boardApps`, mapping each nested `.board` card to the public ref (`username/spaceSlug/appSlug`) of the App that publishes it. 发布的画布新增 `boardApps`，把其中每张 `.board` 卡片映射到发布该画布的公开 App 的引用（`username/spaceSlug/appSlug`）。
+- 064912c: Boards gain a camera shot to direct with. With the timeline open, the animation camera's shot at the playhead is framed on the Board and the rest dimmed, and it stays on that area as you pan away. Scripts draw captions and credits as shot scenes, `scene(items, { space: "screen", shot: true })`: laid out in the animation viewport's pixels, they frame the same on every window and every camera export draws them, without `--screen`. Bare images and videos keep their place with a quiet box until they load, also zoomed out, and show a cross once loading fails; a script's temporary sprites still show nothing until they load. A lifted picture's clear pixels no longer hide the lifted pictures behind them. 画布新增可调度的镜头画面。打开时间轴时，画布上会框出播放头处动画镜头的取景范围，并压暗范围外的内容；平移视图离开时，取景框仍留在原处。脚本可以用镜头场景 `scene(items, { space: "screen", shot: true })` 绘制字幕和署名：按动画 viewport 的像素布局，在任何窗口中的位置都一致，所有跟随镜头的导出都会绘制，无需 `--screen`。无卡片的图片和视频在加载完成前会显示一个淡色占位框（缩小查看时同样如此），加载失败时显示叉号；脚本的临时贴图在加载完成前仍不显示。抬起的图片中完全透明的像素不再遮挡后面抬起的图片。
+  
+  Hosts: no action
+- fdb5969: A chat started by an Agent or an Automation becomes a Human chat once a person writes in it, and stays one: it moves to the Human list on every client and its Initiator label follows. `readSessionInitiator` returns the chat's current initiator; the new `readSessionOriginInitiator` still returns who started it, so the Agent badge stays. `cohub me sessions --initiator human` includes these chats. 由 Agent 或自动化发起的对话，在有人发言后会变为人类对话且不再变回：所有客户端都会把它移到 Human 列表，Initiator 标签也随之更新。`readSessionInitiator` 返回对话当前的发起方；新增的 `readSessionOriginInitiator` 仍返回最初的发起方，因此 Agent 标记会保留。`cohub me sessions --initiator human` 也会包含这些对话。
+  
+  Hosts: no action
+- feab2b8: Allow for this chat on a local Claude Code card now keeps the rule Claude Code suggests, such as `Bash(npm run *)`, an added directory or file edits, instead of only the exact command, so the chat stops asking for each similar command. The card lists what it keeps (`remembers` on approval cards), a running Claude Code process applies it at once, and a new one starts with it. With a Gateway that cannot show `remembers`, only the exact command or file is kept, as before. 本地 Claude Code 审批卡片上的“本对话内都允许”现在会记住 Claude Code 建议的规则（如 `Bash(npm run *)`、新增目录或文件修改），而不只是这一条命令，同一对话里同类命令不再反复询问。卡片会列出将记住的范围（审批卡片新增 `remembers`），正在运行的 Claude Code 进程立即生效，新启动的进程也会带上这些规则。Gateway 无法显示 `remembers` 时，仍只记住这一条命令或文件。
+- 9e376f9: `client.generations.estimate()` and `cohub generate --estimate` price a generation before it runs, after discounts and remaining quota, without uploading inputs. 新增 `client.generations.estimate()` 和 `cohub generate --estimate`，在生成前预估费用（已计入折扣和剩余额度），不会上传输入文件。
+- 9df0124: Local Harnesses can ask: Claude Code's `AskUserQuestion`, Codex's `request_user_input` and `cohub ask` in a local Turn put their questions to the person who sent it, on the same card as approvals, and wait for the answer. Choice questions can describe their options and take several picks. 本地 Harness 现在可以提问：Claude Code 的 `AskUserQuestion`、Codex 的 `request_user_input` 以及本地 Turn 中的 `cohub ask` 会向发送该 Turn 的人提问，与审批共用卡片，并原地等待回答。选择题可以为选项附说明，也可以多选。
+- 2817ea1: `cohub spaces env ls | set <name> | rm <name>` manages Space env vars. `set` reads the value from stdin, a hidden prompt, or `--from-file`, so long multi-line values such as a kubeconfig never land in shell history; `ls` shows names, kinds and sizes, never values. An env is a secret, hidden from the output of commands the Agent runs, or plain: new ones are secrets unless set with `--plain`, existing ones are plain until `cohub spaces env mark <name> secret`. The SDK takes `secret` on `env.create` and `env.update`. 新增 `cohub spaces env ls | set <name> | rm <name>` 管理 Space 环境变量。`set` 从 stdin、隐藏输入提示或 `--from-file` 读取值，kubeconfig 这类多行长值不会进入 shell 历史；`ls` 只显示名称、类型和大小，不显示值。环境变量分为密钥和普通变量，密钥会在 Agent 所运行命令的输出中隐藏：新增的默认是密钥，可用 `--plain` 设为普通变量；已有的都是普通变量，可用 `cohub spaces env mark <name> secret` 改为密钥。SDK 的 `env.create` 和 `env.update` 支持 `secret`。
+
+### Patch Changes
+
+- bbd1713: Gifts and Space wallet transfers now accept subscription credits as well as purchased credits; `cohub gifts` and `cohub spaces wallet transfer` describe the allowance as paid balance. 礼物和 Space 钱包划转现在也可以使用订阅获得的积分；`cohub gifts` 和 `cohub spaces wallet transfer` 中的额度改称"付费余额"。
+
+## 13.51.0
+
+### Minor Changes
+
+- bb68564: An agent's `cohub ask` now pauses its Turn at that command: the CLI prints `Waiting for an answer (ask <id>).` and exits 75, and the Turn resumes there with the answer as the command's output, or says the question was dismissed, expired, or replaced by a new message. Commands after it in the same batch run only if the person answered; in a background command it waits for the answer instead. Asks have no deadline unless one is set (up to 30 days), carry `cancelReason` and `subject`, and `getAsk` no longer takes `claim`; `formatAskAnswerText`, `readAskAnswerRecord`, `ASK_DEFAULT_TTL_MS` and `ASK_WAIT_MAX_MS` are removed. A Space `generation.submit` hook can block a generation or ask first; `cohub generate` pauses the agent's Turn the same way, or outside a Turn waits for the answer and submits again, and reuses its upload of an unchanged local input. `cohub spaces sessions turns wait` and session status report a Turn waiting for an answer. 智能体的 `cohub ask` 现在会让本轮在该命令处暂停：CLI 输出 `Waiting for an answer (ask <id>).` 并以 75 退出，回答后本轮从此处继续，命令输出末尾是对方的回答，或说明问题被关闭、超时或对方改发了新消息；同一批中其后的命令只在得到回答时执行；在后台命令中则原地等待回答。Ask 默认不过期（可设，最长 30 天），新增 `cancelReason` 和 `subject`，`getAsk` 不再接受 `claim`；移除 `formatAskAnswerText`、`readAskAnswerRecord`、`ASK_DEFAULT_TTL_MS` 和 `ASK_WAIT_MAX_MS`。空间的 `generation.submit` hook 可以拦截生成或先询问；`cohub generate` 同样会暂停智能体的本轮，在本轮之外则等待回答后自动重新提交，并对未改动的本地输入复用已上传的文件。`cohub spaces sessions turns wait` 和会话状态会显示正在等待回答的轮次。
+- 7b8824f: `connections.authorize({ mobile: true })` starts a Discord authorization whose consent returns to Discord's mobile app (`discord-<client id>:/authorize/callback`, for the Discord Social SDK); `connections.grant(id, code)` completes it with the code the app received. `connections.authorize({ mobile: true })` 发起一次由 Discord 移动端 App 回跳的授权（`discord-<client id>:/authorize/callback`，供 Discord Social SDK 使用）；`connections.grant(id, code)` 用 App 收到的 code 完成授权。
+
+### Patch Changes
+
+- b66a186: The debugger's `captureRequestBody` and `captureResponseBody` options now also cover WebSocket and EventSource message payloads, so a metadata-only debugger no longer records every streamed message. 调试器的 `captureRequestBody` 与 `captureResponseBody` 现在也控制 WebSocket 和 EventSource 消息内容，只记录元信息时不再逐条记录流式消息。
+
+## 13.50.0
+
+### Minor Changes
+
+- d5acdc2: Discord channels can declare their own slash commands in `config.commands`, with options, choices, attachments, `ephemeral` answers and `adminOnly` defaults. Each use reaches the Space's hooks as a `command` connection event, answered with the new `reply_command` and `reply_command_file` actions; `download_attachment` also takes a command's attachment `url`. Connection events carry `actor.role`, and the SDK exports `DiscordCommand` types. Discord 渠道可以在 `config.commands` 中声明自己的斜杠命令，支持参数、可选值、附件、仅本人可见的回复和默认仅管理员可用；每次使用会以 `command` 渠道事件交给 Space 的 Hook，用新的 `reply_command`、`reply_command_file` 动作回复，`download_attachment` 也能按 `url` 下载命令附件。渠道事件新增 `actor.role`，SDK 导出 `DiscordCommand` 类型。
+- d7e05ea: `prepareImage` from `@neta-art/cohub/media` turns a browser image a model may reject, such as a BMP, or one larger than a chat needs, into an upright WebP (JPEG where WebP encoding is missing) of at most 1984 px; SVG and images the browser cannot decode come back as `unsupported` for upload as files, and `isPreparableImageFile` checks a file before reading it. `cohub spaces prompt --image` accepts BMP, TIFF and AVIF and uploads each image in the type it was converted to. `@neta-art/cohub/media` 新增 `prepareImage`：在浏览器中把模型可能拒收的图片（如 BMP）或超出聊天所需尺寸的图片转为方向正确、最长边不超过 1984 px 的 WebP（不支持 WebP 编码时用 JPEG）；SVG 和浏览器无法解码的图片返回 `unsupported`，交给调用方按普通文件上传；`isPreparableImageFile` 可在读取前判断文件。`cohub spaces prompt --image` 支持 BMP、TIFF 和 AVIF，并按转换后的实际类型上传。
+
+### Patch Changes
+
+- 3bf6ff9: `estimateColdResend` uses the model's long prompt cache lifetime when the cached chat Turn requested `cacheControl.ttl: "1h"`, and returns `null` when that lifetime is unknown. Turn index items carry `cacheTtl: "1h"` for such Turns. `estimateColdResend` 在缓存所在的 chat Turn 请求了 `cacheControl.ttl: "1h"` 时改用模型的长缓存时长，时长未知则返回 `null`；这类 Turn 的索引项带 `cacheTtl: "1h"`。
+
+## 13.49.0
+
+### Minor Changes
+
+- 18d8f67: The host bridge adds `app.update`: a native app that updates itself reports `{ current, ready }` through `app.update.status` and `app.update.changed`, and installs the ready version on `app.update.apply`. 宿主桥新增 `app.update`：能自我更新的原生应用通过 `app.update.status` 与 `app.update.changed` 报告 `{ current, ready }`，并在 `app.update.apply` 时安装已就绪的版本。
+- 322af0b: Realtime reconnects no longer wait on `navigator.onLine`, which can stay `false` on a working network; an `online` event still retries at once. `resumeRealtime({ redial: true })` also replaces a connection attempt still dialing after the probe window, and the host bridge adds the `network.changed` event so a native app can ask the page to recheck after the system network changes. 实时连接重连不再等待 `navigator.onLine`（网络可用时它也可能一直为 `false`），`online` 事件仍会立即重试；`resumeRealtime({ redial: true })` 会替换超过探测时间仍未连上的连接尝试；宿主桥新增 `network.changed` 事件，原生应用可在系统网络变化后让页面重新检查连接。
+
+### Patch Changes
+
+- c1229fd: Board pictures stay sharp when zoomed in: they map texel for pixel, load their source once shown at natural size or larger, show hard pixels past 2× magnification, and render at full density in a 2560×1440 window at 2x (`BoardDeviceBudget.canvasPixels`).
+- 894f35d: Add `scrub`, `release` and `previous` to the Board playback transport. Scrubbing previews frames locally and sends one command on release, so dragging a playing timeline follows the pointer instead of jumping back.
+- 202ae6b: The desktop app puts its bundled `cohub` in the terminal on its own when the terminal has none, without replacing another `cohub` or asking for administrator rights. `cli.about` and `cohub version --json` report `pathKnown`, false when the terminal's PATH could not be read. 桌面应用在终端里还没有 `cohub` 时会自动接入自带的版本，不会覆盖已有的 `cohub`，也不会要求管理员权限。`cli.about` 和 `cohub version --json` 新增 `pathKnown`，读不到终端的 PATH 时为 false。
+- af2da28: Soften the Riot Board theme's label text to match the web theme's calmer body text.
+- 95b91ee: A reply's stats now include the media it generated, through `cohub generate`, a tool or read-aloud: per model with category, request count and cost, failures, and the time spent waiting on them. Model cost stays separate. Session stats count read-aloud and add `generationFailures`; `cohub spaces sessions stats` shows media generations and failures. A terminal Pi or shared Codex now links its generations to the current Turn. 回复的统计现在包含它发起的多模态生成：按模型与类型列出请求数和费用、失败数，以及等待生成的时间；模型费用仍单独显示。
+
+## 13.48.0
+
+### Minor Changes
+
+- e69e822: Remove the `neta-studio` built-in theme. `BOARD_THEME_IDS` and `BoardThemeId` no longer include it, and `cohub boards export --theme neta-studio` is rejected; use `dark` or `neta-pixel-dark` instead.
+- 270393b: Ask a person in a chat. `session.ask({ state, questions })` takes the same input as a decision model; the person answers in Cohub on any device, picking an option or in their own words. An agent's question doesn't block its Turn: the answer arrives as a follow-up message. `asks()`, `getAsk()`, `answerAsk()` and `cancelAsk()` complete the set, and the CLI adds `cohub ask` with `ls`, `get`, `answer`, `retry` and `cancel`. Each Ask reports `continuation: { kind, status }`; an answer that could not continue (`blocked` or `failed`) stays open for the person to retry or drop. A `session.prompt.submit` hook can ask before a message is sent: the prompt is held and `prompt()` resolves `{ mode: "held", ask }`. Session records replace `pendingApproval` with `awaitingInput: { approval, asks }`.
+  
+  `cohub spaces sessions approvals ls|decide` decide a local Harness's approvals from the CLI.
+  
+  Breaking: `client.desktop.open(command, options)` and `client.desktop.get(id, { wait })` replace `create()`, `run()` and `wait()`. `cohub desktop open --reply` returns at once and delivers the outcome to the chat; `cohub desktop get` reads a command. The hidden `cohub ui` command, the `work://` scheme and the `preview.show` command shape are removed.
+- 78c7af3: Voice calls report agent tasks they start through `onAgent(turnId, status)`.
+
+### Patch Changes
+
+- 1ec9680: Clicking a locked Board item now selects it so it can be unlocked; dragging across it still draws a selection box and never moves it.
+
+## 13.47.0
+
+### Minor Changes
+
+- 63d9b7d: Add `connections.repositoryAccess(id)`: whether a GitHub connection's installation covers all or only selected repositories, how many the user can reach, and where to change it on GitHub.
+- 0bc316e: Add the Riot theme to built-in Board rendering and exports.
+- 8a38a99: Add `voice.startCall({ spaceId, sessionId, ... })`: a full-duplex voice call in a Session with live captions, barge-in and mute. Each finished round is recorded as a `voice` Turn of the Session.
+
+### Patch Changes
+
+- 3eefd26: Expose `readVersion` and `urlExpiresAt` on streamed Local Space files so previews can keep playing across filesystem resyncs without reusing expired URLs.
+
+## 13.46.0
+
+### Minor Changes
+
+- df5050c: Channel prompt hooks receive typed sender and chat context and can customize turn settings. `cohub spaces channels run` accepts a connection ID without first listing channels.
+- 06ea600: `connections.appScopes(id)` returns the scopes a connection's app has turned on, or null when its service does not say.
+- 36c88fc: DingTalk Bot connector (`dingtalk_bot`): connect an internal app's robot with its Client ID and Client Secret, add it to a Space as a channel over DingTalk's Stream mode, and run its actions (`send_message`, `send_file`, `recall_message`, `download_file`).
+- 4bb15ac: Generation task views now include 3D models: `GenerationOutputType` gains `"3d"`. Each model appears once, in its best viewable format (GLB, then glTF, then STL), with the provider thumbnail as `previewUrl`. Its other formats, texture maps and thumbnails are no longer separate outputs.
+- 36c88fc: Connect a GitHub App installation to work with issues, pull requests, reviews, CI and releases. Bind repositories to a Space with `cohub spaces channels bind github --repo owner/project` to receive hook events without opening Chats.
+- 2ff5f78: Connect Google accounts to work with Drive, Docs, Sheets, Calendar and Gmail. Choose access per service using `cohub connections connect google --access docs:read sheets:write` or Library → Connections.
+- 9b700d7: Session turn pages carry the caller's `access` to that session, share overrides included. Shared Chats grant only `guest` or `null`, so `sessionAccess.set` and `cohub spaces sessions access set --anonymous` accept only those.
+- 36c88fc: Slack connector (`slack_bot`): install Cohub's Slack app in a workspace, add it to a Space as a channel that answers in threads, hear its events in hooks, and run its actions (`send_message`, `update_message`, `delete_message`, `add_reaction`, `remove_reaction`, `list_messages`, `get_thread`, `list_channels`, `get_user`, `send_file`, `download_file`).
+- 36c88fc: Telegram Bot connector (`telegram_bot`): connect a bot with its BotFather token, add it to a Space as a channel, and run its actions (`send_message`, `edit_message`, `delete_message`, `set_reaction`, `pin_message`, `get_chat`, `get_chat_member`, `send_file`, `download_file`).
+
+## 13.45.0
+
+### Minor Changes
+
+- 034fee8: Connectors describe their scopes as capabilities with read and write levels (`Connector.capabilities`, `capabilityAccess`, `scopesForAccess`, `feishuScopeImport`). `cohub connections connect --access docs:write calendar:read` grants by capability, and connecting Feishu stops before the consent page when the app has not turned a requested scope on (`connection_scopes_not_enabled`). Connecting again now keeps what was granted without adding the connector's defaults, and an explicit empty `scopes` asks for the required scopes only.
+
+### Patch Changes
+
+- ebf50af: Display connections notice a dead link: a session whose pings go unanswered twice in a row (10 s), or whose control channel drops without a reason, closes with `lost`, so viewers can reconnect.
+- 9220c53: Stream remote Local Space media and large downloads through versioned file URLs. Fall back to the download endpoint when a file exceeds the inline read limit.
+- 244dfbe: Recover realtime subscriptions after stalled WebSockets and transient authentication failures. Call `client.resumeRealtime()` when the app returns to the foreground to probe the connection or skip reconnect backoff.
+
+## 13.44.0
+
+### Minor Changes
+
+- 6e6dacb: Run one generation request as several independent tasks: `cohub generate --count <n>`, and `count` on `generations.create` and create-mode prompts.
+
+## 13.43.1
+
+### Patch Changes
+
+- 8cd8b62: Gift card links now use `/gifts/<id>#<code>`. `cohub gifts claim` accepts both the new links and earlier `/gift/<id>#<code>` links, which keep working on the web.
+
+## 13.43.0
+
+### Minor Changes
+
+- a8b5ca2: Connections hear more than messages and move files. Space hooks can listen for `connection.event` (reactions, button and card presses, bots and members joining or leaving, direct chats opened, and subscribed Feishu documents, Bases and calendars changing), filtered by `on.types`. `Connector.events` now lists `{ type, description, scopes }` instead of hook event names, and `ConnectionActivity.received` says when each type was last heard. Actions can take a file (`run(id, action, input, { file })`, CLI `--file`) or return one (`download(id, action, input)`, CLI `--output`), on connections and on Space channels alike. Feishu gains search, document writing, Base record writes, sheets, drive, wiki and calendar actions as the user, and message editing, recall, reactions, members and file send/download as the bot; Discord Bot gains message history, channels, reactions, edits, threads and file send/download.
+- 0eb0bfe: Pin chats to the top of Chats. The SDK adds `user.pins` (`listSessions`, `setSession`, `reorderSessions`) and `user.labels.reorderResources`; the CLI adds `cohub spaces sessions pin|unpin <ids...>` and `cohub me sessions --pinned`.
+- cb47991: Voice input starts faster. `VoiceInputClient` keeps one authenticated connection across sessions, with a heartbeat that drops dead connections, and `prepare()` connects ahead of time. `start(callbacks)` takes callbacks for that session (`cancel()` the running session before starting another; after `stop()` a new session starts at once while the previous one finishes), and the new `onListening` fires as soon as the microphone is live, while the speech session is still opening. Audio spoken before the service is ready, including after an early `stop()`, is no longer dropped. Each session is tagged with its own `requestId`, so late events from an ended session are ignored. `onLevel` reports the input level.
+
+### Patch Changes
+
+- 14b1a2b: Export the generation task view helpers from `@neta-art/cohub/generation-task`, so consumers can project task runs without loading the full client.
+- c73eca2: Space results from `search.query` now carry the viewer's `isPinned` and `isArchived` flags.
+
+## 13.42.0
+
+### Minor Changes
+
+- de1b915: Connections can be named, say where they are used, and be connected again for more scopes. A connection has `name` (`connections.update(id, { name })`, `cohub connections rename <connection> [name]`; `connectionTitle()` picks it over the account's `label`), `channels` (the Spaces that use it) and `health`. `connections.remove(id, { unbindChannels: true })` and `cohub connections rm <connection> --unbind` also take it out of those Spaces; `connections.removeChannel(id, spaceId)` and `cohub connections unbind <connection> <space>` take it out of one, as its owner. Connecting again with `connection` asks for the granted and default scopes plus any requested, and fails with `connection_account_mismatch` when the sign-in is another account. `connections.chats(id)` and `cohub connections chats` list the chats a bot heard from or is in, with the Space whose channel lists each by id; `connections.activity(id)` and `cohub connections activity` show its listener's history and recent Chats. Spaces emit `space.channels.changed` (`space.events.on("channels.changed")`) and owners receive `connections.health.changed`. Discord Bot connections record `applicationId` and `messageContent` in `settings`.
+- e20113d: Add gifts: give purchased balance as a shareable gift card link or straight to another user. The SDK adds `gifts` (`catalog`, `list`, `create`, `get`, `claim`, `reclaim`) and a `gift` notification kind; the CLI adds `cohub gifts tiers|send|ls|claim|reclaim`.
+- 92bf7f0: Remove the Work-era aliases and other deprecated SDK surfaces. Migrate:
+  
+  - `Work*` / `UiCommand*` / `RealtimeWork*` types and `WorkCommerceApi`, `WorkRealtimeApi`, `WorkRoom`, `WorkSurfaceApi`, `UiCommandsApi` → their `App*` / `Desktop*` names
+  - `createWorkRuntime`, `createWorkBridgeCore`, `parseWorkRef`, `formatWorkRef`, `isWorkId`, `WorkRefParseError` → `createAppRuntime`, `createAppBridgeCore`, `parseAppRef`, `formatAppRef`, `isAppId`, `AppRefParseError`
+  - `client.works`, `client.workCommerce`, `client.ui` → `client.apps`, `client.appCommerce`, `client.desktop`; the `work` client option → `app`
+  - `spaces.list(fetch)` → `spaces.list({}, fetch)`; `search.overview({ recentSpaceIds })` → `recentSpaces`
+  - `board.updateAwareness(seq, update)` → `updateAwareness(update)`; `stage.scriptCamera` → `stage.cameraDirected`
+  - `createAppBridgeCore({ isBackground })` → `authorizationContext: { surface: "background" }`; `CompletionThinkingLevel` → `ModelThinkingLevel`
+
+## 13.41.0
+
+### Minor Changes
+
+- 8801598: Connections: Discord Bot (`discord_bot`, from its bot token), QQ Bot (`qq_bot`, from its App ID and secret) and WeChat (`wechat`) connectors. WeChat connects by scanning a code: connectors with `connect: "qr"` start with `authorize`, whose `url` is the service's scan page, and whoever started it follows `getAuthorization` to the connection; the state `code_required` asks for the code shown on the phone, sent with `submitAuthorizationCode`. Each connector's `channel` names the messaging platform a Space can listen on with it. `cohub connections connect wechat` prints the link, waits for the scan and prompts for the code.
+- 117742c: Connection messages and channel actions. Every message a Space's channel admits is a Space hook event, `connection.message` (`on.connections`, `on.chats`; `COHUB_HOOK_CONNECTION_ID`, `COHUB_HOOK_CONNECTION_MESSAGE`), and each connector's `events` names the events its connections raise. A Space channel has `actions`: the connector actions the Space's hooks, scheduled prompts and agents may run on the bot, as its owner, with `client.space(id).channels.run(connectionId, action, input)` or `cohub spaces channels run <connection> <action> --input '<json>'`. Only the connection's owner sets them (`update(connectionId, { actions })`, `cohub spaces channels set <connection> --action <name...>` or `--no-actions`); none are allowed by default. What a hook runs for `connection.message` cannot use the owner's connections directly. Discord Bot gains `send_message`. Channel config `inbound.chat: false` keeps messages out of Chats for a Space that only handles them in hooks.
+- 668d56a: **Breaking:** channels are now connections. A Space listens on a messaging account the user connected (`discord_bot`, `feishu_bot`, `qq_bot`, `wechat`), so the separate channel accounts are gone: `client.channels`, the `Channel` and `SpaceChannelBindingRecord` types and the `cohub channels` command are removed. Connect the account once under Connections, then add it to a Space.
+  
+  `client.space(id).channels` is keyed by connection: `list()` returns `SpaceChannel[]` (the connection, its health, `scope` and `config`), and `bind(connectionId, input?)`, `update(connectionId, input)` and `unbind(connectionId)` take `{ config?, scope? }`. `scope` lists the chats, servers or threads this Space answers; without it the Space answers every chat no other Space names. `spaces.create({ channelBindings })` takes `{ connectionId, config?, scope? }`. Only the connection's owner can add it to a Space, a bot account can be listened on by one Cohub account, and a connection a Space still uses cannot be disconnected (`connection_in_use`).
+  
+  CLI: `cohub spaces channels ls | bind <connection> | set <connection> | unbind <connection>` with `--chat <id...>`, `--all-chats` and `--config <json>`.
+  
+  Refused channel requests carry a `code` from `SPACE_CHANNEL_ERROR_CODES` (`channel_not_owner`, `channel_reconnect_required`, `channel_bot_taken`, `channel_already_bound`, `channel_every_chat_taken`, `channel_chat_taken` with the `chat` it names, `channel_not_bound`, `channel_input_invalid`).
+
+## 13.40.0
+
+### Minor Changes
+
+- 977a762: Add prompt cache controls named after the provider APIs: completions accept `promptCacheKey`, `cacheControl` (on the request and on up to 2 messages) and system messages with `clearAt: "next_user_message"`; chat prompts accept `systemMessage` and `cacheControl`. The CLI adds `--prompt-cache-key` and `--cache-ttl` to `completion`, and `--system-message` and `--cache-ttl` to `prompt --chat`.
+- 7cfca56: Connections: `client.connections` lists the third-party accounts a user connected and the connectors they can connect, starts an authorization (`authorize`, returning the service's consent URL) and finishes it as the signed-in user (`complete`), runs connector actions (`run`) and disconnects (`remove`); realtime delivers `connections.changed`. Connectors: Discord (`get_me`, `list_guilds`, `get_guild_member`); Feishu/Lark as the user, through the user's own app (`read_document`, `list_document_blocks`, `list_base_tables`, `list_base_fields`, `search_base_records`, which take links); and a Feishu/Lark bot from the app's credentials (`send_message`, `reply_message`, `list_chats`, `get_chat`, `list_messages`). Each connector lists its `fields`; `connect: "credentials"` connectors are created with `create`, and `authorize` takes `fields`, or `connection` to reuse a connection's. Connections renew in the background, so idle ones stay connected. `cohub connections` (`ls`, `connect`, `actions`, `run`, `rm`) does the same from a terminal, so agents can act with the user's connected accounts.
+
+## 13.39.0
+
+### Minor Changes
+
+- ceac536: `client.auth.authorize()` accepts `target: { kind: "viewer-home" }`: one consent grants the App the viewer's own Home Space, with no picker and no `user.space.list` round trip. The host finds the Home (creating it first if the viewer has none), reports its `spaceId` only in a granted result, renews a live grant silently, and never falls back to another Space — when the Home cannot be made the result is `{ status: "denied", code: "home_unavailable" }`; a transient failure rejects and can be retried.
+- d072b54: Local harness Turns now record their model requests: each call's start, end, time to first token, model and, where the harness reports it per call, token usage. Session statistics show model time for Turns that Cohub runs in Claude Code, WorkBuddy, Codex, Pi, Cursor and Antigravity, and for Claude Code, WorkBuddy, Codex and Pi Turns synced from their session files, instead of counting it all as other time. A request starts when the harness begins waiting on the model, so prompt processing counts as model time. Turns without request timing, such as earlier Turns, show their time as "Model + other". Local Pi Turns also record tool time. `cohub spaces sessions stats` lists tool time and that combined time. The SDK exports `RequestMetric` and `TURN_MAX_REQUESTS`, and `turn.end` events and native Turn completions carry `requests`.
+- 0fc7d18: Space hooks can now run before a prompt is sent: a `session.prompt.submit` hook reads the prompt as JSON on stdin and may rewrite its content, switch its model or thinking level, or block it with exit code 2. The SDK exports `readTurnHooksMeta` and the prompt hook types; a blocked prompt returns `422` with code `prompt_blocked`. The CLI prints one `hooks` line after sending when a hook changed, blocked or failed the prompt, `cohub spaces sessions turns get` shows the prompt as written (`--sent` for what was sent), and session stats include hook runs, time, failures and blocked prompts.
+- 49ed784: Referral rewards now go to accounts that have never paid, new or existing, when their first payment is at least `reward.minFirstPaymentUsd` ($10). In-app purchases count at the product's USD price, whatever the store's currency. A first payment below the minimum settles the referral as `ineligible`, and claiming with an account that has already paid returns `409` with status `already_paid`.
+- 6c8037f: Chats can switch any message to chat mode: the Turn runs the model on Cohub without tools, under the Chat's own system prompt instead of the Agent's, and the next message can switch back. `prompt` takes `mode: "chat"` with `systemPrompt` (`{ path }` of a Space text file, read once when the prompt is accepted, or `{ text, filename? }`), `temperature` and `maxTokens`, and answers with `systemPromptTurnId`. A system prompt is its own Turn (`executionKind: "system_prompt"`) written just before the message and stays in effect until the next one; Turn index items report it as `systemPrompt`. The SDK exports `SystemPrompt`, `SystemPromptInput` and `projectionContextMessage`. `cohub prompt` adds `--chat`, `--system-prompt <path>`, `--temperature` and `--max-tokens`, and turn tables label system prompt Turns.
+- a2a538a: `space.files.get(path)` reads a file in one call: it returns a `SpaceFile` with `text()`, `json()` and `bytes()`, or `null` when nothing is at `path`. It waits while the file is prepared for delivery (`timeoutMs`, default 15 s), fetches CDN-delivered bytes without credentials, and decodes base64 for you; a symlink in a cloud Space throws `symlink_not_supported` (a local Runtime follows it) and a file still not ready throws `file_preparing`, never `null`. Concurrent calls share batched requests. `checkpoints(id).files.get(path)` reads saved files the same way.
+  
+  `space.files.stat(path)` describes an entry without reading it (`SpaceFsEntry | null`), served by the new `GET /api/spaces/:id/fs/stat`. `GET /fs/file` accepts `waitMs` (up to 20 s) to hold a read while the file is prepared; the SDK sends it when it retries.
+  
+  `readBoardId(files, path)` and `symlinkOf(error)` are exported: a symlink error carries the link, so viewers can show where it points. `files.read()`, `checkpoints(id).files.read()`, `files.readMany()` and per-call `fetch` arguments on file reads are deprecated; `read()` keeps working for existing apps.
+  `cohub spaces files cat --json` and `cohub spaces checkpoints show --json` print `{ path, name, size, mimeType, mtimeMs, url, content }`: `content` is a text file's content up to 10 MB, also when it is served from the CDN, and `null` otherwise; `cat` writes the bytes of any file. `checkpoints show` writes the file's exact bytes like `cat`, and refuses binary content on a terminal.
+  
+  Hosts: no action.
+
 ## 13.38.0
 
 ### Minor Changes

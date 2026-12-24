@@ -4,16 +4,18 @@ import { releaseCancelledGeneration } from "../../generation-billing.js";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { Hono, type Context } from "hono";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { isModelThinkingLevel, MODEL_THINKING_LEVELS, harnessSchema, isLocalHarness, isSessionTurnReplyMode, type ApprovalMode, type HarnessKind } from "@cohub/protocol";
-import { normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
+import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, isPromptCacheControl, parseChatSystemMessage, type ApprovalMode, type HarnessKind, type SystemPrompt } from "@cohub/protocol";
+import { GENERATION_COUNT_MAX, normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
+import { generationCountSchema } from "../../generations/schema.js";
 import * as cronParser from "cron-parser";
 import { rotateQueuedTurnSequences } from "../../queued-steer.js";
 import { db } from "../../db/index.js";
 import { spaceSessions, sessionTurns } from "@cohub/db";
 import { eq, and, inArray, desc, sql } from "drizzle-orm";
 import { hostPromptImages } from "../../session-images.js";
-import { useAuth, getAppSessionAppId, getAppSessionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { useAuth, getAppSessionAppId, getAppSessionPrincipal, getExecutionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { createGenerationSessionExecution, GenerationSessionExecutionError } from "../../generation-session-execution.js";
+import { GenerationGateError } from "../../generations/gate.js";
 import {
   createInitialSpaceSession,
   getSpaceById,
@@ -24,12 +26,13 @@ import { createCronJob, enqueueTask } from "../../tasks.js";
 import { notifyCronJobListChanged } from "../../user-lists.js";
 import { normalizeContentBlocks } from "@cohub/core/content/normalize";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
-import { hasPermission } from "../../permissions.js";
+import { hasPermission, resolveFileViewVisibility } from "../../permissions.js";
 import type { AuthUser } from "../../lib/middleware.js";
 import { submitSessionPrompt } from "../../session-prompts.js";
 import { recordSessionNote } from "../../session-notes.js";
 import { onTurnSettled } from "../../turn-settled.js";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
+import type { HeldPromptResponse } from "@cohub/protocol";
+import { generationTurnTaskIds, HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, PromptHeldError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
 import { delegatedPromptAuthFromAppSession, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
 import { buildSessionTurnResponse } from "../../session-turn-response.js";
 import { getSessionTurnById, hydrateTurnAuthorProfiles } from "../../session-turns.js";
@@ -41,6 +44,8 @@ import { getRequestSource, resolveSessionSourceFromRequest } from "../../lib/req
 import { resolvePromptModelCredential } from "../../llm/models.js";
 import { applySessionLabels, resolveLabelRefIds } from "./session-labels.js";
 import { getRequestAttribution } from "../../lib/request-attribution.js";
+import { RequestError, requestErrorFrom } from "../../lib/request-error.js";
+import { loadSpaceSystemPrompt } from "../../llm/system-prompt.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -305,12 +310,11 @@ async function cancelQueuedTurn(input: {
     }).where(eq(sessionTurns.id, input.turnId)).returning();
   });
   if (!updated) throw new Error("turn not found");
-  const generationTaskId = updated.executionKind === "direct_generation" ? readMetaRecord(updated.meta).generationTaskId : null;
-  if (typeof generationTaskId === "string") {
+  if (updated.executionKind === "direct_generation") {
     // The worker refuses cancelled turns that hold a reserve or drew quota, so both are freed without waiting for the queue.
-    await releaseCancelledGeneration(generationTaskId).catch((error) => {
-      logger.warn("[Billing] failed to release cancelled generation billing", { taskRunId: generationTaskId, error });
-    });
+    await Promise.all(generationTurnTaskIds(updated.meta).map((taskRunId) => releaseCancelledGeneration(taskRunId).catch((error) => {
+      logger.warn("[Billing] failed to release cancelled generation billing", { taskRunId, error });
+    })));
   }
   const turn = await getSessionTurnById(input.sessionId, input.turnId);
   if (!turn) throw new Error("turn not found");
@@ -319,13 +323,19 @@ async function cancelQueuedTurn(input: {
 }
 
 type SpacePromptInput = {
-  mode?: "agent" | "create" | "note";
+  mode?: "agent" | "create" | "note" | "chat";
+  systemPrompt?: unknown;
+  systemMessage?: unknown;
+  temperature?: number | null;
+  maxTokens?: number | null;
+  cacheControl?: unknown;
   reply?: unknown;
   generation?: {
     model?: string | null;
     content?: GenerationContentBlock[];
     parameters?: Record<string, unknown>;
     meta?: Record<string, unknown>;
+    count?: unknown;
   } | null;
   sessionId?: string | null;
   title?: string | null;
@@ -349,6 +359,23 @@ type SpacePromptInput = {
   labelRefs?: unknown;
   env?: unknown;
 };
+async function resolveSystemPromptInput(user: AuthUser, spaceId: string, value: unknown): Promise<SystemPrompt | undefined> {
+  if (value === undefined) return undefined;
+  const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  let prompt: SystemPrompt | null = null;
+  if (typeof input.path === "string" && input.path.trim()) {
+    const visibility = await resolveFileViewVisibility(user, spaceId);
+    if (!visibility) throw new RequestError(403, "system_prompt_forbidden", "You cannot read files in this Space; pass the System prompt as text instead.");
+    const { path, text } = await loadSpaceSystemPrompt(spaceId, input.path, visibility);
+    prompt = { text, filename: path };
+  } else if (typeof input.text === "string") {
+    prompt = { text: input.text, filename: typeof input.filename === "string" ? input.filename.trim() || null : null };
+  }
+  if (!prompt) throw new RequestError(400, "system_prompt_invalid", "systemPrompt must be { path } or { text, filename? }");
+  if (!prompt.text.trim()) throw new RequestError(400, "system_prompt_empty", "The System prompt is empty");
+  return prompt;
+}
+
 const hasExplicitTimezone = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.trim());
 
 function validatePromptContentBlocks(content: unknown): content is ContentBlock[] {
@@ -416,6 +443,9 @@ const validateRepeatSchedule = (input: { cronExpression: string; timezone: strin
 router.post("/:id/prompt", async (c) => {
   const user = useAuth(c);
   if (user instanceof Response) return user;
+  if (getExecutionPrincipal(c)?.source === PROMPT_HOOK_EXECUTION_SOURCE) {
+    return c.json({ code: "prompt_hook_loop", message: "Prompt hooks cannot send prompts" }, 403);
+  }
   const spaceId = c.req.param("id");
   if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
 
@@ -424,7 +454,7 @@ router.post("/:id/prompt", async (c) => {
   if (body?.compactFirst != null && typeof body.compactFirst !== "boolean") return c.json({ message: "compactFirst must be a boolean" }, 400);
   const compactFirst = body?.compactFirst === true;
   if (compactFirst && (
-    (body.mode && body.mode !== "agent")
+    (body.mode && body.mode !== "agent" && body.mode !== "chat")
     || isLocalHarness(body.harness)
     || (body.schedule?.mode ?? "immediate") !== "immediate"
     || !body.sessionId
@@ -433,9 +463,11 @@ router.post("/:id/prompt", async (c) => {
   }
   if (body?.mode === "create") {
     const generation = body.generation;
-    if (!generation?.model || !Array.isArray(generation.content) || generation.content.length === 0) {
+    if (!generation?.model || !Array.isArray(generation.content)) {
       return c.json({ message: "generation.model and generation.content are required" }, 400);
     }
+    const count = generation.count == null ? undefined : generationCountSchema.safeParse(generation.count);
+    if (count && !count.success) return c.json({ message: `generation.count must be an integer from 1 to ${GENERATION_COUNT_MAX}` }, 400);
     if (!(await hasPermission(user, "generation.create", { spaceId }))) return authzDenied(c);
     if (!(await hasPermission(user, "session.prompt.readonly", { spaceId }))) return authzDenied(c);
     if (body.sessionId) {
@@ -453,6 +485,7 @@ router.post("/:id/prompt", async (c) => {
         content: generation.content,
         parameters: generation.parameters,
         meta: generation.meta,
+        count: count?.data,
         source: resolveSessionSourceFromRequest(c, body.source),
         requestSource: getRequestSource(c),
         appId: getAppSessionAppId(c, spaceId),
@@ -463,10 +496,11 @@ router.post("/:id/prompt", async (c) => {
         getSessionTurnById(execution.sessionId, execution.turnId),
       ]);
       if (!session || !turn) return c.json({ message: "generation session projection unavailable" }, 500);
-      return c.json({ mode: "immediate", session, turn, execution: { kind: "direct_generation", taskRunId: execution.taskRunId } }, 202);
+      return c.json({ mode: "immediate", session, turn, execution: { kind: "direct_generation", taskRunId: execution.taskRunId, taskRunIds: execution.taskRunIds } }, 202);
     } catch (error) {
       if (error instanceof BillingAccessBlockedError) return billingBlockedResponse(c, error);
       if (error instanceof GenerationSessionExecutionError) return c.json({ code: error.code, message: error.message }, error.status);
+      if (error instanceof GenerationGateError) return c.json({ code: error.code, message: error.message, ...(error.ask ? { ask: error.ask } : {}) }, error.status);
       logger.error("[prompt] direct generation failed", { spaceId, userId: user.uuid, error });
       return c.json({ code: "generation_unavailable", message: "Generation is temporarily unavailable." }, 503);
     }
@@ -477,7 +511,19 @@ router.post("/:id/prompt", async (c) => {
   if (body.mode === "note") return recordNotePrompt(c, user, spaceId, { ...body, content: body.content });
   if (body.reply != null && !isSessionTurnReplyMode(body.reply)) return c.json({ message: "reply must be one of: note, prompt" }, 400);
   const reply = body.reply == null ? null : { mode: body.reply };
-  const accessMode = normalizePromptAccessMode(body.accessMode);
+  const chat = body.mode === "chat";
+  if (!chat && (body.systemPrompt !== undefined || body.systemMessage != null || body.temperature != null || body.maxTokens != null || body.cacheControl != null)) {
+    return c.json({ message: "systemPrompt, systemMessage, temperature, maxTokens and cacheControl require mode chat" }, 400);
+  }
+  const systemMessage = parseChatSystemMessage(body.systemMessage);
+  if (typeof systemMessage === "string") return c.json({ message: systemMessage }, 400);
+  if (body.cacheControl != null && !isPromptCacheControl(body.cacheControl)) {
+    return c.json({ message: "cacheControl must be { type: \"ephemeral\", ttl?: \"5m\" | \"1h\" }" }, 400);
+  }
+  if (chat && body.harness != null && body.harness !== "cohub") return c.json({ message: "chat mode runs on the cohub harness" }, 400);
+  if (body.temperature != null && !Number.isFinite(body.temperature)) return c.json({ message: "temperature must be a finite number" }, 400);
+  if (body.maxTokens != null && !(Number.isSafeInteger(body.maxTokens) && body.maxTokens > 0)) return c.json({ message: "maxTokens must be a positive integer" }, 400);
+  const accessMode = chat ? "read_only" : normalizePromptAccessMode(body.accessMode);
   if (!accessMode) return c.json({ message: "accessMode must be one of: read_only, full_access" }, 400);
   const promptIntent = normalizeSpacePromptIntent(body.intent);
   if (!promptIntent) return c.json({ message: "intent must be one of: followup, steer" }, 400);
@@ -527,7 +573,7 @@ router.post("/:id/prompt", async (c) => {
     return c.json({ message: "generationPolicy is invalid" }, 400);
   }
 
-  const harness = body.harness ?? (sessionId ? null : "cohub");
+  const harness = chat ? "cohub" : body.harness ?? (sessionId ? null : "cohub");
   const requestedModel = body.model?.trim() || null;
   const cloudModel = harness === "cohub" ? requestedModel : null;
   const requestedProvider = body.provider?.trim() || (cloudModel ? "cohub" : null);
@@ -549,6 +595,22 @@ router.post("/:id/prompt", async (c) => {
     throw error;
   }
 
+  let systemPrompt: SystemPrompt | undefined;
+  try {
+    systemPrompt = chat ? await resolveSystemPromptInput(user, spaceId, body.systemPrompt) : undefined;
+  } catch (error) {
+    if (error instanceof RequestError) return requestErrorFrom(c, error);
+    throw error;
+  }
+  const chatInput = chat ? {
+    mode: "chat" as const,
+    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(systemMessage ? { systemMessage } : {}),
+    ...(body.temperature != null ? { temperature: body.temperature } : {}),
+    ...(body.maxTokens != null ? { maxTokens: body.maxTokens } : {}),
+    ...(isPromptCacheControl(body.cacheControl) ? { cacheControl: body.cacheControl } : {}),
+  } : {};
+
   let content: ContentBlock[];
   try {
     content = await hostPromptImages(normalizeContentBlocks(body.content), { userUuid: user.uuid, spaceId, sessionId });
@@ -568,7 +630,8 @@ router.post("/:id/prompt", async (c) => {
     ...provenance,
     content,
     clientMessageId,
-    ...(generationPolicy ? { generationPolicy } : {}),
+    ...(generationPolicy && !chat ? { generationPolicy } : {}),
+    ...chatInput,
     ...(promptIntent !== "followup" ? { intent: promptIntent } : {}),
     ...(accessMode !== "full_access" ? { accessMode } : {}),
     ...(promptEnv ? { env: promptEnv } : {}),
@@ -603,7 +666,7 @@ router.post("/:id/prompt", async (c) => {
 
     try {
       await applySessionLabels({ spaceId, sessionId, labelIds: promptLabelIds, userId: user.uuid });
-      const { turnId } = await submitSessionPrompt({
+      const { turnId, systemPromptTurnId } = await submitSessionPrompt({
         spaceId,
         sessionId,
         userId: user.uuid,
@@ -622,7 +685,8 @@ router.post("/:id/prompt", async (c) => {
         compactFirst,
         approvalMode: body.approvalMode ?? null,
         serviceTier: body.serviceTier ?? null,
-        generationPolicy,
+        generationPolicy: chat ? null : generationPolicy,
+        ...chatInput,
         intent: promptIntent,
         accessMode,
         env: promptEnv,
@@ -633,7 +697,7 @@ router.post("/:id/prompt", async (c) => {
         : {});
       const response = await buildSpacePromptTurnResponse(await getSpaceSessionById(sessionId), turnId);
       if (!response) return c.json({ message: "turn not found" }, 500);
-      return c.json(response);
+      return c.json(chat ? { ...response, systemPromptTurnId: systemPromptTurnId ?? null } : response);
     } catch (error) {
       // If we created the session for this request, surface its id so clients can retry
       // without spawning another empty session.
@@ -648,6 +712,8 @@ router.post("/:id/prompt", async (c) => {
         return res;
       }
       if (error instanceof HarnessUnavailableError) return c.json({ code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 503);
+      if (error instanceof PromptBlockedError) return c.json({ ...error.toJSON(), ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 422);
+      if (error instanceof PromptHeldError) return c.json({ mode: "held", askId: error.ask.id, sessionId, ask: error.ask } satisfies HeldPromptResponse, 202);
       if (error instanceof ModelUnavailableError) {
         return c.json(
           { code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) },

@@ -3,21 +3,24 @@ import { randomUUID as defaultRandomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { readSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnRecord, type SessionTurnOrigin } from "@cohub/protocol/model";
-import { isModelThinkingLevel, USER_MENTION_URI_PREFIX } from "@cohub/protocol";
+import { readRecordedTurnInitiator, readSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnRecord, type SessionTurnOrigin } from "@cohub/protocol/model";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
+import { isModelThinkingLevel, sameSystemPrompt, SYSTEM_PROMPT_MESSAGE_KIND, systemPromptClientMessageId, systemPromptContent, systemPromptMeta, USER_MENTION_URI_PREFIX, type SystemPrompt } from "@cohub/protocol";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions, spaces } from "@cohub/db";
 import { sanitizePostgresJsonValue } from "../content/sanitize.js";
 import { nextSessionVersion, unarchiveSessionInTx } from "../labels/session-archive.js";
+import { setSessionInitiatorLabelInTx } from "../labels/session-attribution.js";
 import { resolveSessionTurnOrigin } from "./turn-origin.js";
 import { requestAgentTurnAbort, steerStopsTurnAtOnce, type AgentTurnAbortRedis } from "./turn-abort.js";
 import * as sentTurns from "./sent-turns.js";
 import { withNextSessionMessageSequence } from "./message-sequence.js";
+import { readSessionSystemPrompt } from "./system-prompt.js";
 import { extractTurnReferences } from "../references/extract.js";
 import { turnTriggerReference } from "../references/turn-trigger.js";
 import type { ReferenceInput } from "../references/types.js";
 import { normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import {
-  addSessionParticipantMeta,
+  addSessionTurnMeta,
   initializeSessionParticipantsMeta,
   normalizeSessionTitle,
   setSessionTitleMeta,
@@ -36,6 +39,12 @@ export type SkillService = {
 type DrizzleDb = PostgresJsDatabase<Record<string, unknown>>;
 
 type Transaction = Parameters<Parameters<DrizzleDb["transaction"]>[0]>[0];
+
+type RecordedTurn = {
+  kind: "note" | "voice";
+  clientMessageId: string;
+  reply?: { content: ContentBlock[]; text: string; interrupted: boolean; startedAt: Date };
+};
 
 async function nextTurnSequence(tx: Transaction, sessionId: string) {
   const [seqRow] = await tx.select({ max: sql<number>`coalesce(max(${sessionTurns.sequence}), 0)::int` }).from(sessionTurns).where(eq(sessionTurns.sessionId, sessionId));
@@ -149,6 +158,8 @@ export function createSessionServices(input: {
   promptTemplateService: PromptTemplateService;
   skillService?: SkillService;
   billingUsageGate?: BillingUsageGate;
+  promptHooks: SessionPromptDependencies["promptHooks"] | null;
+  holdPrompt?: SessionPromptDependencies["holdPrompt"];
   validateLocalHarness?: (input: SubmitSessionPromptInput) => Promise<void>;
   resolvePromptModelCredential?: SessionPromptDependencies["resolvePromptModelCredential"];
   sandboxRecovery?: {
@@ -172,6 +183,7 @@ export function createSessionServices(input: {
   onUserMentionWritten?: (turnId: string) => void;
   onSessionActivityUpdated?: (input: { sessionId: string; changed: string[] }) => void | Promise<void>;
   onSessionParticipantsUpdated?: (input: { spaceId: string; sessionId: string; userUuids: string[] }) => void | Promise<void>;
+  onSessionHumanJoined?: (input: { spaceId: string; sessionId: string; affectedLabelIds: string[] }) => void | Promise<void>;
   onSessionUnarchived?: (input: { spaceId: string; sessionId: string; labelId: string }) => void | Promise<void>;
   onUserMessageRecorded?: (input: { spaceId: string; sessionId: string; idempotencyKey: string; userId: string }) => void | Promise<void>;
 }) {
@@ -244,7 +256,9 @@ export function createSessionServices(input: {
     userContent: ContentBlock[];
     intent: SessionTurnIntent;
     meta: Record<string, unknown>;
-    noteClientMessageId?: string;
+    recorded?: RecordedTurn;
+    chat?: { systemPrompt?: SystemPrompt };
+    handedBack?: boolean;
   }) {
     const userContent = sanitizePostgresJsonValue(turnInput.userContent);
     const requestId = getRequestId();
@@ -256,27 +270,45 @@ export function createSessionServices(input: {
     const userText = deriveMessagePreviewText({ content: userContent }) || null;
     const model = typeof meta.model === "string" && meta.model.trim() ? meta.model.trim() : null;
     const provider = typeof meta.provider === "string" && meta.provider.trim() ? meta.provider.trim() : null;
-    const note = turnInput.noteClientMessageId;
-    const { row, spaceId, created, unarchivedLabelId } = await input.db.transaction(async (tx) => {
-      const [sessionRow] = await tx.select({ meta: spaceSessions.meta, spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, turnInput.sessionId)).for("update").limit(1);
+    const recorded = turnInput.recorded;
+    const reply = recorded?.reply;
+    const { row, spaceId, created, unarchivedLabelId, systemPromptRow, humanJoinedLabelIds } = await input.db.transaction(async (tx) => {
+      const [sessionRow] = await tx.select({ meta: spaceSessions.meta, source: spaceSessions.source, spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, turnInput.sessionId)).for("update").limit(1);
       if (!sessionRow) throw new Error("session not found");
       const touchedAt = new Date();
-      if (note) {
+      // One Turn per Ask, and per handed-back result: a retried or racing delivery finds the first.
+      const once = typeof meta.askId === "string" ? sql`${sessionTurns.meta}->>'askId' = ${meta.askId}`
+        : turnInput.handedBack && typeof meta.clientMessageId === "string" ? sql`${sessionTurns.meta}->>'clientMessageId' = ${meta.clientMessageId}`
+        : null;
+      if (once) {
+        const [existing] = await tx.select().from(sessionTurns).where(and(eq(sessionTurns.sessionId, turnInput.sessionId), once)).limit(1);
+        if (existing) return { row: existing, spaceId: sessionRow.spaceId, created: false, unarchivedLabelId: null, systemPromptRow: null, humanJoinedLabelIds: null };
+      }
+      if (recorded) {
         const [existing] = await tx.select().from(sessionTurns).where(and(
           eq(sessionTurns.sessionId, turnInput.sessionId),
           eq(sessionTurns.userUuid, turnInput.userUuid),
-          eq(sessionTurns.executionKind, "note"),
-          sql`${sessionTurns.meta}->>'clientMessageId' = ${note}`,
+          eq(sessionTurns.executionKind, recorded.kind),
+          sql`${sessionTurns.meta}->>'clientMessageId' = ${recorded.clientMessageId}`,
         )).limit(1);
-        if (existing) return { row: existing, spaceId: sessionRow.spaceId, created: false, unarchivedLabelId: null };
+        if (existing) return { row: existing, spaceId: sessionRow.spaceId, created: false, unarchivedLabelId: null, systemPromptRow: null, humanJoinedLabelIds: null };
       }
+      const current = turnInput.chat ? await readSessionSystemPrompt(tx, turnInput.sessionId) : null;
+      const requested = turnInput.chat?.systemPrompt;
+      const systemPromptRow = !requested || sameSystemPrompt(current, requested)
+        ? null
+        : await insertSystemPromptTurn(tx, { sessionId: turnInput.sessionId, spaceId: sessionRow.spaceId, userUuid: turnInput.userUuid, prompt: requested, at: touchedAt, clientMessageId: typeof meta.clientMessageId === "string" ? meta.clientMessageId : null });
       const sequence = await nextTurnSequence(tx, turnInput.sessionId);
       const unarchivedLabelId = await unarchiveSessionInTx(tx, { spaceId: sessionRow.spaceId, sessionId: turnInput.sessionId });
+      const sessionMeta = addSessionTurnMeta(sessionRow, { userUuid: turnInput.userUuid, initiator: readRecordedTurnInitiator(meta) }, touchedAt);
+      const humanJoinedLabelIds = sessionMeta.humanJoined
+        ? await setSessionInitiatorLabelInTx(tx, { spaceId: sessionRow.spaceId, sessionId: turnInput.sessionId, initiator: "human" })
+        : null;
       await tx.update(spaceSessions).set({
-        latestMessageText: userText,
+        latestMessageText: reply?.text || userText,
         lastMessageAt: touchedAt,
         updatedAt: nextSessionVersion(touchedAt),
-        meta: sanitizePostgresJsonValue(addSessionParticipantMeta(sessionRow.meta, turnInput.userUuid)),
+        meta: sanitizePostgresJsonValue(sessionMeta.meta),
       }).where(eq(spaceSessions.id, turnInput.sessionId));
       const [row] = await tx.insert(sessionTurns).values({
         sessionId: turnInput.sessionId,
@@ -288,25 +320,31 @@ export function createSessionServices(input: {
         intent: turnInput.intent,
         provider,
         model,
-        meta,
-        ...(note
-          ? { executionKind: "note" as const, status: "completed" as const, completedAt: touchedAt, durationMs: 0 }
+        meta: turnInput.chat ? { ...meta, systemPromptTurnId: systemPromptRow?.id ?? current?.turnId ?? null } : meta,
+        ...(recorded
+          ? {
+            executionKind: recorded.kind,
+            status: reply?.interrupted ? "interrupted" as const : "completed" as const,
+            completedAt: touchedAt,
+            durationMs: reply ? Math.max(0, touchedAt.getTime() - reply.startedAt.getTime()) : 0,
+            ...(reply ? { startedAt: reply.startedAt, assistantContent: sanitizePostgresJsonValue(reply.content), assistantText: reply.text } : {}),
+          }
           : { status: "queued" as const }),
       }).returning();
-      return { row, spaceId: sessionRow.spaceId, created: true, unarchivedLabelId };
+      return { row, spaceId: sessionRow.spaceId, created: true, unarchivedLabelId, systemPromptRow, humanJoinedLabelIds };
     });
     if (!row) throw new Error("failed to create session turn");
-    // Also on reuse: a crash between the two writes must not leave a note without its message.
-    if (note) await persistNoteMessage(row, turnInput.userUuid);
-    if (!created) return { ...row, spaceId, created };
-    if (note) {
-      await Promise.resolve(input.onUserMessageRecorded?.({ spaceId, sessionId: row.sessionId, idempotencyKey: `note:${row.id}`, userId: turnInput.userUuid }))
-        .catch((error) => logger.warn("[Session] failed to announce note", error));
+    // Also on reuse: a crash between the two writes must not leave a recorded Turn without its messages.
+    if (recorded) await persistRecordedMessages(row, recorded.kind, turnInput.userUuid);
+    if (!created) return { ...row, spaceId, created, systemPromptTurnId: null };
+    if (recorded) {
+      await Promise.resolve(input.onUserMessageRecorded?.({ spaceId, sessionId: row.sessionId, idempotencyKey: `${recorded.kind}:${row.id}`, userId: turnInput.userUuid }))
+        .catch((error) => logger.warn("[Session] failed to announce recorded message", error));
     }
     const trigger = turnTriggerReference({ ...row, spaceId });
     const references = [
       ...(trigger ? [trigger] : []),
-      ...(note ? extractTurnReferences({ spaceId, sessionId: row.sessionId, turnId: row.id, userContent: row.userContent, userText: row.userText }) : []),
+      ...(recorded ? extractTurnReferences({ spaceId, sessionId: row.sessionId, turnId: row.id, userContent: row.userContent, userText: row.userText }) : []),
     ];
     if (input.onUserMentionWritten && row.userContent.some((block) => block.type === "text" && block.text.includes(USER_MENTION_URI_PREFIX))) {
       input.onUserMentionWritten(row.id);
@@ -318,8 +356,10 @@ export function createSessionServices(input: {
         logger.warn("[Session] failed to index turn references", error);
       }
     }
-    await Promise.resolve(input.onSessionTurnCreated?.({ spaceId, turn: toSessionTurnRecord(row) }))
-      .catch((error) => logger.warn("[Session] failed to publish created turn", error));
+    for (const turn of systemPromptRow ? [systemPromptRow, row] : [row]) {
+      await Promise.resolve(input.onSessionTurnCreated?.({ spaceId, turn: toSessionTurnRecord(turn) }))
+        .catch((error) => logger.warn("[Session] failed to publish created turn", error));
+    }
     await Promise.resolve(input.onSessionActivityUpdated?.({
       sessionId: turnInput.sessionId,
       changed: ["latestMessageText", "lastMessageAt", "updatedAt", ...(unarchivedLabelId ? ["archivedAt"] : [])],
@@ -333,31 +373,85 @@ export function createSessionServices(input: {
       sessionId: turnInput.sessionId,
       userUuids: [turnInput.userUuid],
     })).catch((error) => logger.warn("[Session] failed to publish session participant labels", error));
+    if (humanJoinedLabelIds) {
+      await Promise.resolve(input.onSessionHumanJoined?.({ spaceId, sessionId: turnInput.sessionId, affectedLabelIds: humanJoinedLabelIds }))
+        .catch((error) => logger.warn("[Session] failed to publish human joining the session", error));
+    }
     await recordSentTurn({ spaceId, sessionId: row.sessionId, turnId: row.id, meta: row.meta });
-    return { ...row, spaceId, created };
+    return { ...row, spaceId, created, systemPromptTurnId: systemPromptRow?.id ?? null };
   }
 
-  async function persistNoteMessage(turn: typeof sessionTurns.$inferSelect, userUuid: string) {
+  async function insertSystemPromptTurn(tx: Transaction, turn: { sessionId: string; spaceId: string; userUuid: string; prompt: SystemPrompt; at: Date; clientMessageId: string | null }) {
+    const content = systemPromptContent(turn.prompt);
+    const { filename } = systemPromptMeta(turn.prompt);
+    const [row] = await tx.insert(sessionTurns).values({
+      sessionId: turn.sessionId,
+      spaceId: turn.spaceId,
+      sequence: await nextTurnSequence(tx, turn.sessionId),
+      userUuid: turn.userUuid,
+      userContent: content,
+      intent: "followup",
+      meta: { userId: turn.userUuid, filename, ...(turn.clientMessageId ? { clientMessageId: systemPromptClientMessageId(turn.clientMessageId) } : {}) },
+      executionKind: "system_prompt",
+      status: "completed",
+      completedAt: turn.at,
+      durationMs: 0,
+    }).returning();
+    if (!row) throw new Error("failed to create system prompt turn");
+    await withNextSessionMessageSequence(tx, turn.sessionId, (sequence) => tx.transaction((savepoint) => savepoint.insert(sessionMessages).values({
+      sessionId: turn.sessionId,
+      turnId: row.id,
+      role: "system",
+      content,
+      meta: { turnId: row.id, messageKind: SYSTEM_PROMPT_MESSAGE_KIND, filename, actorUserId: turn.userUuid },
+      idempotencyKey: `${SYSTEM_PROMPT_MESSAGE_KIND}:${row.id}`,
+      sequence,
+      startedAt: turn.at,
+      completedAt: turn.at,
+    })));
+    return row;
+  }
+
+  async function persistRecordedMessages(turn: typeof sessionTurns.$inferSelect, kind: RecordedTurn["kind"], userUuid: string) {
     const meta = turn.meta && typeof turn.meta === "object" && !Array.isArray(turn.meta) ? turn.meta as Record<string, unknown> : {};
     const messageId = typeof meta.userMessageId === "string" ? meta.userMessageId : undefined;
-    const at = turn.completedAt ?? new Date();
-    const [message] = await withNextSessionMessageSequence(input.db, turn.sessionId, (sequence) => input.db.insert(sessionMessages).values({
+    const startedAt = turn.startedAt ?? turn.completedAt ?? new Date();
+    const completedAt = turn.completedAt ?? startedAt;
+    const insert = (values: Omit<typeof sessionMessages.$inferInsert, "sessionId" | "turnId" | "sequence">) =>
+      withNextSessionMessageSequence(input.db, turn.sessionId, (sequence) => input.db.insert(sessionMessages).values({
+        ...values,
+        sessionId: turn.sessionId,
+        turnId: turn.id,
+        sequence,
+      }).onConflictDoNothing({ target: [sessionMessages.sessionId, sessionMessages.idempotencyKey] }).returning({ id: sessionMessages.id }));
+    let [message] = await insert({
       ...(messageId ? { id: messageId } : {}),
-      sessionId: turn.sessionId,
-      turnId: turn.id,
       role: "user",
       content: turn.userContent,
       text: turn.userText,
       meta: { turnId: turn.id, messageId, clientMessageId: meta.clientMessageId, messageKind: "user", actorUserId: userUuid },
-      idempotencyKey: `note:${turn.id}`,
-      sequence,
-      startedAt: at,
-      completedAt: at,
-    }).onConflictDoNothing({ target: [sessionMessages.sessionId, sessionMessages.idempotencyKey] }).returning({ id: sessionMessages.id }));
+      idempotencyKey: `${kind}:${turn.id}`,
+      startedAt,
+      completedAt: startedAt,
+    });
+    if (turn.assistantContent?.length) {
+      [message] = await insert({
+        role: "assistant",
+        content: turn.assistantContent,
+        text: turn.assistantText,
+        provider: turn.provider,
+        model: turn.model,
+        stopReason: "stop",
+        meta: { turnId: turn.id, messageKind: "assistant_final" },
+        idempotencyKey: `${kind}:${turn.id}:assistant`,
+        startedAt,
+        completedAt,
+      });
+    }
     if (message) await input.db.update(spaceSessions).set({ lastMessageId: message.id }).where(eq(spaceSessions.id, turn.sessionId));
   }
 
-  const createSessionTurn = (turnInput: Omit<Parameters<typeof writeTurn>[0], "noteClientMessageId">) => writeTurn(turnInput);
+  const createSessionTurn = (turnInput: Omit<Parameters<typeof writeTurn>[0], "recorded">) => writeTurn(turnInput);
 
   function recordNote(noteInput: {
     sessionId: string;
@@ -372,7 +466,45 @@ export function createSessionServices(input: {
       userContent: noteInput.content,
       intent: "followup",
       meta: { ...noteInput.meta, initiator: readTurnInitiator(noteInput.meta), clientMessageId: noteInput.clientMessageId, userMessageId: randomUUID() },
-      noteClientMessageId: noteInput.clientMessageId,
+      recorded: { kind: "note", clientMessageId: noteInput.clientMessageId },
+    });
+  }
+
+  function recordVoiceTurn(voiceInput: {
+    sessionId: string;
+    userUuid: string;
+    clientMessageId: string;
+    userText: string;
+    assistantText: string;
+    interrupted: boolean;
+    startedAt: Date;
+    provider: string;
+    model: string;
+    attribution?: UsageAttribution | null;
+  }) {
+    return writeTurn({
+      sessionId: voiceInput.sessionId,
+      userUuid: voiceInput.userUuid,
+      userContent: [{ type: "text", text: voiceInput.userText }],
+      intent: "followup",
+      meta: {
+        initiator: "human",
+        clientMessageId: voiceInput.clientMessageId,
+        userMessageId: randomUUID(),
+        provider: voiceInput.provider,
+        model: voiceInput.model,
+        ...(voiceInput.attribution ? { attribution: voiceInput.attribution } : {}),
+      },
+      recorded: {
+        kind: "voice",
+        clientMessageId: voiceInput.clientMessageId,
+        reply: {
+          content: voiceInput.assistantText ? [{ type: "text", text: voiceInput.assistantText }] : [],
+          text: voiceInput.assistantText,
+          interrupted: voiceInput.interrupted,
+          startedAt: voiceInput.startedAt,
+        },
+      },
     });
   }
 
@@ -479,8 +611,10 @@ export function createSessionServices(input: {
       failSessionTurn,
       validateLocalHarness: input.validateLocalHarness,
       resolvePromptModelCredential: input.resolvePromptModelCredential,
-      readSessionContinuation: (sessionId, harness) => readSessionContinuation(input.db, sessionId, harness),
+      readSessionContinuation: (sessionId, harness, mode) => readSessionContinuation(input.db, sessionId, harness, mode),
       billingUsageGate: input.billingUsageGate,
+      promptHooks: input.promptHooks ?? undefined,
+      holdPrompt: input.holdPrompt,
     }, promptInput, hooks, options);
   }
 
@@ -503,6 +637,7 @@ export function createSessionServices(input: {
   return {
     registerCronjobSession,
     recordNote,
+    recordVoiceTurn,
     submitPrompt,
     expandPromptContent: expandSessionPromptContent,
   };

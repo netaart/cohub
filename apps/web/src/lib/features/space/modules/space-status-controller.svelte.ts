@@ -6,7 +6,6 @@ import type {
 	SpaceUsageResponse,
 	SpaceWalletSummary,
 } from "@neta-art/cohub";
-import { HttpError } from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
 import {
 	fetchSpaceMembersWithCache,
@@ -44,7 +43,7 @@ export function createSpaceStatusController(options: {
 	onSpaceLoaded: (space: SpaceRecord) => void;
 }) {
 	let loadError = $state("");
-	let loadErrorStatus = $state<number | null>(null);
+	let loadFailure = $state.raw<unknown>(null);
 	let members = $state<SpaceMember[]>([]);
 	let membersLoadedFor = $state<string | null>(null);
 	let usage = $state<SpaceUsageResponse | null>(null);
@@ -55,7 +54,7 @@ export function createSpaceStatusController(options: {
 	let walletLoadedFor: string | null = null;
 	let sandbox = $state<SpaceSandboxSnapshot | null>(null);
 	let sandboxLoadedFor = $state<string | null>(null);
-	let notice = $state("");
+	let restored = $state(false);
 	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	const requests = createRequestDedupe();
@@ -66,31 +65,36 @@ export function createSpaceStatusController(options: {
 		noticeTimer = null;
 	}
 
-	function showNotice(message: string) {
-		notice = message;
+	function showRestoreNotice() {
+		restored = true;
 		clearNoticeTimer();
 		noticeTimer = setTimeout(() => {
-			notice = "";
+			restored = false;
 			noticeTimer = null;
 		}, 2800);
 	}
 
+	function spaceLoaded(space: SpaceRecord) {
+		loadError = "";
+		loadFailure = null;
+		options.onSpaceLoaded(space);
+	}
+
 	async function loadSpace() {
 		const currentSpaceId = options.getSpaceId();
-		loadError = "";
 		try {
 			const nextSpace = await requests.run(
 				`space:${currentSpaceId}:record`,
 				() => sdk.space(currentSpaceId).get(),
 			);
 			if (options.getSpaceId() !== currentSpaceId) return false;
-			options.onSpaceLoaded(nextSpace);
+			spaceLoaded(nextSpace);
 			return true;
 		} catch (error) {
 			if (options.getSpaceId() !== currentSpaceId) return false;
 			loadError =
 				error instanceof Error ? error.message : "Failed to load space";
-			loadErrorStatus = error instanceof HttpError ? error.status : null;
+			loadFailure = error;
 			return false;
 		}
 	}
@@ -201,12 +205,13 @@ export function createSpaceStatusController(options: {
 			sdk.space(currentSpaceId).get(),
 		);
 		if (options.getSpaceId() !== currentSpaceId) return;
-		options.onSpaceLoaded(nextSpace);
+		spaceLoaded(nextSpace);
 		if (
 			previousBootstrapStatus !== "ready" &&
+			nextSpace.meta?.bootstrap?.source.type === "checkpoint" &&
 			readBootstrapStatus(nextSpace) === "ready"
 		) {
-			showNotice("Workspace prepared");
+			showRestoreNotice();
 		}
 	}
 
@@ -228,7 +233,7 @@ export function createSpaceStatusController(options: {
 		refreshTimer = null;
 		requests.clear();
 		loadError = "";
-		loadErrorStatus = null;
+		loadFailure = null;
 		members = [];
 		membersLoadedFor = null;
 		usage = null;
@@ -239,7 +244,7 @@ export function createSpaceStatusController(options: {
 		walletLoadedFor = null;
 		sandbox = null;
 		sandboxLoadedFor = null;
-		notice = "";
+		restored = false;
 		clearNoticeTimer();
 	}
 
@@ -254,8 +259,8 @@ export function createSpaceStatusController(options: {
 		get loadError() {
 			return loadError;
 		},
-		get loadErrorStatus() {
-			return loadErrorStatus;
+		get loadFailure() {
+			return loadFailure;
 		},
 		get members() {
 			return members;
@@ -281,8 +286,8 @@ export function createSpaceStatusController(options: {
 		get sandboxLoadedFor() {
 			return sandboxLoadedFor;
 		},
-		get notice() {
-			return notice;
+		get restored() {
+			return restored;
 		},
 		loadSpace,
 		loadMembers,
@@ -290,7 +295,6 @@ export function createSpaceStatusController(options: {
 		loadOverview,
 		loadWallet,
 		loadSandbox,
-		showNotice,
 		refreshStatus,
 		scheduleRefresh,
 		reset,

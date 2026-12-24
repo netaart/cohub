@@ -68,6 +68,21 @@ test("a lone read keeps its plain request, reads of one task share batches", asy
 	assert.deepEqual(batches.map((batch) => batch.length), [32, 8]);
 });
 
+test("playback reuses a temporary URL only while it is fresh", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
+	const { urls, transport } = setup();
+	let requests = 0;
+	t.mock.method(transport, "requestRevalidated", async () => ({
+		...file("a.mp4", `https://api.test/stream?v=${++requests}`),
+		urlExpiresAt: Date.now() + 120_000,
+	}));
+	const playback = async () => (await urls.resolve("s", "a.mp4", { purpose: "playback" }))?.url;
+	assert.equal(await playback(), "https://api.test/stream?v=1");
+	assert.equal(await playback(), "https://api.test/stream?v=1");
+	t.mock.timers.tick(120_000);
+	assert.equal(await playback(), "https://api.test/stream?v=2");
+});
+
 test("file changes drop remembered URLs and tell listeners", async () => {
 	let version = 1;
 	const { urls, singles } = setup((path) => `https://cdn.test/${path}?v=${version}`);

@@ -13,6 +13,10 @@ export function libraryEntityLabel(entity: LibraryEntity, locale: Locale) {
 			return m.library_scheduled({}, { locale });
 		case "inbox":
 			return m.inbox_title({}, { locale });
+		case "connections":
+			return m.library_connections({}, { locale });
+		case "machines":
+			return m.library_machines({}, { locale });
 	}
 }
 

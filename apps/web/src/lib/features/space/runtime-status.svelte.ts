@@ -9,10 +9,11 @@ import {
 	runtimeStatusBackoffMs,
 	shouldRequestRuntimeStatus,
 } from "./runtime-status-policy.ts";
+import { mergeRuntimeStatus } from "./runtime-status-view.ts";
 
 const cache = createLocalListCache<RuntimeStatus>({
 	storagePrefix: "cohub:runtime",
-	cacheVersion: 1,
+	cacheVersion: 2,
 	updatedEventName: "cohub:runtime-cache-updated",
 	ttlMs: 60_000,
 	normalize: (items) =>
@@ -89,10 +90,7 @@ export function refreshRuntimeStatus(
 			if (keyFor(spaceId) !== key) return null;
 			const previous = statuses[key] ?? cache.getCached(spaceId)?.[0];
 			verified[key] = true;
-			statuses[key] = {
-				...status,
-				capabilities: status.capabilities ?? previous?.capabilities ?? null,
-			};
+			statuses[key] = mergeRuntimeStatus(status, previous);
 			cache.setCached(spaceId, [statuses[key]]);
 			fetchedAt[key] = Date.now();
 			state.lastSuccessAt = Date.now();

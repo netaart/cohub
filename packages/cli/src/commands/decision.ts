@@ -1,9 +1,8 @@
-import { readFile } from "node:fs/promises";
-import type { CreateSpaceDecisionInput, DecisionAnswer, DecisionStateImage, SpaceDecisionResult } from "@neta-art/cohub";
+import type { CreateSpaceDecisionInput, DecisionAnswer, SpaceDecisionResult } from "@neta-art/cohub";
 import type { Command } from "commander";
-import { uploadChatImageAsset } from "../avatar.js";
 import { createClient } from "../client.js";
-import { collectOption, readPromptContent } from "../command-input.js";
+import { collectOption } from "../command-input.js";
+import { mergeDecisionState, readQuestionInput } from "../question-input.js";
 import { error, handleHttp, json as outJson, jsonRequested, table } from "../output.js";
 import { resolveSpace } from "../space.js";
 
@@ -16,37 +15,9 @@ type DecisionOptions = {
   json?: boolean;
 };
 
-const REMOTE_URL = /^https?:\/\//i;
 const LIST_MODELS_HINT = "List decision models with `cohub models ls --model-type decision`";
 
-async function readJsonObject(source: string, label: string): Promise<Record<string, unknown>> {
-  const text = source.trim().startsWith("{")
-    ? source
-    : await readFile(source, "utf-8").catch(() => error(`Cannot read ${label}`, source));
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return error(`Invalid ${label}`, "Expected a JSON object or a path to a JSON file");
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return error(`Invalid ${label}`, "Expected a JSON object");
-  }
-  return value as Record<string, unknown>;
-}
-
-export function mergeDecisionState(state: unknown, text: string, images: DecisionStateImage[]): unknown {
-  if (!text && images.length === 0) return state;
-  if (state !== undefined && typeof state !== "string" && !Array.isArray(state)) {
-    throw new Error("Cannot combine a JSON object state with text or --image; use a text/image array in --input instead.");
-  }
-  const parts = [
-    ...(Array.isArray(state) ? state : typeof state === "string" ? [state] : []),
-    ...(text ? [text] : []),
-    ...images,
-  ];
-  return parts.length === 1 && typeof parts[0] === "string" ? parts[0] : parts;
-}
+export { mergeDecisionState };
 
 function formatAnswer(answer: DecisionAnswer): string {
   if (answer.type === "noul") return (answer.noul ?? 0).toFixed(2);
@@ -76,25 +47,11 @@ function printResult(result: SpaceDecisionResult) {
 }
 
 async function runDecisionCommand(command: Command, words: string[], opts: DecisionOptions) {
-  const base = opts.input ? await readJsonObject(opts.input, "input") : {};
-  const questions = opts.questions ? await readJsonObject(opts.questions, "questions") : base.questions;
-  if (!questions) return error("Questions required", "Pass --questions or --input");
-
+  if (!opts.questions && !opts.input) return error("Questions required", "Pass --questions or --input");
   const spaceId = await resolveSpace(command, { home: true });
   const client = createClient();
   try {
-    const images = opts.image ?? [];
-    const text = words.length > 0 || base.state === undefined
-      ? await readPromptContent(words, { allowEmpty: images.length > 0 })
-      : "";
-    const imageParts = images.map((url) => ({ type: "image_url" as const, image_url: { url } }));
-    const state = mergeDecisionState(base.state, text, imageParts);
-    await Promise.all(imageParts.map(async (part) => {
-      if (!REMOTE_URL.test(part.image_url.url)) {
-        part.image_url.url = (await uploadChatImageAsset({ client, spaceId, path: part.image_url.url })).publicUrl;
-      }
-    }));
-
+    const { base, questions, state } = await readQuestionInput(words, opts, { client, spaceId, stateRequired: true });
     const input = {
       ...base,
       provider: opts.provider ?? base.provider,

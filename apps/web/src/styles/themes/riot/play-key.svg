@@ -1,0 +1,6 @@
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 84">
+ <path fill="#fff5df" d="M4 12 55 6 53 1 84 4 80 66 87 70 7 82Z"/>
+ <path fill="#090909" d="M9 16 80 7 76 64 12 77Z"/>
+ <path fill="#ff4809" d="M14 20 82 15 67 69 16 65Z"/>
+ <path fill="#ffdc35" stroke="#090909" stroke-width="2" d="M5 30 12 20 4 5 20 11 27 1 26 17 37 21 21 23 15 33 15 23ZM66 55l7 6 12-5-4 10 5 7-10-1-10 10 2-11-11-4 11-4Z"/>
+</svg>

@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, relative, resolve, sep } from "node:path";
-import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, readSentTurns, readSessionTurnOrigin, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind } from "@neta-art/cohub";
+import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_CACHE_TTLS, readSentTurns, readSessionTurnOrigin, readTurnHooksMeta, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind, type PromptCacheTtl } from "@neta-art/cohub";
 import type {
   CohubHttpClient,
   ContentBlock,
@@ -17,7 +17,7 @@ import type { Command } from "commander";
 import { uploadAvatarAsset, uploadChatImageAsset, uploadLikeStickerAsset } from "../avatar.js";
 import { createClient, createRealtimeClient } from "../client.js";
 import { collectOption, readPromptContent } from "../command-input.js";
-import { table, json as outJson, jsonRequested, ok, error, reportError, handleHttp, formatEpochMs, truncateText, excerptColumn, spinner } from "../output.js";
+import { table, json as outJson, jsonRequested, ok, error, reportError, handleHttp, formatEpochMs, truncateText, excerptColumn, spinner, turnUserColumn } from "../output.js";
 import { SESSION_INITIATOR_COLUMN, SESSION_STATUS_COLUMN, sessionArchiveFilter } from "../session-status.js";
 import { explicitSpace, failSpaceTarget, resolveSpace, resolveSpacePath, resolveSpaceRef, resolveSpaceTarget } from "../space.js";
 import { uploadLocalFiles, type LocalUploadEntry } from "../space-files/upload.js";
@@ -30,14 +30,18 @@ import {
   type TurnWaitResult,
 } from "../turn-wait.js";
 import { registerDecisionCommand } from "./decision.js";
+import { registerApprovals } from "./approvals.js";
+import { registerAskCommand } from "./ask.js";
 import { registerSpaceCommerce } from "./space-commerce.js";
-import { formatBytes, registerSpaceFileTransfer } from "./space-files.js";
+import { exitOnClosedStdout, fileJson, formatBytes, registerSpaceFileTransfer, writeFileBody } from "./space-files.js";
 import { registerSpaceWallet } from "./space-wallet.js";
 import { registerSpaceActivity } from "./space-activity.js";
 import { registerSpaceDisplays } from "./space-displays.js";
 import { registerSpaceInvitations } from "./space-invitations.js";
 import { registerSpaceTurns } from "./space-turns.js";
+import { registerSpaceChannels } from "./space-channels.js";
 import { registerSpaceWebhooks } from "./space-webhooks.js";
+import { registerSpaceEnv } from "./space-env.js";
 
 type ModOptions = {
   json?: boolean;
@@ -84,6 +88,12 @@ type PromptOptions = {
   env?: string[];
   image?: string[];
   note?: boolean;
+  chat?: boolean;
+  systemPrompt?: string;
+  systemMessage?: string;
+  temperature?: string;
+  maxTokens?: string;
+  cacheTtl?: string;
   reply?: boolean;
   wait?: boolean;
   stream?: boolean;
@@ -102,6 +112,8 @@ type CompletionOptions = {
   temperature?: string;
   maxTokens?: string;
   thinkingLevel?: string;
+  promptCacheKey?: string;
+  cacheTtl?: string;
   json?: boolean;
 };
 
@@ -349,7 +361,7 @@ async function runTurnWait(input: {
         else if (!input.json) process.stderr.write(`\n  ↳ Turn ${fromId} merged into ${toId}; continuing to wait\n`);
       },
     });
-    if (spin) spin.stop(`Turn ${waited.resolvedTurnId} ${waited.response.turn.status}`);
+    if (spin) spin.stop(`Turn ${waited.resolvedTurnId} ${waited.response.turn.status === "suspended" ? "waiting for an answer" : waited.response.turn.status}`);
     return waited;
   } catch (cause: unknown) {
     if (cause instanceof TurnWaitTimeoutError || cause instanceof TurnWaitAbortedError) {
@@ -412,6 +424,10 @@ function renderWaitedTurn(waited: TurnWaitResult, options: { stream: boolean; js
     process.exitCode = 1;
     return;
   }
+  if (turn.status === "suspended") {
+    reportError(`Turn ${turn.id} is waiting for an answer`, `Check it with: ${formatWaitResumeCommand(waited.spaceId, waited.sessionId, turn.id)}`);
+    return;
+  }
   const billingNote = turn.summary?.reason === "billing"
     ? "Stopped: insufficient balance. Manage billing at your Cohub account settings."
     : undefined;
@@ -446,6 +462,26 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
   if (opts.reply && (opts.note || scheduleFlags.length)) {
     return error("Conflicting options", "--reply cannot be combined with --note or scheduling");
   }
+  if (!opts.chat) {
+    const chatOnly = Object.entries({
+      "--system-prompt": opts.systemPrompt, "--system-message": opts.systemMessage, "--temperature": opts.temperature,
+      "--max-tokens": opts.maxTokens, "--cache-ttl": opts.cacheTtl,
+    })
+      .flatMap(([flag, value]) => value ? [flag] : []);
+    if (chatOnly.length) return error("Missing --chat", `${chatOnly.join(", ")} ${chatOnly.length === 1 ? "needs" : "need"} --chat`);
+  } else {
+    const agentOnly = Object.entries({
+      "--note": opts.note, "--reply": opts.reply, "--approval-mode": opts.approvalMode, "--service-tier": opts.serviceTier,
+      "--read-only": opts.readOnly, "--env": opts.env?.length, "--harness": opts.harness && opts.harness !== "cohub",
+    }).flatMap(([flag, value]) => value ? [flag] : []);
+    if (agentOnly.length) return error("Conflicting options", `--chat cannot be combined with ${agentOnly.join(", ")}`);
+  }
+  const temperature = opts.temperature !== undefined ? Number(opts.temperature) : undefined;
+  if (temperature !== undefined && !Number.isFinite(temperature)) return error("Invalid temperature", "--temperature must be a number");
+  const maxTokens = opts.maxTokens !== undefined ? parseInteger(opts.maxTokens, "max-tokens", { min: 1 }) : undefined;
+  const cacheTtl = parseCacheTtl(opts.cacheTtl);
+  if (cacheTtl === null) return error("Invalid cache TTL", `Use ${PROMPT_CACHE_TTLS.join("|")}`);
+  if (opts.systemMessage !== undefined && !opts.systemMessage.trim()) return error("Invalid system message", "--system-message is empty");
 
   const requestedThinkingLevel = opts.thinkingLevel?.trim() || undefined;
   const thinkingLevel = isModelThinkingLevel(requestedThinkingLevel) ? requestedThinkingLevel : undefined;
@@ -481,7 +517,7 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
               source: { type: "url", url: asset.publicUrl },
               _meta: {
                 filename: basename(path),
-                mediaType: "image/webp",
+                mediaType: asset.mimeType,
                 size: asset.size,
                 width: asset.width,
                 height: asset.height,
@@ -495,8 +531,17 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       ...(content ? [{ type: "text" as const, text: content }] : []),
       ...imageBlocks,
     ];
+    const systemPrompt = opts.systemPrompt ? { path: await resolveSpacePath(spaceId, opts.systemPrompt) } : undefined;
     const result = await client.space(spaceId).prompt({
       ...(opts.note ? { mode: "note" as const } : {}),
+      ...(opts.chat ? {
+        mode: "chat" as const,
+        ...(systemPrompt ? { systemPrompt } : {}),
+        ...(opts.systemMessage ? { systemMessage: { content: opts.systemMessage, clearAt: "next_user_message" as const } } : {}),
+        ...(temperature !== undefined ? { temperature } : {}),
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
+        ...(cacheTtl ? { cacheControl: { type: "ephemeral" as const, ttl: cacheTtl } } : {}),
+      } : {}),
       sessionId,
       title: sessionId === opts.session ? opts.title : undefined,
       content: promptContent,
@@ -508,13 +553,19 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       ...(opts.compactFirst ? { compactFirst: true } : {}),
       ...(isApprovalMode(opts.approvalMode) ? { approvalMode: opts.approvalMode } : {}),
       ...(opts.serviceTier ? { serviceTier: opts.serviceTier } : {}),
-      accessMode: opts.readOnly ? "read_only" : "full_access",
+      ...(opts.chat ? {} : { accessMode: opts.readOnly ? "read_only" as const : "full_access" as const }),
       intent: opts.steer ? "steer" : undefined,
       env: parseEnvOptions(opts.env),
       schedule,
       labelRefs: opts.label?.length ? opts.label : undefined,
       ...(opts.reply ? { reply: "prompt" as const } : {}),
     });
+    if (result.mode === "held") {
+      if (jsonRequested(opts)) return outJson(result);
+      const questions = Object.keys(result.ask.questions).map((key) => `${key}=…`).join(" ");
+      return ok(`${result.ask.title ?? "A prompt hook asks you first"} — the message is sent once you answer: \`cohub ask answer ${result.askId} ${questions} --session ${result.sessionId}\` (see it with \`cohub ask get ${result.askId} --session ${result.sessionId}\`)`);
+    }
+    if (result.mode === "immediate" && !jsonRequested(opts)) writeHookSummary(result.turn);
     if (shouldWait && result.mode === "immediate") {
       const json = jsonRequested(opts);
       const waited = await runTurnWait({
@@ -546,6 +597,16 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
   }
 }
 
+function writeHookSummary(turn: SessionTurnRecord): void {
+  const runs = readTurnHooksMeta(turn.meta)?.runs.filter((run) => run.status !== "passed") ?? [];
+  if (!runs.length) return;
+  const items = runs.map((run) => {
+    const name = run.path.split("/").at(-1) ?? run.path;
+    return run.status === "changed" ? `${name} (${(run.changed ?? []).join(", ")})` : `${name} ${run.status}`;
+  });
+  process.stderr.write(`  hooks  ${items.join(" · ")}\n`);
+}
+
 function turnRuntimeLabel(turn: SessionTurnRecord): string {
   const model = typeof turn.meta?.model === "string" ? turn.meta.model : turn.model;
   const harness = harnessLabel(resolveHarness(turn.meta));
@@ -553,6 +614,8 @@ function turnRuntimeLabel(turn: SessionTurnRecord): string {
 }
 
 function continuationHint(e: unknown, opts: PromptOptions): string | undefined {
+  const body = (e as { body?: { code?: unknown; taskRunId?: unknown } }).body;
+  if (body?.code === "prompt_blocked") return typeof body.taskRunId === "string" ? `logs: cohub tasks get ${body.taskRunId}` : undefined;
   if (opts.harness || !opts.session) return undefined;
   const code = (e as { code?: unknown }).code;
   if (code === "harness_unavailable") return "Start Cohub Local with `cohub runtime up`, or add --harness cohub to continue in the cloud";
@@ -560,6 +623,11 @@ function continuationHint(e: unknown, opts: PromptOptions): string | undefined {
   return undefined;
 }
 
+
+function parseCacheTtl(value: string | undefined): PromptCacheTtl | undefined | null {
+  if (value === undefined) return undefined;
+  return PROMPT_CACHE_TTLS.find((ttl) => ttl === value.trim()) ?? null;
+}
 
 async function runCompletionCommand(command: Command, words: string[], opts: CompletionOptions) {
   const spaceId = await resolveSpace(command, { home: true });
@@ -588,6 +656,8 @@ async function runCompletionCommand(command: Command, words: string[], opts: Com
   if (requestedThinkingLevel && !thinkingLevel) {
     return error("Invalid thinking level", `Use ${MODEL_THINKING_LEVELS.join("|")}`);
   }
+  const cacheTtl = parseCacheTtl(opts.cacheTtl);
+  if (cacheTtl === null) return error("Invalid cache TTL", `Use ${PROMPT_CACHE_TTLS.join("|")}`);
 
   const client = createClient();
   const input = {
@@ -598,6 +668,8 @@ async function runCompletionCommand(command: Command, words: string[], opts: Com
     temperature,
     maxTokens,
     thinkingLevel,
+    promptCacheKey: opts.promptCacheKey,
+    ...(cacheTtl ? { cacheControl: { type: "ephemeral" as const, ttl: cacheTtl } } : {}),
   };
 
   try {
@@ -660,6 +732,12 @@ function withPromptOptions(command: Command): Command {
     .option("--env <key=value>", "Set an environment variable for this turn", collectOption, [])
     .option("--image <path>", "Attach an image", collectOption, [])
     .option("--note", "Record the message without an AI reply")
+    .option("--chat", "Chat with the model on Cohub without tools, under the session's system prompt")
+    .option("--system-prompt <path>", "With --chat: set the session's system prompt from a Space text file (.md, .markdown, .txt, .prompt)")
+    .option("--temperature <n>", "With --chat: sampling temperature for this turn")
+    .option("--max-tokens <n>", "With --chat: maximum output tokens for this turn")
+    .option("--system-message <text>", "With --chat: a system message for this turn only, kept out of the chat history")
+    .option("--cache-ttl <ttl>", `With --chat: prompt cache lifetime for this turn: ${PROMPT_CACHE_TTLS.join("|")}`)
     .option("--reply", "Send the final reply back to the calling Chat and run its Agent")
     .option("--wait", "Wait for the turn to finish and print the final reply")
     .option("--stream", "Stream assistant text while waiting (implies --wait)")
@@ -684,10 +762,13 @@ export function registerPrompt(program: Command): void {
     .option("--temperature <n>", "Sampling temperature")
     .option("--max-tokens <n>", "Maximum output tokens")
     .option("--thinking-level <level>", "Thinking level: off|minimal|low|medium|high|xhigh")
+    .option("--prompt-cache-key <key>", "Requests with the same key share prompt cache; defaults to one per user and conversation")
+    .option("--cache-ttl <ttl>", `Prompt cache lifetime: ${PROMPT_CACHE_TTLS.join("|")}`)
     .option("--json", "Output as JSON")
     .action((words: string[], opts: CompletionOptions) => runCompletionCommand(program, words, opts));
 
   registerDecisionCommand(program);
+  registerAskCommand(program);
 }
 
 export function registerSpaceCreate(
@@ -814,7 +895,7 @@ export function registerSpaces(program: Command): void {
           return true;
         });
         if (jsonRequested(opts)) return outJson(filtered);
-        table(filtered, [
+        table(filtered.map((space) => space.suspendedAt ? { ...space, name: `${space.name ?? space.id} [suspended]` } : space), [
           { key: "id", label: "ID" },
           { key: "name", label: "Name" },
           { key: "description", label: "Description", format: (value) => truncateText(value, SPACE_DESCRIPTION_COLUMN_WIDTH) },
@@ -1037,10 +1118,13 @@ export function registerSpaces(program: Command): void {
     .option("--temperature <n>", "Sampling temperature")
     .option("--max-tokens <n>", "Maximum output tokens")
     .option("--thinking-level <level>", "Thinking level: off|minimal|low|medium|high|xhigh")
+    .option("--prompt-cache-key <key>", "Requests with the same key share prompt cache; defaults to one per user and conversation")
+    .option("--cache-ttl <ttl>", `Prompt cache lifetime: ${PROMPT_CACHE_TTLS.join("|")}`)
     .option("--json", "Output as JSON")
     .action((words: string[], opts: CompletionOptions) => runCompletionCommand(spacesCmd, words, opts));
 
   registerDecisionCommand(spacesCmd);
+  registerAskCommand(spacesCmd);
 
   // ── spaces files ──
   registerFiles(spacesCmd);
@@ -1070,6 +1154,8 @@ export function registerSpaces(program: Command): void {
 
   // ── spaces webhooks ──
   registerSpaceWebhooks(spacesCmd);
+  registerSpaceEnv(spacesCmd);
+  registerSpaceChannels(spacesCmd);
 
   // ── spaces pin / unpin (user-scope label convenience) ──
   spacesCmd
@@ -1773,7 +1859,10 @@ function registerSessions(spacesCmd: Command): void {
   const sessionsCmd = spacesCmd
     .command("sessions")
     .description("Browse sessions and turns")
-    .hook("preAction", async () => { await resolveSpace(spacesCmd); });
+    .hook("preAction", async (_command, action) => {
+      if (action.name() === "pin" || action.name() === "unpin") return;
+      await resolveSpace(spacesCmd);
+    });
 
   sessionsCmd
     .command("ls")
@@ -1871,8 +1960,16 @@ function registerSessions(spacesCmd: Command): void {
           { metric: "Tokens", value: own.usage?.totalTokens },
           { metric: "Execution time (ms)", value: own.elapsedMs },
           { metric: "Model time (ms)", value: own.modelMs == null ? null : Math.round(own.modelMs) },
+          { metric: "Tool time (ms)", value: own.toolMs == null ? null : Math.round(own.toolMs) },
+          { metric: "Model + other (ms)", value: own.unsplitMs == null || own.unsplitMs === 0 ? null : Math.round(own.unsplitMs) },
           { metric: "Model cost (USD)", value: own.modelCostUsd },
+          { metric: "Media generations", value: own.generations || null },
+          { metric: "Failed generations", value: own.generationFailures || null },
           { metric: "Content generation cost (USD)", value: own.generationCostUsd },
+          { metric: "Hook runs", value: own.hookRuns || null },
+          { metric: "Hook time (ms)", value: own.hookMs == null ? null : Math.round(own.hookMs) },
+          { metric: "Hook failures", value: own.hookFailures || null },
+          { metric: "Blocked prompts", value: own.hookBlocks || null },
           { metric: "Inherited turns", value: stats.inherited.turns },
         ].filter((row) => row.value != null);
         table(rows, [{ key: "metric", label: "Metric" }, { key: "value", label: "Value" }]);
@@ -1958,6 +2055,28 @@ function registerSessions(spacesCmd: Command): void {
       });
   }
 
+  for (const pinned of [true, false]) {
+    sessionsCmd
+      .command(`${pinned ? "pin" : "unpin"} <ids...>`)
+      .description(pinned
+        ? "Pin sessions to the top of your Chats (only for you)"
+        : "Unpin sessions from the top of your Chats")
+      .action(async (ids: string[]) => {
+        const client = createClient();
+        let done = 0;
+        for (const id of ids) {
+          try {
+            await client.user.pins.setSession(id.trim(), pinned);
+            done += 1;
+          } catch (e: unknown) {
+            if (done > 0) process.stderr.write(`\n  ${done} of ${ids.length} sessions ${pinned ? "pinned" : "unpinned"} before ${id}\n`);
+            handleHttp(e);
+          }
+        }
+        ok(ids.length === 1 ? `Session ${pinned ? "pinned" : "unpinned"}` : `${ids.length} sessions ${pinned ? "pinned" : "unpinned"}`);
+      });
+  }
+
   // ── sessions tail ──
   sessionsCmd
     .command("tail <id>")
@@ -1974,6 +2093,7 @@ function registerSessions(spacesCmd: Command): void {
 
   // ── sessions turns ──
   registerTurns(sessionsCmd);
+  registerApprovals(sessionsCmd, spacesCmd);
 
   // ── sessions access ──
   registerSessionAccess(sessionsCmd);
@@ -2007,7 +2127,7 @@ function registerTurns(sessionsCmd: Command): void {
           { key: "sequence", label: "Seq" },
           { key: "id", label: "ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userText", "User"),
+          turnUserColumn("userText"),
           excerptColumn("assistantText", "Assistant"),
           { key: "updatedAt", label: "Updated" },
         ]);
@@ -2020,8 +2140,9 @@ function registerTurns(sessionsCmd: Command): void {
   turnsCmd
     .command("get <sessionId> <turnId>")
     .description("Show turn details")
+    .option("--sent", "Show the prompt as sent, after prompt hooks changed it")
     .option("--json", "Output as JSON")
-    .action(async (sessionId: string, turnId: string, opts: { json?: boolean }) => {
+    .action(async (sessionId: string, turnId: string, opts: { json?: boolean; sent?: boolean }) => {
       const spaceId = await resolveSpace(sessionsCmd);
       const client = createClient();
       try {
@@ -2044,7 +2165,21 @@ function registerTurns(sessionsCmd: Command): void {
           console.log(`\nSent (${sent.length}):`);
           for (const ref of sent) console.log(`  ${ref.spaceId ? `space=${ref.spaceId} ` : ""}session=${ref.sessionId} turn=${ref.turnId}${ref.toolCallId ? ` toolCall=${ref.toolCallId}` : ""}`);
         }
-        if (result.turn.userText) console.log(`\nUser:\n${result.turn.userText}`);
+        const hooks = readTurnHooksMeta(result.turn.meta);
+        if (hooks) {
+          console.log(`\nHooks (${hooks.runs.length}, ${hooks.durationMs}ms):`);
+          for (const run of hooks.runs) console.log(`  ${run.path}  ${run.status}${run.changed?.length ? ` (${run.changed.join(", ")})` : ""}  ${run.durationMs}ms${run.error ? `  ${run.error}` : ""}`);
+          if (hooks.taskRunId) console.log(`  logs: cohub tasks get ${hooks.taskRunId}`);
+        }
+        if (result.turn.executionKind === "system_prompt") {
+          const text = result.turn.userContent.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
+          const filename = (result.turn.meta as { filename?: unknown } | null)?.filename;
+          console.log(`\nSystem prompt${typeof filename === "string" && filename ? ` (${filename})` : ""}:\n${text}`);
+        }
+        const userText = hooks?.original && !opts.sent
+          ? hooks.original.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n")
+          : result.turn.userText;
+        if (userText) console.log(`\nUser${hooks?.original ? (opts.sent ? " (sent)" : " (as written; --sent for what was sent)") : ""}:\n${userText}`);
         if (result.turn.assistantText) console.log(`\nAssistant:\n${result.turn.assistantText}`);
       } catch (e: unknown) {
         handleHttp(e);
@@ -2202,7 +2337,7 @@ function registerTurns(sessionsCmd: Command): void {
           { key: "sequence", label: "Seq" },
           { key: "id", label: "ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userPreview", "User"),
+          turnUserColumn("userPreview"),
           excerptColumn("assistantPreview", "Assistant"),
         ]);
         if (result.hasMore) console.log(`\n  More turns available — next cursor: ${result.nextCursor}`);
@@ -2236,7 +2371,7 @@ function registerTurns(sessionsCmd: Command): void {
           { key: "sequence", label: "Seq" },
           { key: "id", label: "ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userText", "User"),
+          turnUserColumn("userText"),
           excerptColumn("assistantText", "Assistant"),
         ]);
         console.log(`\n  Window — older: ${result.hasMoreOlder ? "yes" : "no"}, newer: ${result.hasMoreNewer ? "yes" : "no"}`);
@@ -2272,13 +2407,13 @@ function registerSessionAccess(sessionsCmd: Command): void {
   accessCmd
     .command("set <id>")
     .description("Set session anonymous access")
-    .option("--anonymous <role>", "Anonymous role (host|builder|guest|null)")
+    .option("--anonymous <role>", "Anonymous role (guest|null)")
     .option("--json", "Output as JSON")
     .action(async (id: string, opts: { anonymous?: string; json?: boolean }) => {
       const client = createClient();
       try {
         const policy = await client.sessionAccess.set(id, {
-          anonymous_user: parseNullableRole(opts.anonymous, "anonymous role"),
+          anonymous_user: opts.anonymous === undefined || opts.anonymous === "null" ? null : parseChoice(opts.anonymous, "anonymous role", ["guest"] as const),
         });
         if (jsonRequested(opts)) return outJson(policy);
         ok("Session access updated");
@@ -2583,13 +2718,12 @@ function registerCheckpoints(spacesCmd: Command): void {
       const spaceId = await resolveSpace(spacesCmd);
       const client = createClient();
       try {
-        const file = await client.space(spaceId).checkpoints(checkpointId).files.read(await resolveSpacePath(spaceId, path));
-        if (jsonRequested(opts)) return outJson(file);
-        if (file.delivery === "url" && file.url) {
-          console.log(file.url);
-          return;
-        }
-        console.log(file.content);
+        const target = await resolveSpacePath(spaceId, path);
+        const file = await client.space(spaceId).checkpoints(checkpointId).files.get(target);
+        if (jsonRequested(opts)) return outJson(await fileJson(file, target));
+        if (!file) return error(`'${target}' was not saved in ${checkpointId}`);
+        exitOnClosedStdout();
+        await writeFileBody(new Response(await file.bytes()), target, `cohub spaces checkpoints show ${checkpointId} ${target}`);
       } catch (e: unknown) {
         handleHttp(e);
       }

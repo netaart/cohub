@@ -1,5 +1,5 @@
 import type { HttpTransport } from "../transport.js";
-import type { SpaceAccessPolicy, SpaceRole } from "../types.js";
+import type { SpaceAccessPolicy } from "../types.js";
 
 export class SessionAccessApi {
   constructor(private readonly transport: HttpTransport) {}
@@ -10,7 +10,7 @@ export class SessionAccessApi {
     );
   }
 
-  set(sessionId: string, body: { anonymous_user?: SpaceRole | null }) {
+  set(sessionId: string, body: { anonymous_user?: "guest" | null }) {
     return this.transport.request<SpaceAccessPolicy>(
       `/api/sessions/${sessionId}/access`,
       {

@@ -138,7 +138,7 @@ export function buildChatSearchQuery(input: ChatSearchInput) {
       w.start > 1 AS "snippetClippedStart",
       w.start + ${SNIPPET_WINDOW} <= length(t.user_text) AS "snippetClippedEnd"
     FROM ranked r
-    JOIN v2.spaces sp ON sp.id = r.space_id
+    JOIN v2.spaces sp ON sp.id = r.space_id AND sp.suspended_at IS NULL
     LEFT JOIN v2.session_turns t ON t.id = r.turn_id
     LEFT JOIN LATERAL (
       SELECT greatest(1, strpos(lower(t.user_text), lower(${q})) - ${SNIPPET_LEAD}) AS start
@@ -182,6 +182,7 @@ export function toChatCandidates(rows: readonly ChatSearchRow[], query: string):
       matchedField: (titleScore ?? 0) >= turnScore ? "title" : "userText",
       href: hit ? `${base}?turn=${hit.sequence}` : base,
       updatedAt: toIso(row.updatedAt),
+      recencyAt: toIso(row.updatedAt),
       textScore: Math.min(1, Math.max(titleScore ?? 0, turnScore) + Math.min(0.05, (matchCount - 1) * 0.01)),
       typePriorityScore: 0.74,
       membershipPriorityScore: row.isMember ? 1 : 0,

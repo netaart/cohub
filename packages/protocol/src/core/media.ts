@@ -197,6 +197,9 @@ export function variantSource(url: string): MediaSource | null {
   return adapterFor(url)?.source(url) ?? null;
 }
 
+/** How chat images are stored: what clients prepare before upload and what the server converts to. */
+export const STORED_IMAGE = { maxEdge: 1984, quality: 86 } as const;
+
 export const MODEL_IMAGE = { maxEdge: 1280, quality: 75 } as const;
 
 export function modelImageUrl(url: string): string {

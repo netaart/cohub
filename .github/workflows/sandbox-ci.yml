@@ -49,9 +49,9 @@ jobs:
         working-directory: apps/sandbox
         run: go test ./...
 
-      - name: Test search startup with race detector
+      - name: Test search startup and the machine tunnel with race detector
         working-directory: apps/sandbox
-        run: go test -race ./search
+        run: go test -race ./search ./tunnel
 
   windows-checks:
     name: Windows runtime (sandbox, CLI)

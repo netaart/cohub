@@ -1,10 +1,10 @@
 {
   "name": "@neta-art/cohub-cli",
-  "version": "10.44.0",
+  "version": "10.57.1",
   "description": "CLI for Cohub — spaces, sessions, and agent collaboration.",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": "^22.21.0 || >=24"
   },
   "license": "Apache-2.0",
   "repository": {
@@ -43,6 +43,7 @@
     "access": "public"
   },
   "devDependencies": {
+    "@cohub/media": "workspace:*",
     "@fontsource-variable/figtree": "^5.3.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",

@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/cohub/apps/sandbox/env"
 	"github.com/cohub/apps/sandbox/protocol"
@@ -22,14 +26,17 @@ import (
 // fingerprints; this side only stores and compares them.
 
 var (
-	mountSlugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$`)
-	mountsMu         sync.Mutex
+	mountSlugPattern   = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$`)
+	mountUploadPattern = regexp.MustCompile(`^[a-z0-9-]{8,64}$`)
+	mountsMu           sync.Mutex
 )
 
 const (
 	mountStateFile      = "mounts.json"
 	mountStagingDir     = "mount-staging"
 	mountRevisionMaxLen = 256
+	// An upload untouched this long was abandoned by its agent.
+	mountUploadMaxIdle = 30 * time.Minute
 	// Mounts can hold the Space owner's private user skills: readable by this OS user only.
 	mountDirMode  = 0o700
 	mountFileMode = 0o600
@@ -55,6 +62,30 @@ type mountWriteParams struct {
 	Path     string      `json:"path"`
 	Revision string      `json:"revision"`
 	Files    []mountFile `json:"files"`
+}
+
+type mountPutFile struct {
+	Path          string `json:"path"`
+	ContentBase64 string `json:"contentBase64"`
+	Offset        int64  `json:"offset,omitempty"`
+}
+
+type mountPutParams struct {
+	Upload string         `json:"upload"`
+	Files  []mountPutFile `json:"files"`
+}
+
+type mountManifestFile struct {
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Executable bool   `json:"executable,omitempty"`
+}
+
+type mountCommitParams struct {
+	Upload   string              `json:"upload"`
+	Path     string              `json:"path"`
+	Revision string              `json:"revision"`
+	Files    []mountManifestFile `json:"files"`
 }
 
 type mountStatus struct {
@@ -167,7 +198,8 @@ func (d *Dispatcher) handleMountsSync(request protocol.RPCRequest) interface{} {
 	return map[string]interface{}{"mounts": statuses}
 }
 
-// handleMountsWrite replaces a whole mount: files are staged, then swapped in with one rename.
+// handleMountsWrite replaces a whole mount from one message, for agents that predate
+// mounts.put / mounts.commit.
 func (d *Dispatcher) handleMountsWrite(request protocol.RPCRequest) interface{} {
 	if !d.mountsSupported() {
 		return d.failed(request, "", "UNSUPPORTED_METHOD", "mounts are only synced to local sandboxes")
@@ -176,49 +208,184 @@ func (d *Dispatcher) handleMountsWrite(request protocol.RPCRequest) interface{} 
 	if err := json.Unmarshal(request.Params, &params); err != nil {
 		return d.failed(request, "", "BAD_REQUEST", err.Error())
 	}
-	target, err := d.mountHostDir(params.Path)
+	upload := uuid.NewString()
+	defer os.RemoveAll(d.mountUploadDir(upload))
+	put := mountPutParams{Upload: upload, Files: make([]mountPutFile, 0, len(params.Files))}
+	commit := mountCommitParams{Upload: upload, Path: params.Path, Revision: params.Revision, Files: make([]mountManifestFile, 0, len(params.Files))}
+	for _, file := range params.Files {
+		put.Files = append(put.Files, mountPutFile{Path: file.Path, ContentBase64: file.ContentBase64})
+		commit.Files = append(commit.Files, mountManifestFile{Path: file.Path, Size: decodedSize(file.ContentBase64), Executable: file.Executable})
+	}
+	if code, err := d.putMountFiles(put); err != nil {
+		return d.failed(request, "", code, err.Error())
+	}
+	status, code, err := d.commitMount(commit)
 	if err != nil {
+		return d.failed(request, "", code, err.Error())
+	}
+	return status
+}
+
+// handleMountsPut stages file content for an upload; mounts.commit later swaps it in.
+func (d *Dispatcher) handleMountsPut(request protocol.RPCRequest) interface{} {
+	if !d.mountsSupported() {
+		return d.failed(request, "", "UNSUPPORTED_METHOD", "mounts are only synced to local sandboxes")
+	}
+	var params mountPutParams
+	if err := json.Unmarshal(request.Params, &params); err != nil {
 		return d.failed(request, "", "BAD_REQUEST", err.Error())
 	}
-	if params.Revision == "" || len(params.Revision) > mountRevisionMaxLen {
-		return d.failed(request, "", "BAD_REQUEST", "invalid revision")
+	if code, err := d.putMountFiles(params); err != nil {
+		return d.failed(request, "", code, err.Error())
 	}
+	return map[string]interface{}{}
+}
 
-	stagingRoot := filepath.Join(d.cfg.CacheDir, mountStagingDir)
-	if err := os.MkdirAll(stagingRoot, mountDirMode); err != nil {
-		return d.failed(request, "", "IO_ERROR", err.Error())
+// handleMountsCommit replaces a mount with a fully staged upload in one rename.
+func (d *Dispatcher) handleMountsCommit(request protocol.RPCRequest) interface{} {
+	if !d.mountsSupported() {
+		return d.failed(request, "", "UNSUPPORTED_METHOD", "mounts are only synced to local sandboxes")
 	}
-	staging, err := os.MkdirTemp(stagingRoot, "mount-")
+	var params mountCommitParams
+	if err := json.Unmarshal(request.Params, &params); err != nil {
+		return d.failed(request, "", "BAD_REQUEST", err.Error())
+	}
+	status, code, err := d.commitMount(params)
 	if err != nil {
-		return d.failed(request, "", "IO_ERROR", err.Error())
+		return d.failed(request, "", code, err.Error())
 	}
-	defer os.RemoveAll(staging)
+	return status
+}
+
+func decodedSize(contentBase64 string) int64 {
+	return int64(len(contentBase64)/4*3 - (len(contentBase64) - len(strings.TrimRight(contentBase64, "="))))
+}
+
+func (d *Dispatcher) mountUploadDir(upload string) string {
+	return filepath.Join(d.cfg.CacheDir, mountStagingDir, "upload-"+upload)
+}
+
+func (d *Dispatcher) putMountFiles(params mountPutParams) (string, error) {
+	if !mountUploadPattern.MatchString(params.Upload) {
+		return "BAD_REQUEST", fmt.Errorf("invalid upload id: %q", params.Upload)
+	}
+	staging := d.mountUploadDir(params.Upload)
+	if _, err := os.Stat(staging); errors.Is(err, os.ErrNotExist) {
+		d.pruneMountUploads()
+		if err := os.MkdirAll(staging, mountDirMode); err != nil {
+			return "IO_ERROR", err
+		}
+	}
 	for _, file := range params.Files {
 		if err := writeMountFile(staging, file); err != nil {
-			return d.failed(request, "", "BAD_REQUEST", err.Error())
+			return "BAD_REQUEST", err
 		}
+	}
+	now := time.Now()
+	if err := os.Chtimes(staging, now, now); err != nil {
+		return "IO_ERROR", err
+	}
+	return "", nil
+}
+
+// pruneMountUploads removes uploads their agents abandoned mid-way.
+func (d *Dispatcher) pruneMountUploads() {
+	root := filepath.Join(d.cfg.CacheDir, mountStagingDir)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > mountUploadMaxIdle {
+			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
+	}
+}
+
+func (d *Dispatcher) commitMount(params mountCommitParams) (mountStatus, string, error) {
+	if !mountUploadPattern.MatchString(params.Upload) {
+		return mountStatus{}, "BAD_REQUEST", fmt.Errorf("invalid upload id: %q", params.Upload)
+	}
+	staging := d.mountUploadDir(params.Upload)
+	// The upload is spent whether or not it commits.
+	defer os.RemoveAll(staging)
+	target, err := d.mountHostDir(params.Path)
+	if err != nil {
+		return mountStatus{}, "BAD_REQUEST", err
+	}
+	if params.Revision == "" || len(params.Revision) > mountRevisionMaxLen {
+		return mountStatus{}, "BAD_REQUEST", errors.New("invalid revision")
+	}
+	if err := verifyMountUpload(staging, params.Files); err != nil {
+		return mountStatus{}, "BAD_REQUEST", err
 	}
 
 	mountsMu.Lock()
 	defer mountsMu.Unlock()
 	previous := staging + ".previous"
 	if err := os.Rename(target, previous); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return d.failed(request, "", "IO_ERROR", err.Error())
+		return mountStatus{}, "IO_ERROR", err
 	}
 	if err := os.Rename(staging, target); err != nil {
 		_ = os.Rename(previous, target)
-		return d.failed(request, "", "IO_ERROR", err.Error())
+		return mountStatus{}, "IO_ERROR", err
 	}
 	_ = os.RemoveAll(previous)
 	state := d.readMountState()
 	state[params.Path] = params.Revision
 	if err := d.writeMountState(state); err != nil {
-		return d.failed(request, "", "IO_ERROR", err.Error())
+		return mountStatus{}, "IO_ERROR", err
 	}
-	return mountStatus{Path: params.Path, HostPath: target, Revision: params.Revision}
+	return mountStatus{Path: params.Path, HostPath: target, Revision: params.Revision}, "", nil
 }
 
-func writeMountFile(root string, file mountFile) error {
+// verifyMountUpload checks the staged files are exactly the manifest, then applies executable modes.
+func verifyMountUpload(staging string, manifest []mountManifestFile) error {
+	staged, err := stagedMountFiles(staging)
+	if errors.Is(err, os.ErrNotExist) && len(manifest) == 0 {
+		return os.MkdirAll(staging, mountDirMode)
+	}
+	if err != nil {
+		return fmt.Errorf("upload is not staged: %w", err)
+	}
+	if len(staged) != len(manifest) {
+		return fmt.Errorf("upload holds %d files, manifest lists %d", len(staged), len(manifest))
+	}
+	for _, file := range manifest {
+		size, ok := staged[file.Path]
+		if !ok || size != file.Size {
+			return fmt.Errorf("staged %s does not match the manifest (%d bytes, want %d)", file.Path, size, file.Size)
+		}
+		if file.Executable {
+			if err := os.Chmod(filepath.Join(staging, filepath.FromSlash(file.Path)), mountExecMode); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func stagedMountFiles(staging string) (map[string]int64, error) {
+	files := map[string]int64{}
+	err := filepath.WalkDir(staging, func(current string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(staging, current)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = info.Size()
+		return nil
+	})
+	return files, err
+}
+
+func writeMountFile(root string, file mountPutFile) error {
 	rel := file.Path
 	if rel == "" || strings.ContainsAny(rel, "\\\x00:") || path.IsAbs(rel) || path.Clean(rel) != rel || rel == ".." || strings.HasPrefix(rel, "../") {
 		return fmt.Errorf("invalid mount file path: %q", rel)
@@ -231,11 +398,20 @@ func writeMountFile(root string, file mountFile) error {
 	if err := os.MkdirAll(filepath.Dir(target), mountDirMode); err != nil {
 		return err
 	}
-	mode := os.FileMode(mountFileMode)
-	if file.Executable {
-		mode = mountExecMode
+	flags := os.O_WRONLY | os.O_CREATE
+	if file.Offset == 0 {
+		flags |= os.O_TRUNC
 	}
-	return os.WriteFile(target, content, mode)
+	handle, err := os.OpenFile(target, flags, mountFileMode)
+	if err != nil {
+		return err
+	}
+	// Rewriting a range is harmless; skipping one would leave a hole.
+	if info, err := handle.Stat(); err != nil || file.Offset < 0 || file.Offset > info.Size() {
+		return errors.Join(fmt.Errorf("invalid offset %d for %s", file.Offset, rel), err, handle.Close())
+	}
+	_, err = handle.WriteAt(content, file.Offset)
+	return errors.Join(err, handle.Close())
 }
 
 // ClearMounts empties every mount; sandboxd calls it at start and on exit so mounts live

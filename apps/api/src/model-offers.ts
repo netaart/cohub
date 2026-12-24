@@ -17,13 +17,14 @@ const NO_OFFER: PricingModelOffer = { offer: null, quota: null };
  * per listing; if they cannot be read the public price is shown, since display never decides a charge.
  */
 export async function priceModelListing<T>(
-  userId: string,
+  userId: string | null,
   items: readonly T[],
   subjectOf: (item: T) => PricingSubject,
 ): Promise<PricingModelOffer[]> {
   const config = await usagePricing.loadConfig();
   let benefits: Promise<readonly BillingActiveBenefit[]> | null = null;
-  const loadBenefits = () => {
+  const loadBenefits = async () => {
+    if (!userId) return [];
     benefits ??= billingOperations.getActiveBenefits({ userId }).catch((error) => {
       logger.warn("[Billing] benefits unavailable; listing public prices", { userId, error });
       return [];

@@ -1,4 +1,4 @@
-import { apps, cronJobs, modelUsageStatsHourly, spaceChannels, userChannels } from "@cohub/db";
+import { apps, cronJobs, modelUsageStatsHourly, spaceChannels, userConnections } from "@cohub/db";
 import {
   normalizeUsageAttribution,
   parseHookAttributionId,
@@ -90,8 +90,8 @@ async function resolveSubjects(db: Executor, subjects: Array<{ kind: string; id:
       : [],
     cronIds.length ? db.select({ id: cronJobs.id, title: cronJobs.title, spaceId: cronJobs.spaceId }).from(cronJobs).where(inArray(cronJobs.id, cronIds)) : [],
     channelIds.length
-      ? db.select({ id: spaceChannels.id, spaceId: spaceChannels.spaceId, name: userChannels.name, provider: userChannels.provider })
-        .from(spaceChannels).innerJoin(userChannels, eq(userChannels.id, spaceChannels.channelId)).where(inArray(spaceChannels.id, channelIds))
+      ? db.select({ id: spaceChannels.id, spaceId: spaceChannels.spaceId, name: userConnections.label, connector: userConnections.connector })
+        .from(spaceChannels).innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId)).where(inArray(spaceChannels.id, channelIds))
       : [],
   ]);
   const names = new Map<string, { name: string | null; spaceId: string | null; listed?: boolean }>();
@@ -99,7 +99,7 @@ async function resolveSubjects(db: Executor, subjects: Array<{ kind: string; id:
     names.set(`app:${row.id}`, { name: appTitle(row.meta, row.slug), spaceId: row.spaceId, listed: row.status === "published" && row.visibility === "public" });
   }
   for (const row of cronRows) names.set(`schedule:${row.id}`, { name: row.title, spaceId: row.spaceId });
-  for (const row of channelRows) names.set(`channel:${row.id}`, { name: row.name?.trim() || row.provider, spaceId: row.spaceId });
+  for (const row of channelRows) names.set(`channel:${row.id}`, { name: row.name.trim() || row.connector, spaceId: row.spaceId });
   return (attribution: UsageAttribution): UsageAttributionSubject => {
     const redacted = { kind: attribution.kind, id: "", name: null, spaceId: null };
     if (hidden.has(attribution.kind)) return redacted;
@@ -112,12 +112,15 @@ async function resolveSubjects(db: Executor, subjects: Array<{ kind: string; id:
   };
 }
 
-export async function readLedgerTags<T extends { description: string | null }>(db: Executor, items: T[], view?: SpaceAttributionView) {
+export async function readLedgerTags<T extends { description: string | null; quota?: { units: number } | null }>(db: Executor, items: T[], view?: SpaceAttributionView) {
   const parsed = items.map((item) => ({ item, tags: readUsageReason(item.description) }));
   const subject = await resolveSubjects(db, parsed.flatMap(({ tags }) => tags.attribution ? [tags.attribution] : []), view);
   return parsed.map(({ item, tags }) => ({
     ...item,
     description: tags.text,
+    model: tags.model,
+    pricing: item.quota ? { listUsd: null, multiplier: null, quota: { covered: item.quota.units, requested: item.quota.units } } : tags.pricing,
+    counterparty: tags.counterparty,
     actorUserId: tags.actorUserId ?? null,
     attribution: tags.attribution ? subject(tags.attribution) : null,
   }));

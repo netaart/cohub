@@ -20,6 +20,8 @@ export async function reportLocalRuntimeStatus(database: Pick<typeof db, "transa
       .where(and(eq(spaceSandboxes.spaceId, report.spaceId), eq(spaceSandboxes.provider, "local")))
       .for("update").limit(1);
     if (!sandbox) return false;
+    // A machine reports its Spaces through the relay.
+    if (sandbox.machineId) return true;
     const meta = (sandbox.meta as Record<string, unknown> | null) ?? {};
     const ready = report.status === "ready";
     if (ready) {

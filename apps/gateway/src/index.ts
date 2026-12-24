@@ -49,11 +49,13 @@ import {
   anonymousEnvelope,
   anonymousRoomRequest,
 } from "./anonymous-viewers.js";
-import { authenticateRealtimeToken, authorizeBoardAwareness, authorizeRealtimeRooms, notifySpacePresenceUpdated, requestGatewayChannelReconcile, submitInternalSessionPrompt, InternalPromptError, type RealtimeAuthResult } from "./api-client.js";
+import { loadSuspensions, authenticateRealtimeToken, authorizeBoardAwareness, authorizeRealtimeRooms, notifySpacePresenceUpdated, requestGatewayChannelReconcile, submitInternalSessionPrompt, InternalPromptError, type RealtimeAuthResult } from "./api-client.js";
 import { listenOutboundCommands, initOutboundConsumerGroup } from "./bus.js";
+import { listenWebhooks } from "./webhook-consumer.js";
 import { summarizeRedisUrl } from "./logging.js";
 import { gatewayConfig } from "./config.js";
 import { GatewayManager } from "./manager/index.js";
+import { admissionForOutbound } from "./listener-host.js";
 import {
   BOARD_SCRIPT_MAX_BROADCASTS_PER_SECOND,
   consumeBoardAwarenessRate,
@@ -62,6 +64,8 @@ import {
 } from "./board-awareness-admission.js";
 import { markChannelDegraded, touchChannelOutbound } from "./channel-health.js";
 import { handleAsrWebSocketConnection } from "./asr/session.js";
+import { handleVoiceCallConnection } from "./voice-call/session.js";
+import { observeTurnEvent } from "./turn-watch.js";
 import { handleRelayControlConnection, handleRelayDataConnection, handleRelayDataForwardConnection, handleRelayPeerConnection } from "./relay/index.js";
 import { closeRuntimeRelay, handleRuntimeConnection, handleRuntimePeer, startRuntimeStopSubscriber } from "./relay/runtime.js";
 import {
@@ -93,6 +97,7 @@ type WsConnectionContext = {
   userName?: string;
   userAvatarUrl?: string;
   token?: string;
+  sourceSpaceId?: string;
   capabilities: Set<string>;
   rooms: Set<RealtimeRoom>;
   presenceMetaBySpace: Map<string, Record<string, unknown> | null>;
@@ -103,7 +108,7 @@ type WsConnectionContext = {
   boardScriptRate: BoardAwarenessRate;
   boardAwarenessPending: number;
   boardAwarenessTail: Promise<void>;
-  appRooms: Map<string, { participantId: string; ticket: string; room: import("@cohub/protocol/realtime").RealtimeRoomDescriptor; hosted?: boolean }>;
+  appRooms: Map<string, { spaceId: string; participantId: string; ticket: string; room: import("@cohub/protocol/realtime").RealtimeRoomDescriptor; hosted?: boolean }>;
   appRoomOpsPending: number;
   appRoomOpsTail: Promise<void>;
   appRoomPresenceRate: AppRoomPresenceRate;
@@ -299,6 +304,7 @@ const resetConnectionIdentity = async (ctx: WsConnectionContext) => {
   ctx.userName = undefined;
   ctx.userAvatarUrl = undefined;
   ctx.token = undefined;
+  ctx.sourceSpaceId = undefined;
 };
 
 const adoptAnonymousIdentity = async (ctx: WsConnectionContext, socket: WebSocket, requestId?: string) => {
@@ -715,6 +721,10 @@ const authorizeRooms = async (authToken: string | null, rooms: RealtimeRoom[]) =
   const misses: RealtimeRoom[] = [];
 
   for (const room of rooms) {
+    if (suspendedRooms.has(room)) {
+      rejected.push({ room, code: "UNAVAILABLE", message: "Space suspended" });
+      continue;
+    }
     const cached = getCachedRoomAuth(authToken, room);
     if (!cached) {
       misses.push(room);
@@ -747,6 +757,55 @@ const authorizeRoomsForConnection = async (ctx: WsConnectionContext, rooms: Real
   if (!ctx.token) throw new Error("authentication required");
   return authorizeRooms(ctx.token, rooms);
 };
+
+let suspendedSpaces = new Set<string>();
+let suspendedRooms = new Set<RealtimeRoom>();
+
+async function syncSuspensions() {
+  try {
+    const { spaceIds, boardIds } = await loadSuspensions();
+    const rooms = new Set([...spaceIds.map(getRealtimeSpaceRoom), ...boardIds.map(getRealtimeBoardRoom)]);
+    if (rooms.size !== suspendedRooms.size || [...rooms].some((room) => !suspendedRooms.has(room))) {
+      roomAuthCache.clear();
+      boardAwarenessAuthCache.clear();
+    }
+    suspendedRooms = rooms;
+    suspendedSpaces = new Set(spaceIds);
+    if (!rooms.size) return;
+    for (const room of rooms) {
+      for (const id of wsConnectionIdsByRoom.get(room) ?? []) {
+        const ctx = wsConnections.get(id);
+        if (!ctx) continue;
+        const socket = wsSockets.get(id);
+        const spaceId = getSpaceIdFromRoom(room);
+        if (socket && spaceId) sendWsEnvelope(socket, buildRealtimeEnvelope({
+          domain: "space", type: "space.list.changed", spaceId, payload: { spaceId, revision: new Date().toISOString() },
+        }));
+        unsubscribeConnectionFromRoom(ctx, room);
+        if (ctx.anonymous && !ctx.rooms.size) ctx.anonymous.idleSince = Date.now();
+        void persistWsConnection(ctx).catch(() => undefined);
+        if (socket) sendWsEnvelope(socket, buildRealtimeEnvelope({
+          domain: "system", type: "system.subscribe.error", requestId: null,
+          payload: { rejected: [{ room, code: "UNAVAILABLE", message: "Space suspended" }] },
+        }));
+      }
+    }
+    for (const ctx of wsConnections.values()) {
+      if (ctx.sourceSpaceId && suspendedSpaces.has(ctx.sourceSpaceId)) {
+        wsSockets.get(ctx.connectionId)?.close(4001, "access revoked");
+        continue;
+      }
+      for (const [roomId, membership] of ctx.appRooms) {
+        const socket = wsSockets.get(ctx.connectionId);
+        if (socket && suspendedSpaces.has(membership.spaceId)) await closeAppRoomMembership(ctx, socket, roomId, "revoked");
+      }
+    }
+  } catch (error) {
+    logger.warn("[Gateway] Space suspension sync failed", { error });
+  } finally {
+    setTimeout(syncSuspensions, 5_000).unref();
+  }
+}
 
 const startAnonymousReauthorization = () => {
   setInterval(async () => {
@@ -831,6 +890,7 @@ const resolveRealtimeRoomsForEnvelope = (payload: GatewayWsBroadcastPayload): Re
 };
 
 async function fanOutBroadcastToLocalSockets(payload: GatewayWsBroadcastPayload) {
+  if (payload.spaceId && suspendedSpaces.has(payload.spaceId)) return;
   const envelope = sanitizeSessionStatsEvent(payload as RealtimeEnvelope);
   const deliveredConnectionIds = new Set<string>();
 
@@ -874,6 +934,7 @@ async function startSpaceOutputSubscriber() {
         logger.error("[Gateway] Invalid realtime payload:", parsed.error.issues);
         return;
       }
+      observeTurnEvent(parsed.data as RealtimeEnvelope);
       void fanOutBroadcastToLocalSockets(parsed.data as GatewayWsBroadcastPayload).catch((error) => {
         logger.error("[Gateway] Failed to fan out realtime payload:", error);
       });
@@ -940,6 +1001,7 @@ async function main() {
   logStartupInfo();
 
   startWsConnectionSweeper();
+  void syncSuspensions();
   startAnonymousReauthorization();
   await startSpaceOutputSubscriber();
   await startRuntimeStopSubscriber();
@@ -1008,41 +1070,51 @@ async function main() {
   const outboundListener = listenOutboundCommands(manager.nodeId, async (cmd: PlannedGatewayOutboundCommand, context) => {
     logger.info("[Gateway] Received outbound command:", {
       commandId: cmd.commandId,
+      connectionId: cmd.connectionId,
       channelId: cmd.channelId,
       provider: cmd.provider,
       externalChatId: cmd.externalChatId,
       contentPreview: cmd.content.map((c: { type: string }) => c.type).join(", "),
     });
 
-    const provider = manager.getProvider(cmd.channelId);
-    if (!provider) {
-      logger.warn(`[Gateway] Command rejected: provider not found for channel ${cmd.channelId}`);
-      logger.warn(`[Gateway] Active channels: ${manager.getActiveChannelIds().join(", ") || "none"}`);
+    const listener = manager.getListener(cmd.connectionId);
+    if (!listener) {
+      logger.warn(`[Gateway] Command deferred: no listener for connection ${cmd.connectionId}`);
       // Routing flap — don't thrash channel health to degraded.
-      return { success: false, deferred: true, error: `Provider not found for channel ${cmd.channelId}` };
+      return { success: false, deferred: true, error: `Connection ${cmd.connectionId} is not listening` };
+    }
+    const admission = await admissionForOutbound(cmd);
+    if (!admission) {
+      logger.warn(`[Gateway] Command dropped: channel ${cmd.channelId} no longer answers ${cmd.externalChatId} on connection ${cmd.connectionId}`);
+      return { success: false, retryable: false, error: `Channel ${cmd.channelId} no longer answers this chat` };
     }
 
-    logger.info(`[Gateway] Routing command ${cmd.commandId} to ${cmd.provider} provider`);
     try {
-      const result = await provider.handleOutbound(cmd, context);
+      const result = await listener.deliver(cmd, admission, context);
       if (result.success) {
         // Only stamp outbound activity when a message was actually delivered.
         if (result.externalMessageId) {
-          void touchChannelOutbound(cmd.channelId).catch(() => undefined);
+          void touchChannelOutbound(cmd.connectionId).catch(() => undefined);
         }
       } else {
-        void markChannelDegraded(cmd.channelId, result.error ?? "Outbound failed").catch(() => undefined);
+        void markChannelDegraded(cmd.connectionId, result.error ?? "Outbound failed", { outbound: true }).catch(() => undefined);
       }
       logger.info(`[Gateway] Command ${cmd.commandId} result:`, result.success ? "success" : `failed: ${result.error}`);
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error(`[Gateway] Command ${cmd.commandId} threw:`, error);
-      void markChannelDegraded(cmd.channelId, message).catch(() => undefined);
+      void markChannelDegraded(cmd.connectionId, message, { outbound: true }).catch(() => undefined);
       throw error;
     }
   }, outboundController.signal).catch((error) => {
     logger.error("[Gateway] Fatal error listening to outbound stream:", error);
+  });
+  const webhookListener = listenWebhooks(manager.nodeId, (connectionId, rev) => {
+    const listener = manager.getListener(connectionId, rev);
+    return listener?.receive?.bind(listener);
+  }, outboundController.signal).catch((error) => {
+    logger.error("[Gateway] Fatal error listening to webhook stream:", error);
   });
 
   const app = new Hono();
@@ -1080,6 +1152,7 @@ async function main() {
   const server = serve({ fetch: app.fetch, port: gatewayConfig.port }) as unknown as import("node:http").Server;
   const wss = new WebSocketServer({ noServer: true });
   const asrWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const voiceCallWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   // Local sandbox relay: control (runner⇒gateway), data (runner dial-out), and
   // peer (agent/worker⇒gateway) channels. Large payloads flow on data channels.
   const relayControlWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -1090,6 +1163,7 @@ async function main() {
   const websocketRoutes = new Map<string, WebSocketServer>([
     ["/ws", wss],
     ["/asr/ws", asrWss],
+    ["/voice-call/ws", voiceCallWss],
     ["/sandbox/relay", relayControlWss],
     ["/sandbox/relay/data", relayDataWss],
     ["/runtime/relay", runtimeWss],
@@ -1145,6 +1219,7 @@ async function main() {
 
   runtimeWss.on("connection", (socket, request) => handleRuntimeConnection(socket, request));
   asrWss.on("connection", handleAsrWebSocketConnection);
+  voiceCallWss.on("connection", handleVoiceCallConnection);
   relayControlWss.on("connection", (socket, request) => void handleRelayControlConnection(socket, request));
   relayDataWss.on("connection", (socket, request) => handleRelayDataConnection(socket, request));
 
@@ -1227,6 +1302,7 @@ async function main() {
           ctx.userName = typeof result.user.nick_name === "string" ? result.user.nick_name : undefined;
           ctx.userAvatarUrl = typeof result.user.avatar_url === "string" ? result.user.avatar_url : undefined;
           ctx.token = token;
+          ctx.sourceSpaceId = result.sourceSpaceId;
           ctx.capabilities = new Set(
             Array.isArray(message.payload.capabilities)
               ? message.payload.capabilities.filter((value) => typeof value === "string" && value.trim())
@@ -1598,7 +1674,7 @@ async function main() {
       logger.error("[Gateway] Outbound shutdown timed out; unfinished commands remain pending");
       process.exit(1);
     }, 30_000);
-    await outboundListener;
+    await Promise.all([outboundListener, webhookListener]);
     const results = await Promise.allSettled([manager.stop(), closeRuntimeRelay()]);
     clearTimeout(drainTimeout);
     const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -1609,45 +1685,6 @@ async function main() {
 
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
-
-  if (process.env.DEBUG_MODE === "true") {
-    logger.info("[Gateway] DEBUG_MODE enabled.");
-
-    const startDebugProvider = async (channelId: string, providerType: string, credential: string | { appId: string; appSecret: string; brand?: string }) => {
-      logger.info(`[Debug] Initializing test channel: ${channelId} (${providerType})`);
-
-      if (providerType === "discord" && typeof credential === "string") {
-        const { DiscordProvider } = await import("./providers/discord/index.js");
-        const provider = new DiscordProvider(channelId, credential);
-        // @ts-expect-error
-        manager.providers.set(channelId, provider);
-      } else if (providerType === "feishu" && typeof credential === "object") {
-        const { FeishuProvider } = await import("./providers/feishu/index.js");
-        const provider = new FeishuProvider(channelId, {
-          appId: credential.appId,
-          appSecret: credential.appSecret,
-          brand: (credential.brand as "feishu" | "lark") ?? "feishu",
-        });
-        // @ts-expect-error
-        manager.providers.set(channelId, provider);
-      }
-    };
-
-    if (process.env.DEBUG_DISCORD_BOT_TOKEN) {
-      await startDebugProvider("debug-discord", "discord", process.env.DEBUG_DISCORD_BOT_TOKEN);
-    }
-    if (process.env.DEBUG_TELEGRAM_BOT_TOKEN) {
-      await startDebugProvider("debug-telegram", "telegram", process.env.DEBUG_TELEGRAM_BOT_TOKEN);
-    }
-    if (process.env.DEBUG_FEISHU_APP_ID) {
-      await startDebugProvider("debug-feishu", "feishu", {
-        appId: process.env.DEBUG_FEISHU_APP_ID,
-        appSecret: process.env.DEBUG_FEISHU_APP_SECRET ?? "",
-        brand: process.env.DEBUG_FEISHU_BRAND ?? "feishu",
-      });
-    }
-
-  }
 }
 
 main().catch((error) => logger.error("[Gateway] main failed", error));

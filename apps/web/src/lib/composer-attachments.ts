@@ -1,17 +1,11 @@
 import type { ContentBlock } from "@cohub/protocol/core";
+import { isPreparableImageFile } from "@neta-art/cohub/media";
 
 export const MAX_COMPOSER_ATTACHMENTS = 14;
 export const MAX_COMPOSER_TEXT_ATTACHMENT_BYTES = 200 * 1024;
 
 const LARGE_PASTE_MIN_CHARS = 20_000;
 const LARGE_PASTE_MIN_LINES = 500;
-
-const supportedImageMimeTypes = new Set([
-	"image/jpeg",
-	"image/png",
-	"image/gif",
-	"image/webp",
-]);
 
 const imageExtensions = new Set([
 	"jpg",
@@ -20,8 +14,10 @@ const imageExtensions = new Set([
 	"gif",
 	"webp",
 	"svg",
+	"svgz",
 	"avif",
 	"bmp",
+	"dib",
 	"ico",
 	"tif",
 	"tiff",
@@ -149,8 +145,9 @@ export function createComposerAttachmentId(file: File) {
 	return `${file.name}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Raster images become chat images; one this browser cannot decode falls back to a file attachment. */
 export function isSupportedComposerImageFile(file: File) {
-	return supportedImageMimeTypes.has(file.type);
+	return isPreparableImageFile(file);
 }
 
 export function isComposerImageFile(file: File) {

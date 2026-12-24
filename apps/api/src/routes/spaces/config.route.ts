@@ -3,7 +3,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { Hono } from "hono";
 import { db } from "../../db/index.js";
 import { spaces } from "@cohub/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { useAuth, getOptionalAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { getSandboxImageCatalog, resolveSpaceSandboxPreferences } from "../../space-sandbox-preferences.js";
 import { parseSandboxPreferences } from "../../sandbox-preferences.js";
@@ -18,6 +18,13 @@ import { serializeSpaceForResponse } from "./space-response.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
+
+const updateSpaceConfig = (spaceId: string, meta: { config: unknown }, activity: { lastActivityAt?: Date } = {}) =>
+  db.update(spaces).set({
+    meta: sql`jsonb_set(coalesce(${spaces.meta}, '{}'::jsonb), '{config}', ${JSON.stringify(meta.config)}::jsonb)`,
+    updatedAt: new Date(),
+    ...activity,
+  }).where(eq(spaces.id, spaceId)).returning();
 
 router.get("/:id/config", async (c) => {
   const user = getOptionalAuth(c);
@@ -83,7 +90,7 @@ router.patch("/:id/config", async (c) => {
     return c.json({ code: "guest_app_invalid", message: "guest page must be a published public App in this Space" }, 400);
   }
   if (!body.sandbox && guest !== undefined) {
-    const [updated] = await db.update(spaces).set({ meta: mergeSpaceConfig(space, { guest }), updatedAt: new Date() }).where(eq(spaces.id, spaceId)).returning();
+    const [updated] = await updateSpaceConfig(spaceId, mergeSpaceConfig(space, { guest }));
     if (!updated) return c.json({ message: "failed to update space config" }, 500);
     await dispatchSpaceListChanged(spaceId);
     return c.json({ space: await serializeSpaceForResponse(updated, user) });
@@ -119,7 +126,7 @@ router.patch("/:id/config", async (c) => {
     ...(body.sandbox?.image !== undefined ? { image: body.sandbox.image } : {}),
   }, guest });
 
-  const [updated] = await db.update(spaces).set({ meta: nextMeta, updatedAt: new Date(), lastActivityAt: new Date() }).where(eq(spaces.id, spaceId)).returning();
+  const [updated] = await updateSpaceConfig(spaceId, nextMeta, { lastActivityAt: new Date() });
   if (!updated) return c.json({ message: "failed to update space config" }, 500);
 
   const sandbox = await getSpaceSandboxBySpaceId(spaceId);

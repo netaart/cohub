@@ -4,6 +4,7 @@ import type { ContentBlock } from "@cohub/protocol/core";
 import { persistAssistantMessage } from "./persistence.js";
 import { sendOutput } from "./redis.js";
 import { logger } from "./logger.js";
+import { closeOpenCalls } from "./turn-resume.js";
 import type { CohubModel } from "./runtime/model-registry.js";
 import { getCurrentToolExecutionContext } from "./tool-context.js";
 import type { AgentTurnAbortEvent } from "@cohub/protocol";
@@ -312,6 +313,7 @@ export async function persistInterruptedAssistantSnapshot(
   handle.interruptedSnapshotTurnIds.add(turnId);
   const now = new Date().toISOString();
   const reason = input.abortEvent?.reason ?? "abort";
+  const replaceMessageId = handle.activeAssistantContext?.replaceMessageId ?? null;
   const content = closeInterruptedToolCalls(structuredClone(handle.streamState.content), { reason, timestamp: now });
   const model = handle.session.agent.state.model;
   const entryId = randomUUID().slice(0, 8);
@@ -349,11 +351,15 @@ export async function persistInterruptedAssistantSnapshot(
       contextWindow: handle.session.agent.state.model.contextWindow,
       contextWindowSource: (handle.session.agent.state.model as CohubModel).contextWindowSource,
       modelRegistry: handle.session.modelRegistry,
+      replaceMessageId,
     });
   });
 
-  handle.sessionManager.appendMessage(assistantMessage as never, { id: entryId });
-  handle.session.agent.state.messages.push(assistantMessage as never);
+  if (replaceMessageId) closeOpenCalls(handle, "Tool execution was interrupted.");
+  else {
+    handle.sessionManager.appendMessage(assistantMessage as never, { id: entryId });
+    handle.session.agent.state.messages.push(assistantMessage as never);
+  }
   await handle.sessionManager.flush();
   handle.interruptedSnapshotTurnIds.add(turnId);
 

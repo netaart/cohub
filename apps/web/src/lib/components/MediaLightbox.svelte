@@ -3,6 +3,7 @@ import { imageVariantUrl, mediaPreviewCandidates } from "@neta-art/cohub/media";
 import {
 	AlertCircle,
 	AudioLines,
+	Box,
 	ChevronLeft,
 	ChevronRight,
 	Download,
@@ -20,6 +21,7 @@ import { innerHeight, innerWidth } from "svelte/reactivity/window";
 import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import ImageViewer from "#lib/components/ImageViewer.svelte";
+import LazyModelPreview from "#lib/components/LazyModelPreview.svelte";
 import MediaAskBar from "#lib/components/MediaAskBar.svelte";
 import MediaFilmstrip from "#lib/components/MediaFilmstrip.svelte";
 import MediaMarkLayer from "#lib/components/MediaMarkLayer.svelte";
@@ -27,6 +29,7 @@ import {
 	type MediaItem,
 	mediaLightbox,
 } from "#lib/components/media-lightbox.svelte.ts";
+import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { isMobileComposerInput } from "#lib/composer-keyboard.ts";
 import { downloads, saveFile } from "#lib/downloads.svelte.ts";
 import {
@@ -47,10 +50,10 @@ import {
 } from "#lib/media/media-ask.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { mediaFilename } from "#lib/media-download.ts";
+import { remoteModelSource } from "#lib/model3d/remote-source.ts";
 import { EASE_OUT } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
-import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 
 const SLIDE_GAP_PX = 16;
 const SETTLE_MS = 220;
@@ -119,6 +122,17 @@ function imageFailed(src: string) {
 	else detail = true;
 }
 
+const coarsePointer =
+	typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
+function modelSource(item: MediaItem, src: string) {
+	return remoteModelSource({
+		url: src,
+		name: item.filename,
+		mimeType: item.mimeType,
+	});
+}
+
 function aspect(item: MediaItem) {
 	return item.width && item.height
 		? `${item.width} / ${item.height}`
@@ -130,7 +144,12 @@ const imageReady = $derived(
 );
 const zoomed = $derived(imageReady && zoom > 1);
 const caption = $derived(
-	Boolean(current?.title || current?.subtitle || current?.onDetails),
+	Boolean(
+		current?.title ||
+			current?.subtitle ||
+			current?.onDetails ||
+			current?.actions?.length,
+	),
 );
 const trackStyle = $derived(
 	`transform: translate3d(${offset.x}px, ${offset.y}px, 0); transition: ${settling ? `transform ${SETTLE_MS}ms ${EASE_OUT}` : "none"};`,
@@ -244,18 +263,27 @@ function jump(target: number) {
 	mediaLightbox.go(target);
 }
 
-function openDetails(item: MediaItem) {
-	const onDetails = item.onDetails;
+function closeThen(run: (() => void) | undefined) {
 	mediaLightbox.close();
-	onDetails?.();
+	run?.();
 }
 
 // ─── Gestures ───
 
+function hasFullscreenMedia() {
+	const fullscreen = document.fullscreenElement;
+	return fullscreen && fullscreen !== rootEl && rootEl?.contains(fullscreen);
+}
+
 function canSwipeFrom(event: PointerEvent) {
-	if (zoomed || marking) return false;
+	if (zoomed || marking || hasFullscreenMedia()) return false;
 	const target = event.target instanceof Element ? event.target : null;
-	if (target?.closest("button, a, input, textarea, footer")) return false;
+	if (
+		target?.closest(
+			"button, a, input, textarea, footer, [data-model-stage], [data-media-controls]",
+		)
+	)
+		return false;
 	const video = target?.closest("video");
 	return (
 		!video ||
@@ -301,6 +329,7 @@ function hitsMedia(x: number, y: number) {
 
 /** Close on taps outside the media; drags and content taps keep it open. */
 function onClick(event: MouseEvent) {
+	if (hasFullscreenMedia()) return;
 	const { clientX: x, clientY: y } = event;
 	if (press && Math.hypot(x - press.x, y - press.y) > CLICK_SLOP_PX) return;
 	const target = event.target instanceof Element ? event.target : null;
@@ -357,8 +386,12 @@ $effect(() => {
 // Resolve on-demand sources for the visible window.
 $effect(() => {
 	const visible = slides;
+	const active = index;
 	untrack(() => {
-		for (const slot of visible) mediaLightbox.load(slot);
+		for (const slot of visible) {
+			if (slot !== active && mediaLightbox.items[slot]?.type === "3d") continue;
+			mediaLightbox.load(slot);
+		}
 	});
 });
 
@@ -394,11 +427,14 @@ $effect(() => {
 $effect(() => {
 	if (!mediaLightbox.open) return;
 	function onKey(event: KeyboardEvent) {
+		if (hasFullscreenMedia()) return;
 		// Focused controls (seek and volume sliders, native video) own their keys.
 		const target = event.target instanceof Element ? event.target : null;
 		if (
 			event.key !== "Escape" &&
-			target?.closest("input, textarea, select, video, [contenteditable]")
+			target?.closest(
+				"input, textarea, select, video, canvas, [contenteditable]",
+			)
 		)
 			return;
 		switch (event.key) {
@@ -491,6 +527,10 @@ $effect(() => {
 				{@render failed()}
 			{/if}
 		</div>
+	{:else if !active && item.type === "3d"}
+		<MediaImage candidates={previews(item)} alt="" loading="eager" class="max-h-full max-w-full object-contain">
+			{#snippet fallback()}<Box class="h-8 w-8 text-overlay-control-text opacity-50" />{/snippet}
+		</MediaImage>
 	{:else if source.status === "loading"}
 		{@render pending(item)}
 	{:else if source.status === "error"}
@@ -509,15 +549,28 @@ $effect(() => {
 			class="self-stretch"
 			onerror={() => imageFailed(source.src)}
 		/>
+	{:else if item.type === "3d"}
+		{@const model = modelSource(item, source.src)}
+		{#if model}
+			<div class="model-frame">
+				<div class="model-stage" data-model-stage data-lightbox-content>
+					<LazyModelPreview source={model} url={source.src} poster={item.poster} isMobile={coarsePointer} />
+				</div>
+			</div>
+		{:else}
+			<div class="flex flex-col items-center gap-3 px-6 text-center" data-lightbox-content>
+				<Box class="h-8 w-8 text-overlay-control-text opacity-60" strokeWidth={1.5} />
+				<p class="max-w-xs text-[13px] leading-5 text-overlay-control-text">{m.model3d_format_unsupported({}, { locale })}</p>
+			</div>
+		{/if}
 	{:else if active && item.type === "video"}
 		<!-- svelte-ignore a11y_media_has_caption: Generated and shared videos carry no caption tracks. -->
-		<MediaVideo
+		<VideoPlayer
 			src={source.src}
 			poster={item.poster}
 			naturalWidth={item.width}
 			naturalHeight={item.height}
 			size={stageSize}
-			controls
 			autoplay
 			playsinline
 			aria-label={item.alt ?? m.media_preview({}, { locale })}
@@ -550,6 +603,7 @@ $effect(() => {
 	<div
 		bind:this={rootEl}
 		class="fixed inset-0 z-[var(--z-lightbox)] flex flex-col outline-none select-none"
+		class:bg-bg-content={current.type === "3d"}
 		style="touch-action: none;"
 		role="dialog"
 		aria-modal="true"
@@ -640,7 +694,7 @@ $effect(() => {
 		{#if caption || total > 1 || canAsk}
 			<footer class="relative z-10 mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-3 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]" data-lightbox-content>
 				{#if caption}
-					<div class="flex items-start gap-3">
+					<div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
 						<div class="min-w-0 flex-1 select-text">
 							{#if current.title}
 								<p class="line-clamp-2 text-[13px] leading-5 text-overlay-control-text" title={current.title}>{current.title}</p>
@@ -649,12 +703,20 @@ $effect(() => {
 								<p class="mt-0.5 truncate font-mono text-[11px] leading-4 text-overlay-control-text/60">{current.subtitle}</p>
 							{/if}
 						</div>
-						{#if current.onDetails}
-							<button type="button" class="pill shrink-0" onclick={() => openDetails(current)}>
-								<Info class="h-3.5 w-3.5" />
-								{m.generation_task_details({}, { locale })}
-							</button>
-						{/if}
+						<div class="flex flex-wrap gap-2 sm:shrink-0 sm:justify-end">
+							{#each current.actions ?? [] as action (action.label)}
+								<button type="button" class="pill" onclick={() => closeThen(action.run)}>
+									<action.icon class="h-3.5 w-3.5" />
+									{action.label}
+								</button>
+							{/each}
+							{#if current.onDetails}
+								<button type="button" class="pill" onclick={() => closeThen(current.onDetails)}>
+									<Info class="h-3.5 w-3.5" />
+									{m.generation_task_details({}, { locale })}
+								</button>
+							{/if}
+						</div>
 					</div>
 				{/if}
 				{#if total > 1}
@@ -678,6 +740,21 @@ $effect(() => {
 {/if}
 
 <style>
+	.model-frame {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		container-type: size;
+	}
+
+	.model-stage {
+		display: flex;
+		width: min(100cqw, 100cqh);
+		height: min(calc(100cqw + 96px), 100cqh);
+	}
+
 	.control {
 		display: inline-flex;
 		height: 36px;
@@ -720,8 +797,17 @@ $effect(() => {
 		transition: background-color 120ms ease;
 	}
 
-	.zoom-button:hover {
-		background: var(--overlay-control-bg-hover);
+	@media (hover: hover) {
+		.zoom-button:hover:not(:disabled) {
+			background: var(--overlay-control-bg-hover);
+		}
+	}
+
+	@media (pointer: coarse) {
+		.zoom-button {
+			height: 44px;
+			min-width: 44px;
+		}
 	}
 
 	.zoom-button:disabled {

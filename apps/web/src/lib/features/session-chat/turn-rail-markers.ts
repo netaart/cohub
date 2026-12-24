@@ -1,21 +1,33 @@
 export type TurnRailMarkerAnchor = {
 	sequence: number;
 	absoluteTop: number;
-	offsetHeight: number;
 };
 
-/**
- * Find the current turn for a content-space probe point (scrollTop plus the
- * viewport probe offset). Anchors ascend by document position, so the current
- * turn is the closest one at or above the probe — the first one when the
- * probe sits above them all. Replaces the former per-node viewport scan with
- * a binary search over cached geometry.
- */
+export type TurnRailViewport = {
+	scrollTop: number;
+	clientHeight: number;
+	scrollHeight: number;
+};
+
+const CURRENT_TURN_PROBE_RATIO = 0.35;
+const CURRENT_TURN_PROBE_MAX_PX = 160;
+const BOTTOM_PIN_PX = 2;
+
 export function findCurrentTurnAnchorSequence(
 	anchors: TurnRailMarkerAnchor[],
-	probe: number,
+	viewport: TurnRailViewport,
 ): number | null {
 	if (anchors.length === 0) return null;
+	const distanceFromBottom =
+		viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+	if (distanceFromBottom <= BOTTOM_PIN_PX)
+		return anchors[anchors.length - 1].sequence;
+	const probe =
+		viewport.scrollTop +
+		Math.min(
+			CURRENT_TURN_PROBE_MAX_PX,
+			viewport.clientHeight * CURRENT_TURN_PROBE_RATIO,
+		);
 	let low = 0;
 	let high = anchors.length - 1;
 	let candidate = -1;
@@ -31,61 +43,78 @@ export function findCurrentTurnAnchorSequence(
 	return anchors[Math.max(candidate, 0)].sequence;
 }
 
-/**
- * Map loaded user-turn anchors onto the custom scroll rail as a content minimap.
- *
- * Tops are document fractions of the timeline content range that starts at the
- * first measured user turn, so the first user message sits flush at the rail
- * top. Jump/scroll comfort offsets are intentionally excluded — those belong
- * only to scroll-into-view behavior, not marker placement.
- */
-export function measureTurnRailMarkers(input: {
-	scrollHeight: number;
-	clientHeight: number;
-	anchors: TurnRailMarkerAnchor[];
-}): { positions: Record<number, number>; heights: Record<number, number> } {
-	const scrollHeight = Math.max(1, input.scrollHeight);
-	const anchors = input.anchors.filter((anchor) =>
-		Number.isFinite(anchor.sequence),
-	);
-	if (anchors.length === 0) {
-		return { positions: {}, heights: {} };
-	}
+export type TurnRailSegment = {
+	sequence: number;
+	top: number;
+	height: number;
+};
 
-	// Content origin = first user bubble top (includes timeline padding). Zeroing
-	// here keeps the first turn marker flush with the rail top.
-	const origin = Math.min(
-		...anchors.map((anchor) => Math.max(0, anchor.absoluteTop)),
-	);
-	const contentSpan = Math.max(1, scrollHeight - origin);
+const SEGMENT_MIN_PX = 3;
+const SEGMENT_GAP_PX = 2;
+const THUMB_MIN_PX = 24;
 
-	const ranges = anchors.map((anchor, index) => {
-		const start = Math.max(0, anchor.absoluteTop - origin);
-		const next = anchors[index + 1];
-		const nextStart = next
-			? Math.max(0, next.absoluteTop - origin)
-			: contentSpan;
+export function layoutTurnRailSegments(
+	anchors: TurnRailMarkerAnchor[],
+	contentHeight: number,
+	trackHeight: number,
+): TurnRailSegment[] {
+	if (anchors.length === 0 || contentHeight <= 0 || trackHeight <= 0) return [];
+	const scale = trackHeight / contentHeight;
+	return anchors.map((anchor, index) => {
+		const start = Math.max(0, anchor.absoluteTop);
+		const end = Math.max(
+			start,
+			Math.min(contentHeight, anchors[index + 1]?.absoluteTop ?? contentHeight),
+		);
+		const top = Math.min(trackHeight - SEGMENT_MIN_PX, start * scale);
+		const span = (end - start) * scale;
 		return {
 			sequence: anchor.sequence,
-			offsetHeight: anchor.offsetHeight,
-			start,
-			end: Math.max(start, nextStart),
+			top,
+			height: Math.max(
+				SEGMENT_MIN_PX,
+				span > SEGMENT_GAP_PX * 2 ? span - SEGMENT_GAP_PX : span,
+			),
 		};
 	});
+}
 
-	const positions: Record<number, number> = {};
-	const heights: Record<number, number> = {};
-	for (const range of ranges) {
-		const turnHeight = Math.max(range.offsetHeight, range.end - range.start);
-		const position = Math.min(
-			100,
-			Math.max(0, (range.start / contentSpan) * 100),
-		);
-		positions[range.sequence] = Math.round(position * 10) / 10;
-		const heightPercent = (turnHeight / contentSpan) * 100;
-		heights[range.sequence] = Math.round(
-			Math.min(22, Math.max(8, heightPercent)),
-		);
-	}
-	return { positions, heights };
+function turnRailThumbHeight(
+	clientHeight: number,
+	contentHeight: number,
+	trackHeight: number,
+) {
+	return Math.min(
+		trackHeight,
+		Math.max(THUMB_MIN_PX, (clientHeight / contentHeight) * trackHeight),
+	);
+}
+
+export function layoutTurnRailThumb(
+	viewport: { scrollTop: number; clientHeight: number },
+	contentHeight: number,
+	trackHeight: number,
+): { top: number; height: number } | null {
+	const maxScroll = contentHeight - viewport.clientHeight;
+	if (trackHeight <= 0 || maxScroll <= 1) return null;
+	const height = turnRailThumbHeight(
+		viewport.clientHeight,
+		contentHeight,
+		trackHeight,
+	);
+	const progress = Math.min(1, Math.max(0, viewport.scrollTop / maxScroll));
+	return { top: progress * (trackHeight - height), height };
+}
+
+export function turnRailScrollTopAt(
+	thumbTop: number,
+	clientHeight: number,
+	contentHeight: number,
+	trackHeight: number,
+) {
+	const travel =
+		trackHeight - turnRailThumbHeight(clientHeight, contentHeight, trackHeight);
+	if (travel <= 0) return 0;
+	const progress = Math.min(1, Math.max(0, thumbTop / travel));
+	return progress * Math.max(0, contentHeight - clientHeight);
 }

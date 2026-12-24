@@ -3,33 +3,27 @@ import type { ViewportContext } from "@cohub/protocol";
 import { harnessLabel } from "@cohub/protocol/runtime";
 import type {
 	BillingConversionIntent,
+	Connection,
+	Machines,
 	PromptTemplateCatalogEntry,
 	SkillCatalogEntry,
 	SpaceMember,
-	VoiceInputClient,
 } from "@neta-art/cohub";
-import {
-	Check,
-	ChevronDown,
-	Maximize2,
-	Mic,
-	Minimize2,
-	Plus,
-	X,
-} from "lucide-svelte";
-import { flushSync, onMount } from "svelte";
-import ComposerModelTrigger from "#lib/components/composer/ComposerModelTrigger.svelte";
-import ComposerRuntimePicker from "#lib/components/composer/ComposerRuntimePicker.svelte";
+import { Maximize2, Mic, Minimize2, Plus, ScrollText, X } from "lucide-svelte";
+import { flushSync, onDestroy, onMount, type Snippet, untrack } from "svelte";
+import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
+import ComposerPicker from "#lib/components/composer/ComposerPicker.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
 import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
+import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import type {
 	CloudModels,
 	ComposerRuntime,
 } from "#lib/components/composer/runtime-picker.ts";
+import MentionMenu from "#lib/components/MentionMenu.svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.svelte.ts";
 import SessionChatQuickActions from "#lib/components/SessionChatQuickActions.svelte";
 import SlashCommandMenu from "#lib/components/SlashCommandMenu.svelte";
-import SpaceMentionMenu from "#lib/components/SpaceMentionMenu.svelte";
 import UploadProgress from "#lib/components/UploadProgress.svelte";
 import ViewportContextBlocks from "#lib/components/ViewportContextBlocks.svelte";
 import {
@@ -42,33 +36,67 @@ import {
 	MAX_COMPOSER_TEXT_ATTACHMENT_BYTES,
 } from "#lib/composer-attachments.ts";
 import {
-	COMPACT_COMPOSER_MIN_HEIGHT,
 	COMPOSER_BOUNDS_SELECTOR,
 	COMPOSER_CHROME_SELECTOR,
 	type ComposerMenuPlacement,
 	getBottomAnchoredScrollTop,
 	getCompactComposerMaxHeight,
+	getCompactComposerMinHeight,
 	getExpandedComposerHeight,
 	runComposerResizeTransition,
 } from "#lib/composer-expansion.ts";
 import {
 	getComposerKeyAction,
+	getMenuNavAction,
 	isMobileComposerInput,
+	moveMenuIndex,
 } from "#lib/composer-keyboard.ts";
 import {
-	COMPOSER_MODES,
 	type ComposerMode,
+	matchComposerModeCommand,
 	parseComposerModeCommand,
 } from "#lib/composer-mode.ts";
+import {
+	type ComposerSystemPromptView,
+	isSystemPromptFileName,
+	SYSTEM_PROMPT_ACCEPT,
+} from "#lib/composer-system-prompt.ts";
+import { connectionService } from "#lib/features/connections/connector-copy.ts";
+import * as account from "#lib/features/settings/account-data.ts";
 import type { PromptQuickAction } from "#lib/features/space/modules/prompt-template-controller.svelte.ts";
+import VoiceCallBar from "#lib/features/voice-call/VoiceCallBar.svelte";
+import {
+	type VoiceCallError,
+	VoiceCallSession,
+} from "#lib/features/voice-call/voice-call.svelte.ts";
+import { createGenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
+import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
+import { haptic } from "#lib/haptics.ts";
 import {
 	canOpenHostPermissionSettings,
 	openHostPermissionSettings,
 } from "#lib/host-permissions.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
+import { useShortViewport } from "#lib/layout/compact-shell.svelte.ts";
 import { getCohubAppLinkKey, parseCohubAppUrls } from "#lib/mentions/app.ts";
 import { resolveCohubAppLinkMentionLabels } from "#lib/mentions/app-link-resolve.ts";
+import {
+	buildConnectionMentionSnippet,
+	matchConnectionMentions,
+} from "#lib/mentions/connection.ts";
+import {
+	buildMachineMentionSnippet,
+	matchMachineMentions,
+} from "#lib/mentions/machine.ts";
+import {
+	buildMentionView,
+	type MentionKind,
+	type MentionSuggestion,
+	type MentionTab,
+	mentionOrder,
+	nextMentionTab,
+} from "#lib/mentions/mention-view.ts";
 import {
 	loadOfficialSpaceMention,
 	peekOfficialSpaceMention,
@@ -109,11 +137,10 @@ import {
 } from "#lib/mentions/space-trigger.ts";
 import {
 	buildUserMentionSnippet,
-	type MentionSuggestion,
 	matchMemberMentions,
 } from "#lib/mentions/user.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { sdk } from "#lib/sdk.ts";
+import { StableResults } from "#lib/search/result-frame.svelte.ts";
 import {
 	buildSlashCommandIndex,
 	type RankedSlashCommand,
@@ -130,6 +157,12 @@ import {
 	entriesFromFiles,
 	type LocalUploadEntry,
 } from "#lib/upload-entries.ts";
+import {
+	getVoiceInputClient,
+	hasUsedVoiceInput,
+	prepareVoiceInput,
+	rememberVoiceInputUse,
+} from "#lib/voice-input.ts";
 
 type SelectedModel = {
 	provider: string;
@@ -146,6 +179,7 @@ type Props = {
 	isRunning?: boolean;
 	aborting?: boolean;
 	streamError?: string;
+	streamErrorHref?: string | null;
 	showBillingAction?: boolean;
 	billingIntent?: BillingConversionIntent | null;
 	placeholder?: string;
@@ -154,6 +188,7 @@ type Props = {
 	currentModel?: SelectedModel | null;
 	runtime?: ComposerRuntime;
 	cloud?: Pick<CloudModels, "list" | "onOpen">;
+	generation?: ComposerGeneration;
 	modelOpen?: boolean;
 	/** Compact thinking level suffix; null/empty hides. */
 	thinkingLevelLabel?: string | null;
@@ -169,6 +204,7 @@ type Props = {
 	skills?: SkillCatalogEntry[];
 	skillsLoaded?: boolean;
 	currentSpaceId?: string | null;
+	sessionId?: string | null;
 	mobileAutoFocusOnMount?: boolean;
 	onsubmit: () => void;
 	onabort?: () => void;
@@ -177,7 +213,13 @@ type Props = {
 	) => void;
 	onremoveattachment?: (id: string) => void;
 	onremoveviewport?: (id: string) => void;
-	onModelSelect?: () => void;
+	header?: Snippet;
+	headerHasDraft?: boolean;
+	embedded?: boolean;
+	systemPrompt?: ComposerSystemPromptView | null;
+	onpicksystemprompt?: (file: File) => void;
+	ondiscardsystemprompt?: () => void;
+	onuseassystemprompt?: (attachmentId: string) => void;
 };
 
 let {
@@ -189,6 +231,7 @@ let {
 	isRunning = false,
 	aborting = false,
 	streamError = "",
+	streamErrorHref = null,
 	showBillingAction = false,
 	billingIntent = null,
 	placeholder = "",
@@ -197,6 +240,7 @@ let {
 	currentModel = null,
 	runtime,
 	cloud,
+	generation,
 	modelOpen = $bindable(false),
 	thinkingLevelLabel = null,
 	generationPolicyLabel = null,
@@ -208,43 +252,64 @@ let {
 	skills = [],
 	skillsLoaded = true,
 	currentSpaceId = null,
+	sessionId = null,
 	mobileAutoFocusOnMount = false,
 	onsubmit,
 	onabort,
 	onpickattachment,
 	onremoveattachment,
 	onremoveviewport,
-	onModelSelect,
+	header,
+	headerHasDraft = false,
+	embedded = false,
+	systemPrompt = null,
+	onpicksystemprompt,
+	ondiscardsystemprompt,
+	onuseassystemprompt,
 }: Props = $props();
 
 const locale = $derived(getLocale());
 const composerPlaceholder = $derived(
 	placeholder || m.composer_placeholder({}, { locale }),
 );
-const modeLabel = (item: ComposerMode) =>
-	item === "agent"
-		? m.composer_agent({}, { locale })
-		: item === "create"
-			? m.composer_create({}, { locale })
-			: m.composer_note({}, { locale });
+const modeLabels = $derived<Record<ComposerMode, string>>({
+	agent: m.composer_agent({}, { locale }),
+	chat: m.composer_chat({}, { locale }),
+	generate: m.composer_generate({}, { locale }),
+	note: m.composer_note({}, { locale }),
+});
+const modeLabel = (item: ComposerMode) => modeLabels[item];
 
 let rootEl = $state<HTMLDivElement | null>(null);
 let surfaceEl = $state<HTMLElement | null>(null);
+let submission = $state(0);
 let textareaEl = $state<HTMLTextAreaElement | null>(null);
 let mentionMirrorEl = $state<HTMLDivElement | null>(null);
 let fileInputEl = $state<HTMLInputElement | null>(null);
+let systemPromptInputEl = $state<HTMLInputElement | null>(null);
 let showPromptSuggestions = $state(false);
 let selectedPromptIndex = $state(0);
 let showSpaceMentions = $state(false);
 let selectedSpaceMentionIndex = $state(0);
 let selectedSpaceMentionId = $state<string | null>(null);
 let spaceMentionCorpus = $state.raw<SpaceMentionCorpus | null>(null);
-let remoteSpaceMentionItems = $state<SpaceMentionSuggestion[]>([]);
+let remoteSpaceMentionResult = $state.raw<{
+	key: string;
+	items: SpaceMentionSuggestion[];
+} | null>(null);
+let spaceMentionFallbackKey = $state<string | null>(null);
+let spaceMentionGraceTimer: number | null = null;
+let queuedMentionAccept = $state<string | null>(null);
+const mentionResults = new StableResults<MentionSuggestion>(
+	(item) => `${item.type}:${item.id}`,
+);
 let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
+let mentionMembersReady = $state(false);
+let mentionConnections = $state.raw<readonly Connection[]>([]);
+let mentionMachines = $state.raw<Machines | null>(null);
 let spaceMentionHoldExpired = $state(false);
 let spaceMentionHoldTimer: number | null = null;
-let spaceMentionRemoteDone = $state(true);
 let spaceMentionRemoteError = $state<string | null>(null);
 let spaceMentionSearchToken = 0;
 let activeSpaceMentionSearchKey: string | null = null;
@@ -255,6 +320,8 @@ let pastedAppResolveController: AbortController | null = null;
 let spaceMentionTrigger = $state<SpaceMentionTrigger | null>(null);
 /** Dismissed trigger key; stays closed until the active @token changes. */
 let dismissedSpaceMentionKey: string | null = null;
+let mentionTab = $state<MentionTab>("all");
+let mentionTabTriggerKey: string | null = null;
 /** Reactive caret — never read DOM selection inside effects. */
 let caret = $state<TextCaret>({ start: 0, end: 0 });
 let caretSyncFrame: number | null = null;
@@ -268,16 +335,24 @@ const slashMenuPlacement = $derived<ComposerMenuPlacement>(
 const mentionMenuPlacement = $derived<ComposerMenuPlacement>(
 	isComposerExpanded ? "inside-top" : "above",
 );
-let showModeMenu = $state(false);
-let voiceClient: VoiceInputClient | null = null;
+let selectedModeSuggestionIndex = $state(0);
+let dismissedModeSuggestionDraft = $state<string | null>(null);
+type VoiceSegment = { text: string; partial: string; done: boolean };
+let voiceState = $state<"idle" | "starting" | "listening">("idle");
+let voiceEpoch = 0;
+let voiceSegments: VoiceSegment[] = [];
+let voiceLatest: VoiceSegment | null = null;
 let voicePrefix = "";
 let voiceSuffix = "";
-let voiceCommittedText = "";
-let voicePartialText = $state("");
-let isVoiceRecording = $state(false);
-let isVoiceStarting = $state(false);
+let voiceDraft = "";
+let voiceButtonEl = $state<HTMLButtonElement | null>(null);
 let voiceError = $state<string | null>(null);
 let voiceDenied = $state(false);
+let voiceCall = $state<VoiceCallSession | null>(null);
+let voiceCallOrb = $state<HTMLElement | null>(null);
+let voiceCallArmed = $state(false);
+let voiceCallHoldTimer: number | null = null;
+let swallowVoiceClick = false;
 const composerInsertRanges = new Map<
 	string,
 	{ start: number; end: number; text: string }
@@ -288,13 +363,47 @@ const COMPOSER_MENTION_MIRROR_TEXT_LIMIT = 50_000;
 const BLUR_MENU_CLOSE_MS = 120;
 const LOCAL_MENTION_SEARCH_RETRY_MS = 80;
 const LOCAL_MENTION_HOLD_MS = 150;
+const REMOTE_MENTION_GRACE_MS = 500;
 
 let isTextareaFocused = $state(false);
 let resizeFrame: number | null = null;
 let textareaHeight = 0;
 
-const hasDraft = $derived(hasVisibleDraftText(value) || attachments.length > 0);
+const hasDraft = $derived(
+	hasVisibleDraftText(value) ||
+		attachments.length > 0 ||
+		headerHasDraft ||
+		(mode === "generate" &&
+			generation &&
+			allowsParameterOnlyGeneration(generation.model, generation.parameters)),
+);
 const showAbort = $derived(Boolean(isRunning && !hasDraft));
+
+const generationEstimate = createGenerationEstimate(() => {
+	const model = generation?.model;
+	if (mode !== "generate" || !generation || !model || !currentSpaceId)
+		return null;
+	// Only audio models price by text; skipping it elsewhere keeps typing from re-pricing.
+	const text = model.category === "audio" ? value.trim() : "";
+	const parameters = Object.fromEntries(
+		Object.entries(generation.parameters).filter(
+			([, parameter]) => parameter !== undefined,
+		),
+	);
+	return {
+		spaceId: currentSpaceId,
+		model: model.model,
+		content: [
+			...(text ? [{ type: "text" as const, text }] : []),
+			...attachments
+				.filter(isComposerImageAttachment)
+				.map(() => ({ type: "image" as const })),
+			...(generation.media ?? []),
+		],
+		...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+		...(generation.count > 1 ? { count: generation.count } : {}),
+	};
+});
 const submitDisabled = $derived(
 	disabled || sending || (!hasDraft && !showAbort),
 );
@@ -382,6 +491,17 @@ const slashCommandResults = $derived(
 		: [],
 );
 
+const modeSuggestions = $derived(
+	onmodechange ? (matchComposerModeCommand(value, modeLabels) ?? []) : [],
+);
+const showModeSuggestions = $derived(
+	modeSuggestions.length > 0 &&
+		isTextareaFocused &&
+		!disabled &&
+		!sending &&
+		dismissedModeSuggestionDraft !== value,
+);
+
 const slashCommandQuery = $derived(slashCommandToken?.query ?? "");
 const slashCommandActive = $derived(slashCommandToken !== null);
 const slashCommandLoading = $derived(
@@ -397,10 +517,29 @@ const localSpaceMentionItems = $derived(
 			)
 		: [],
 );
+const spaceMentionKey = $derived(
+	spaceMentionTrigger
+		? mentionSearchKey(spaceMentionTrigger, currentSpaceId)
+		: null,
+);
+const spaceMentionTyped = $derived(
+	(spaceMentionTrigger?.query.trim().length ?? 0) >= 2,
+);
+const spaceMentionRemoteLanded = $derived(
+	remoteSpaceMentionResult?.key === spaceMentionKey,
+);
+const spaceMentionLocalReady = $derived(
+	Boolean(spaceMentionCorpus?.loaded) ||
+		localSpaceMentionItems.length > 0 ||
+		spaceMentionHoldExpired,
+);
 const spaceMentionItems = $derived(
 	mergeSpaceMentionSuggestions({
-		local: localSpaceMentionItems,
-		remote: remoteSpaceMentionItems,
+		local: spaceMentionLocalReady ? localSpaceMentionItems : null,
+		remote: spaceMentionRemoteLanded
+			? (remoteSpaceMentionResult?.items ?? null)
+			: null,
+		fallback: spaceMentionFallbackKey === spaceMentionKey,
 		official: officialSpaceMention,
 		query: spaceMentionTrigger?.query ?? "",
 		currentSpaceId,
@@ -416,33 +555,82 @@ const peopleMentionItems = $derived(
 			)
 		: [],
 );
-const spaceMentionLocalReady = $derived(
-	Boolean(spaceMentionCorpus?.loaded) ||
-		localSpaceMentionItems.length > 0 ||
-		spaceMentionHoldExpired,
+const connectionMentionItems = $derived(
+	spaceMentionTrigger
+		? matchConnectionMentions(
+				mentionConnections,
+				spaceMentionTrigger.query,
+				(connection) => connectionService(connection, locale),
+			)
+		: [],
 );
-const mentionItems = $derived<MentionSuggestion[]>(
-	spaceMentionLocalReady ? [...spaceMentionItems, ...peopleMentionItems] : [],
+const machineMentionItems = $derived(
+	spaceMentionTrigger
+		? matchMachineMentions(
+				mentionMachines,
+				spaceMentionTrigger.query,
+				authStore.profile?.username ?? null,
+			)
+		: [],
 );
-const spaceMentionLoading = $derived(
-	!spaceMentionLocalReady || !spaceMentionRemoteDone,
+const mentionKindOrder = $derived(mentionOrder(mode));
+const mentionFrameKey = $derived(
+	spaceMentionKey ? `${mentionKindOrder.join()}|${spaceMentionKey}` : null,
 );
-const spaceMentionStatus = $derived.by(() => {
-	const query = spaceMentionTrigger?.query.trim() ?? "";
-	if (!query) return "Mention another space";
-	if (spaceMentionRemoteError)
-		return `Local results only · ${spaceMentionRemoteError}`;
-	if (!spaceMentionRemoteDone)
-		return `Local ${localSpaceMentionItems.length} · syncing server…`;
-	return `${spaceMentionItems.length} space${spaceMentionItems.length === 1 ? "" : "s"}`;
+$effect.pre(() => {
+	if (!mentionFrameKey) {
+		mentionResults.reset();
+		return;
+	}
+	const leadReady = mentionKindOrder[0] !== "user" || mentionMembersReady;
+	const byKind: Record<MentionKind, readonly MentionSuggestion[]> | null =
+		spaceMentionItems && leadReady
+			? {
+					space: spaceMentionItems,
+					connection: connectionMentionItems,
+					machine: machineMentionItems,
+					user: peopleMentionItems,
+				}
+			: null;
+	mentionResults.present(
+		mentionFrameKey,
+		byKind && mentionKindOrder.flatMap((kind) => byKind[kind]),
+	);
 });
+const mentionView = $derived(
+	buildMentionView(
+		mentionResults.items as MentionSuggestion[],
+		mentionTab,
+		mentionKindOrder,
+	),
+);
+const mentionItems = $derived(mentionView.items);
+const spaceMentionHolding = $derived(
+	!mentionFrameKey || !mentionResults.settledFor(mentionFrameKey),
+);
+$effect(() => {
+	if (!queuedMentionAccept || spaceMentionHolding) return;
+	const key = queuedMentionAccept;
+	queuedMentionAccept = null;
+	const selected = mentionItems[selectedSpaceMentionIndex];
+	if (key === spaceMentionKey && showSpaceMentions && selected)
+		applySpaceMention(selected);
+});
+const spaceMentionLoading = $derived(
+	spaceMentionHolding ||
+		(spaceMentionTyped &&
+			!spaceMentionRemoteLanded &&
+			!spaceMentionRemoteError),
+);
 const shouldPrepareComposerMentionMirror = $derived(
 	!isTextareaFocused &&
 		value.length <= COMPOSER_MENTION_MIRROR_TEXT_LIMIT &&
 		value.includes("@[") &&
 		(value.includes("](cohub://spaces/") ||
 			value.includes("](cohub://apps/") ||
-			value.includes("](cohub://users/")),
+			value.includes("](cohub://users/") ||
+			value.includes("](cohub://connections/") ||
+			value.includes("](cohub://machines/")),
 );
 const composerMentionTokens = $derived.by<ResourceMentionTextToken[]>(() =>
 	shouldPrepareComposerMentionMirror ? tokenizeResourceMentionText(value) : [],
@@ -541,8 +729,10 @@ function measureExpandedHeight(el: HTMLTextAreaElement): number {
 }
 
 function fitCompactTextarea(el: HTMLTextAreaElement) {
+	const viewportHeight = getViewportHeight();
+	const min = getCompactComposerMinHeight(viewportHeight);
 	const max = getCompactComposerMaxHeight(
-		getViewportHeight(),
+		viewportHeight,
 		isMobileComposerInput(),
 	);
 	// Only a draft that fits the box may have shrunk and needs the 1px measurement.
@@ -557,10 +747,7 @@ function fitCompactTextarea(el: HTMLTextAreaElement) {
 		textareaHeight = 1;
 		contentHeight = el.scrollHeight;
 	}
-	setTextareaHeight(
-		el,
-		Math.min(Math.max(contentHeight, COMPACT_COMPOSER_MIN_HEIGHT), max),
-	);
+	setTextareaHeight(el, Math.min(Math.max(contentHeight, min), max));
 	hasTextareaOverflow = contentHeight > textareaHeight + 1;
 	if (!restore) return;
 	if (restore.selection) {
@@ -627,20 +814,15 @@ function toggleComposerExpansion() {
 
 function submitDraft() {
 	if (submitDisabled || !hasDraft) return;
-	closeVoiceInput();
-	const commandMode = onmodechange ? parseComposerModeCommand(value) : null;
-	if (commandMode && commandMode !== mode) {
-		value = "";
-		showModeMenu = false;
-		onmodechange?.(commandMode);
-		requestAnimationFrame(() => {
-			textareaEl?.focus();
-			setTextareaSelection(0);
-			resizeTextarea();
-			refreshMentionState();
-		});
+	const commandMode = onmodechange
+		? parseComposerModeCommand(value, modeLabels)
+		: null;
+	if (commandMode) {
+		applyComposerModeCommand(commandMode);
 		return;
 	}
+	closeVoiceInput();
+	submission++;
 	onsubmit();
 	// Keep typing on desktop; dismiss the keyboard on mobile.
 	if (isMobileComposerInput()) textareaEl?.blur();
@@ -648,60 +830,96 @@ function submitDraft() {
 	collapseComposer();
 }
 
-function applyVoiceText(partialText = "") {
-	value = voicePrefix + voiceCommittedText + partialText + voiceSuffix;
+function applyComposerModeCommand(next: ComposerMode) {
+	closeVoiceInput();
+	value = "";
+	selectedModeSuggestionIndex = 0;
+	if (next !== mode) onmodechange?.(next);
 	requestAnimationFrame(() => {
-		const cursor =
-			voicePrefix.length + voiceCommittedText.length + partialText.length;
-		setTextareaSelection(cursor);
+		textareaEl?.focus();
+		setTextareaSelection(0);
 		resizeTextarea();
 		refreshMentionState();
 	});
 }
 
+function renderVoiceText() {
+	if (value !== voiceDraft) {
+		closeVoiceInput();
+		return;
+	}
+	const text = voiceSegments
+		.map((segment) => segment.text + segment.partial)
+		.join("");
+	value = voicePrefix + text + voiceSuffix;
+	voiceDraft = value;
+	requestAnimationFrame(() => {
+		setTextareaSelection(voicePrefix.length + text.length);
+		resizeTextarea();
+		refreshMentionState();
+	});
+}
+
+$effect(() => {
+	void sessionId;
+	untrack(() => {
+		closeVoiceInput();
+		voiceCall?.end();
+	});
+});
+
+onDestroy(() => voiceCall?.end());
+
 async function startVoiceInput() {
-	if (disabled || sending || isVoiceRecording || isVoiceStarting) return;
+	if (disabled || sending || voiceState !== "idle") return;
+	const client = getVoiceInputClient();
+	const continuing = voiceSegments.length > 0 && value === voiceDraft;
+	if (!continuing) {
+		closeVoiceInput();
+		client.cancel();
+		syncCaretFromDom();
+		voicePrefix = value.slice(0, caret.start);
+		voiceSuffix = value.slice(caret.end);
+		voiceDraft = value;
+	}
+	const epoch = voiceEpoch;
+	const segment: VoiceSegment = { text: "", partial: "", done: false };
+	voiceSegments.push(segment);
+	voiceLatest = segment;
+	const live = () => epoch === voiceEpoch;
+	const latest = () => live() && voiceLatest === segment;
 	voiceError = null;
 	voiceDenied = false;
-	isVoiceStarting = true;
-	syncCaretFromDom();
-	const start = caret.start;
-	const end = caret.end;
-	voicePrefix = value.slice(0, start);
-	voiceSuffix = value.slice(end);
-	voiceCommittedText = "";
-	voicePartialText = "";
-	const client = sdk.voice.createInputClient({
-		onPartial: (text) => {
-			if (voiceClient !== client) return;
-			voicePartialText = text;
-			applyVoiceText(text);
-		},
-		onFinal: (text) => {
-			if (voiceClient !== client) return;
-			voiceCommittedText += text;
-			voicePartialText = "";
-			applyVoiceText();
-		},
-		onError: (message) => {
-			if (voiceClient !== client) return;
-			voiceError = message;
-		},
-		onDone: () => {
-			if (voiceClient !== client) return;
-			isVoiceRecording = false;
-			isVoiceStarting = false;
-			voiceClient = null;
-			client.close();
-		},
-	});
-	voiceClient = client;
+	voiceState = "starting";
 	try {
-		await client.start();
-		if (voiceClient !== client) return;
-		isVoiceRecording = true;
+		await client.start({
+			onListening: () => {
+				rememberVoiceInputUse();
+				if (latest() && voiceState === "starting") voiceState = "listening";
+			},
+			onLevel: (level) => {
+				if (latest() && voiceState === "listening") setVoiceLevel(level);
+			},
+			onPartial: (text) => {
+				if (!live()) return;
+				segment.partial = text;
+				renderVoiceText();
+			},
+			onFinal: (text) => {
+				if (!live()) return;
+				segment.text += text;
+				segment.partial = "";
+				renderVoiceText();
+			},
+			onError: (message) => {
+				if (live()) voiceError = message;
+			},
+			onDone: () => {
+				if (live()) finishVoiceSegment(segment);
+			},
+		});
 	} catch (error) {
-		if (voiceClient !== client) return;
+		if (!live()) return;
 		voiceDenied =
 			error instanceof DOMException && error.name === "NotAllowedError";
 		voiceError = voiceDenied
@@ -709,35 +927,134 @@ async function startVoiceInput() {
 			: error instanceof Error
 				? error.message
 				: "Voice input failed";
-		isVoiceStarting = false;
-		isVoiceRecording = false;
-		voiceClient = null;
-		client.close();
-	} finally {
-		if (voiceClient === client) isVoiceStarting = false;
+		finishVoiceSegment(segment);
 	}
+}
+
+function finishVoiceSegment(segment: VoiceSegment) {
+	segment.done = true;
+	if (voiceLatest === segment) stopVoiceIndicator();
+	if (voiceSegments.every((item) => item.done)) voiceSegments = [];
 }
 
 function toggleVoiceInput() {
-	if (isVoiceRecording) {
-		stopVoiceInput();
+	if (voiceState === "idle") {
+		void startVoiceInput();
 		return;
 	}
-	void startVoiceInput();
+	stopVoiceIndicator();
+	getVoiceInputClient().stop();
 }
 
-function stopVoiceInput() {
-	if (!isVoiceRecording) return;
-	isVoiceRecording = false;
-	voiceClient?.stop();
+function prewarmVoiceInput() {
+	if (!disabled && voiceState === "idle") prepareVoiceInput();
+}
+
+function setVoiceLevel(level: number) {
+	voiceButtonEl?.style.setProperty(
+		"--voice-level",
+		Math.min(1, Math.sqrt(level) * 2.5).toFixed(3),
+	);
+}
+
+function stopVoiceIndicator() {
+	voiceLatest = null;
+	voiceState = "idle";
+	setVoiceLevel(0);
+}
+
+const VOICE_CALL_HOLD_MS = 600;
+
+function armVoiceCall(event: PointerEvent) {
+	prewarmVoiceInput();
+	cancelVoiceCallHold();
+	if (event.button !== 0 || !sessionId || !currentSpaceId || voiceCall) return;
+	if (disabled || voiceState !== "idle") return;
+	voiceCallHoldTimer = window.setTimeout(() => {
+		voiceCallHoldTimer = null;
+		voiceCallArmed = true;
+		haptic("confirm");
+	}, VOICE_CALL_HOLD_MS);
+}
+
+function cancelVoiceCallHold() {
+	if (voiceCallHoldTimer != null) window.clearTimeout(voiceCallHoldTimer);
+	voiceCallHoldTimer = null;
+	voiceCallArmed = false;
+}
+
+function releaseVoiceCallHold() {
+	const armed = voiceCallArmed;
+	cancelVoiceCallHold();
+	if (!armed) return;
+	swallowVoiceClick = true;
+	window.setTimeout(() => {
+		swallowVoiceClick = false;
+	}, 400);
+	startVoiceCall();
+}
+
+function handleVoiceButtonClick() {
+	if (swallowVoiceClick) {
+		swallowVoiceClick = false;
+		return;
+	}
+	toggleVoiceInput();
+}
+
+function startVoiceCall() {
+	if (!sessionId || !currentSpaceId || voiceCall) return;
+	closeVoiceInput();
+	voiceError = null;
+	voiceDenied = false;
+	try {
+		const call: VoiceCallSession = new VoiceCallSession({
+			spaceId: currentSpaceId,
+			sessionId,
+			onLevel: (level) =>
+				voiceCallOrb?.style.setProperty(
+					"--voice-level",
+					Math.min(1, Math.sqrt(level) * 2.5).toFixed(3),
+				),
+			onEnded: (error) => {
+				if (voiceCall === call) voiceCall = null;
+				if (!error) return;
+				voiceDenied = error.code === "microphone_denied";
+				voiceError = voiceCallErrorMessage(error);
+			},
+		});
+		voiceCall = call;
+	} catch {
+		voiceError = m.voice_call_error_unavailable({}, { locale });
+	}
+}
+
+function voiceCallErrorMessage(error: VoiceCallError) {
+	switch (error.code) {
+		case "microphone_denied":
+			return m.permission_microphone_denied({}, { locale });
+		case "unauthorized":
+			return m.voice_call_error_unauthorized({}, { locale });
+		case "forbidden":
+		case "not_found":
+			return m.voice_call_error_forbidden({}, { locale });
+		case "time_limit":
+			return m.voice_call_error_time_limit({}, { locale });
+		case "idle":
+			return m.voice_call_error_idle({}, { locale });
+		case "replaced":
+			return m.voice_call_error_replaced({}, { locale });
+		default:
+			return m.voice_call_error_unavailable({}, { locale });
+	}
 }
 
 function closeVoiceInput() {
-	const client = voiceClient;
-	voiceClient = null;
-	isVoiceRecording = false;
-	isVoiceStarting = false;
-	client?.close();
+	if (voiceSegments.length === 0) return;
+	voiceEpoch += 1;
+	voiceSegments = [];
+	stopVoiceIndicator();
+	getVoiceInputClient().cancel();
 }
 
 function applyPromptTemplate(item: RankedSlashCommand) {
@@ -793,6 +1110,7 @@ function refreshMentionState(options?: { forceOpen?: boolean }) {
 
 	if (!activeTrigger) {
 		dismissedSpaceMentionKey = null;
+		mentionTabTriggerKey = null;
 		if (showSpaceMentions) showSpaceMentions = false;
 		scheduleSpaceMentionSearch(null);
 		return;
@@ -800,6 +1118,10 @@ function refreshMentionState(options?: { forceOpen?: boolean }) {
 
 	const key = spaceMentionTriggerKey(activeTrigger);
 	if (options?.forceOpen) dismissedSpaceMentionKey = null;
+	if (mentionTabTriggerKey !== key) {
+		mentionTabTriggerKey = key;
+		if (mentionTab !== "all") selectMentionTab("all");
+	}
 
 	const shouldOpen = isTextareaFocused && dismissedSpaceMentionKey !== key;
 	if (showSpaceMentions !== shouldOpen) showSpaceMentions = shouldOpen;
@@ -814,6 +1136,7 @@ function dismissSpaceMentions() {
 }
 
 function handleComposerInput() {
+	dismissedModeSuggestionDraft = null;
 	scheduleResizeTextarea();
 	// Input path: wait a frame so Safari caret is settled before detect.
 	scheduleCaretSyncAndRefresh();
@@ -877,6 +1200,11 @@ function handleComposerFocus() {
 	syncCaretFromDom();
 	refreshMentionState();
 	prewarmSpaceMentionCorpus(authStore.userUuid);
+	if (authStore.userUuid) {
+		void account.connections.load();
+		void account.machines.load();
+	}
+	if (hasUsedVoiceInput()) prewarmVoiceInput();
 	if (
 		slashCommandActive &&
 		(slashCommandResults.length > 0 || slashCommandLoading)
@@ -912,15 +1240,27 @@ function abortSpaceMentionSearch() {
 		window.clearTimeout(spaceMentionDebounceTimer);
 		spaceMentionDebounceTimer = null;
 	}
+	if (spaceMentionGraceTimer != null) {
+		window.clearTimeout(spaceMentionGraceTimer);
+		spaceMentionGraceTimer = null;
+	}
+}
+
+function mentionSearchKey(
+	trigger: { start: number; query: string },
+	spaceId: string | null,
+) {
+	return `${trigger.start}:${spaceId ?? ""}:${trigger.query.trim()}`;
 }
 
 function resetSpaceMentionSearch() {
 	abortSpaceMentionSearch();
 	activeSpaceMentionSearchKey = null;
 	spaceMentionCorpus = null;
-	remoteSpaceMentionItems = [];
+	remoteSpaceMentionResult = null;
+	spaceMentionFallbackKey = null;
+	queuedMentionAccept = null;
 	clearSpaceMentionHold();
-	spaceMentionRemoteDone = true;
 	spaceMentionRemoteError = null;
 	selectedSpaceMentionIndex = 0;
 	selectedSpaceMentionId = null;
@@ -931,18 +1271,32 @@ function selectSpaceMentionIndex(index: number) {
 	selectedSpaceMentionId = mentionItems[index]?.id ?? null;
 }
 
+function selectMentionTab(tab: MentionTab) {
+	mentionTab = tab;
+	selectedSpaceMentionIndex = 0;
+	selectedSpaceMentionId = null;
+}
+
 function refreshMentionMembers() {
 	const spaceId = currentSpaceId;
 	if (!spaceId) {
 		mentionMembers = [];
+		mentionMembersReady = true;
 		return;
 	}
-	mentionMembers = getCachedSpaceMembers(spaceId) ?? [];
+	const cached = getCachedSpaceMembers(spaceId);
+	const settle = () => {
+		if (currentSpaceId === spaceId) mentionMembersReady = true;
+	};
+	mentionMembers = cached ?? [];
+	mentionMembersReady = cached != null;
+	if (!cached) window.setTimeout(settle, REMOTE_MENTION_GRACE_MS);
 	void fetchSpaceMembersWithCache(spaceId)
 		.then((members) => {
 			if (currentSpaceId === spaceId) mentionMembers = members;
 		})
-		.catch(() => undefined);
+		.catch(() => undefined)
+		.finally(settle);
 }
 
 function refreshOfficialSpaceMention() {
@@ -981,6 +1335,8 @@ function refreshSpaceMentionCorpus(retry = true) {
 function openSpaceMentionSearch() {
 	refreshOfficialSpaceMention();
 	refreshMentionMembers();
+	mentionConnections = account.connections.data?.connections ?? [];
+	mentionMachines = account.machines.data;
 	spaceMentionCorpus = peekSpaceMentionCorpus(authStore.userUuid);
 	if (!spaceMentionCorpus.loaded) {
 		spaceMentionHoldTimer = window.setTimeout(() => {
@@ -1003,39 +1359,45 @@ function scheduleSpaceMentionSearch(
 	}
 
 	const q = trigger.query.trim();
-	const searchKey = `${trigger.start}:${currentSpaceId ?? ""}:${q}`;
+	const searchKey = mentionSearchKey(trigger, currentSpaceId);
 	if (searchKey === activeSpaceMentionSearchKey) return;
 	const opening = activeSpaceMentionSearchKey == null;
 
 	abortSpaceMentionSearch();
 	activeSpaceMentionSearchKey = searchKey;
 	if (opening) openSpaceMentionSearch();
-	spaceMentionRemoteDone = q.length < 2;
 	spaceMentionRemoteError = null;
+	if (q.length < 2) return;
 	const token = spaceMentionSearchToken;
-	if (q.length < 2) {
-		remoteSpaceMentionItems = [];
-		return;
-	}
+	const fallBack = () => {
+		if (token === spaceMentionSearchToken) spaceMentionFallbackKey = searchKey;
+	};
 	spaceMentionRemoteController = new AbortController();
 	spaceMentionDebounceTimer = window.setTimeout(() => {
+		spaceMentionGraceTimer = window.setTimeout(
+			fallBack,
+			REMOTE_MENTION_GRACE_MS,
+		);
 		void searchRemoteSpaceMentions(q, {
 			signal: spaceMentionRemoteController?.signal,
 			currentSpaceId,
 		})
-			.then((items) => {
+			.then(({ items, degraded }) => {
 				if (token !== spaceMentionSearchToken) return;
-				remoteSpaceMentionItems = items;
+				remoteSpaceMentionResult = { key: searchKey, items };
 				spaceMentionRemoteError = null;
+				if (degraded) fallBack();
 			})
 			.catch((error) => {
 				if (token !== spaceMentionSearchToken || error?.name === "AbortError")
 					return;
 				spaceMentionRemoteError =
 					error instanceof Error ? error.message : "server unavailable";
+				fallBack();
 			})
 			.finally(() => {
-				if (token === spaceMentionSearchToken) spaceMentionRemoteDone = true;
+				if (token === spaceMentionSearchToken && spaceMentionGraceTimer != null)
+					window.clearTimeout(spaceMentionGraceTimer);
 			});
 	}, 180);
 }
@@ -1046,7 +1408,11 @@ function applySpaceMention(item: MentionSuggestion) {
 	const snippet =
 		item.type === "user"
 			? buildUserMentionSnippet(item)
-			: `${buildSpaceMentionMarkdown({ spaceId: item.spaceId, label: item.name })} `;
+			: item.type === "connection"
+				? buildConnectionMentionSnippet(item)
+				: item.type === "machine"
+					? buildMachineMentionSnippet(item)
+					: `${buildSpaceMentionMarkdown({ spaceId: item.spaceId, label: item.name })} `;
 	value = value.slice(0, trigger.start) + snippet + value.slice(trigger.end);
 	showSpaceMentions = false;
 	spaceMentionTrigger = null;
@@ -1105,7 +1471,7 @@ function pasteLargeText(text: string) {
 	const canAttach =
 		onpickattachment &&
 		attachments.length < MAX_COMPOSER_ATTACHMENTS &&
-		(mode !== "create" || file.size <= MAX_COMPOSER_TEXT_ATTACHMENT_BYTES);
+		(mode !== "generate" || file.size <= MAX_COMPOSER_TEXT_ATTACHMENT_BYTES);
 	if (canAttach) onpickattachment(entriesFromFiles([file]));
 	else insertSnippet(text);
 }
@@ -1146,7 +1512,8 @@ function handlePaste(event: ClipboardEvent) {
 		const spaceLabels = new Map<string, string>();
 		const appLabels = new Map<string, string>();
 		const knownSpaces = new Map<string, SpaceMentionSuggestion>();
-		for (const item of spaceMentionItems) knownSpaces.set(item.spaceId, item);
+		for (const item of spaceMentionItems ?? [])
+			knownSpaces.set(item.spaceId, item);
 		for (const link of pastedSpaceLinks) {
 			const label = link.sessionId ? null : knownSpaces.get(link.spaceId)?.name;
 			if (label) spaceLabels.set(getCohubLinkMentionKey(link), label);
@@ -1264,12 +1631,14 @@ onMount(() => {
 		onpickattachment?.(files);
 		focusComposer();
 	};
-	window.addEventListener("cohub:composer-focus", handleFocusComposer);
-	window.addEventListener("cohub:composer-insert", handleComposerInsert);
-	window.addEventListener(
-		"cohub:composer-attach-files",
-		handleComposerAttachFiles,
-	);
+	if (!embedded) {
+		window.addEventListener("cohub:composer-focus", handleFocusComposer);
+		window.addEventListener("cohub:composer-insert", handleComposerInsert);
+		window.addEventListener(
+			"cohub:composer-attach-files",
+			handleComposerAttachFiles,
+		);
+	}
 	window.addEventListener("resize", handleViewportResize);
 	window.visualViewport?.addEventListener("resize", handleViewportResize);
 	return () => {
@@ -1321,6 +1690,11 @@ $effect(() => {
 });
 
 $effect(() => {
+	modeSuggestions;
+	selectedModeSuggestionIndex = 0;
+});
+
+$effect(() => {
 	const shouldShow =
 		slashCommandActive &&
 		!showSpaceMentions &&
@@ -1351,12 +1725,16 @@ $effect(() => {
 	if (index === -1) selectedSpaceMentionId = null;
 	selectedSpaceMentionIndex = Math.max(index, 0);
 });
+const shortViewport = $derived(useShortViewport());
+const hideQuickActionsForShortViewport = $derived(
+	shortViewport && isTextareaFocused,
+);
 </script>
 
-<div bind:this={rootEl} class="chat-gutter-x pb-[calc(0.75rem+var(--safe-area-bottom))] pt-2 sm:pb-4">
-	<div class="relative mx-auto max-w-[var(--chat-content-max-width)]">
-		{#if quickActions.length > 0}
-			<div class="mb-2">
+<div bind:this={rootEl} class={embedded ? "session-composer-root" : "session-composer-root chat-gutter-x pb-[calc(0.75rem+var(--safe-area-bottom))] pt-2 sm:pb-4"}>
+	<div class={embedded ? "relative" : "relative mx-auto max-w-[var(--chat-content-max-width)]"}>
+		{#if quickActions.length > 0 && !hideQuickActionsForShortViewport}
+			<div class="session-composer-quick-actions mb-2">
 				<SessionChatQuickActions
 					actions={quickActions}
 					disabled={disabled || sending}
@@ -1372,13 +1750,19 @@ $effect(() => {
 					<span class="min-w-0 break-words">{streamError}</span>
 				</button>
 			{:else}
-				<div class="mb-3 rounded-2xl border border-error-soft/25 bg-error-bg px-3 py-2 text-[11px] text-error-soft">
-					{streamError}
+				<div class="mb-3 flex items-baseline justify-between gap-3 rounded-2xl border border-error-soft/25 bg-error-bg px-3 py-2 text-[11px] text-error-soft">
+					<span class="min-w-0 break-words">{streamError}</span>
+					{#if streamErrorHref}
+						<a href={streamErrorHref} class="shrink-0 text-error-soft/75 underline-offset-2 transition-colors hover:text-error-soft hover:underline">{m.stats_hook_logs({}, { locale })} ↗</a>
+					{/if}
 				</div>
 			{/if}
 		{/if}
 
-		<ComposerSurface bind:element={surfaceEl} onsubmit={submitDraft}>
+		{#if voiceCall}
+			<VoiceCallBar call={voiceCall} bind:orb={voiceCallOrb} />
+		{:else}
+		<ComposerSurface bind:element={surfaceEl} running={isRunning} onsubmit={submitDraft}>
 			{#if viewportContexts.length > 0}
 				<div class="mb-1.5 px-3 pt-1" data-drawer-swipe-ignore>
 					<ViewportContextBlocks
@@ -1388,6 +1772,8 @@ $effect(() => {
 					/>
 				</div>
 			{/if}
+
+			{#if header}{@render header()}{/if}
 
 			{#if attachments.length > 0}
 				<div
@@ -1404,7 +1790,7 @@ $effect(() => {
 									title={m.composer_preview_image({}, { locale })}
 									aria-label={m.composer_preview_named_image({ name: attachment.name }, { locale })}
 								>
-									<img src={attachment.previewUrl} alt={attachment.name} class="h-full w-full object-contain transition-transform duration-200 group-hover:scale-[1.02]" />
+									<img src={attachment.previewUrl} alt={attachment.name} class="h-full w-full object-contain" />
 								</button>
 							{:else}
 								<div class="min-w-0 flex-1 pr-4">
@@ -1423,6 +1809,17 @@ $effect(() => {
 							{#if (attachment.kind === 'file' || attachment.kind === 'image') && (attachment.status === 'uploading' || attachment.status === 'finalizing')}
 								<UploadProgress class="absolute inset-x-0 bottom-0 z-10" value={attachment.status === 'uploading' ? attachment.progress ?? 0 : null} label={m.attach_upload_named({ name: attachment.name }, { locale })} />
 							{/if}
+							{#if mode === "chat" && onuseassystemprompt && (attachment.kind === 'text' || (attachment.kind === 'file' && isSystemPromptFileName(attachment.name)))}
+								<button
+									type="button"
+									class="absolute right-8.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bg-elevated/90 text-text-tertiary opacity-0 shadow-sm ring-1 ring-border-subtle transition-[color,opacity] hover:text-text-primary group-hover:opacity-100 touch:opacity-100"
+									onclick={() => onuseassystemprompt?.(attachment.id)}
+									title={m.system_prompt_use({}, { locale })}
+									aria-label={m.system_prompt_use({}, { locale })}
+								>
+									<ScrollText class="h-3.5 w-3.5" />
+								</button>
+							{/if}
 							<button
 								type="button"
 								class="absolute right-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bg-elevated/90 text-text-tertiary opacity-0 shadow-sm ring-1 ring-border-subtle transition-[color,opacity] hover:text-text-primary group-hover:opacity-100 touch:opacity-100"
@@ -1437,7 +1834,7 @@ $effect(() => {
 			{/if}
 
 			<div class="flex items-end gap-2">
-				<div class="relative min-w-0 flex-1 rounded-[22px] bg-transparent px-3 py-1.5 ring-1 ring-transparent transition-colors focus-within:bg-transparent focus-within:ring-transparent">
+				<div class="session-composer-input-wrap relative min-w-0 flex-1 rounded-[22px] bg-transparent px-3 py-1.5 ring-1 ring-transparent transition-colors focus-within:bg-transparent focus-within:ring-transparent">
 					<input
 						bind:this={fileInputEl}
 						type="file"
@@ -1487,6 +1884,8 @@ $effect(() => {
 							onblur={handleComposerBlur}
 							onfocus={handleComposerFocus}
 						onkeydown={(event) => {
+							if (isComposingKeyboardEvent(event)) return;
+
 							if (event.key === 'Escape' && showSpaceMentions) {
 								event.preventDefault();
 								dismissSpaceMentions();
@@ -1494,40 +1893,47 @@ $effect(() => {
 							}
 
 							if (showSpaceMentions) {
-								const key = event.key.toLowerCase();
-								const isEmacsNext = event.ctrlKey && !event.metaKey && !event.altKey && key === 'n';
-								const isEmacsPrevious = event.ctrlKey && !event.metaKey && !event.altKey && key === 'p';
-								if (mentionItems.length > 0 && (event.key === 'ArrowDown' || isEmacsNext)) {
+								if (event.key === 'Tab' && event.shiftKey) {
 									event.preventDefault();
-									selectSpaceMentionIndex(Math.min(selectedSpaceMentionIndex + 1, mentionItems.length - 1));
+									selectMentionTab(nextMentionTab(mentionTab, mentionView.filled, mentionKindOrder));
 									return;
 								}
-								if (mentionItems.length > 0 && (event.key === 'ArrowUp' || isEmacsPrevious)) {
+								const action = getMenuNavAction(event);
+								if (action === 'accept' && spaceMentionHolding && (localSpaceMentionItems.length > 0 || connectionMentionItems.length > 0 || machineMentionItems.length > 0 || peopleMentionItems.length > 0)) {
 									event.preventDefault();
-									selectSpaceMentionIndex(Math.max(selectedSpaceMentionIndex - 1, 0));
+									queuedMentionAccept = spaceMentionKey;
 									return;
 								}
-								if (mentionItems.length > 0 && event.key === 'Home') {
+								if (action === 'accept' && !spaceMentionHolding && mentionItems.length > 0) {
 									event.preventDefault();
-									selectSpaceMentionIndex(0);
+									const selected = mentionItems[selectedSpaceMentionIndex];
+									if (selected) applySpaceMention(selected);
 									return;
 								}
-								if (mentionItems.length > 0 && event.key === 'End') {
+								if (action && action !== 'accept' && mentionItems.length > 0) {
 									event.preventDefault();
-									selectSpaceMentionIndex(mentionItems.length - 1);
+									selectSpaceMentionIndex(moveMenuIndex(action, selectedSpaceMentionIndex, mentionItems.length));
 									return;
 								}
-								if (
-									(mentionItems.length > 0 || !spaceMentionLocalReady) &&
-									(event.key === 'Tab' ||
-										(event.key === 'Enter' && !isComposingKeyboardEvent(event)))
-								) {
-									if (!(event.key === 'Enter' && event.shiftKey)) {
-										event.preventDefault();
-										const selected = mentionItems[selectedSpaceMentionIndex];
-										if (selected) applySpaceMention(selected);
-										return;
-									}
+							}
+
+							if (showModeSuggestions) {
+								if (event.key === 'Escape') {
+									event.preventDefault();
+									dismissedModeSuggestionDraft = value;
+									return;
+								}
+								const action = getMenuNavAction(event);
+								if (action === 'accept') {
+									event.preventDefault();
+									const selected = modeSuggestions[selectedModeSuggestionIndex];
+									if (selected) applyComposerModeCommand(selected);
+									return;
+								}
+								if (action) {
+									event.preventDefault();
+									selectedModeSuggestionIndex = moveMenuIndex(action, selectedModeSuggestionIndex, modeSuggestions.length);
+									return;
 								}
 							}
 
@@ -1537,45 +1943,17 @@ $effect(() => {
 								return;
 							}
 
-							if (showPromptSuggestions && (slashCommandResults.length > 0 || slashCommandLoading)) {
-								const key = event.key.toLowerCase();
-								const isEmacsNext = event.ctrlKey && !event.metaKey && !event.altKey && key === 'n';
-								const isEmacsPrevious = event.ctrlKey && !event.metaKey && !event.altKey && key === 'p';
-
-								if (slashCommandResults.length > 0 && (event.key === 'ArrowDown' || isEmacsNext)) {
+							if (showPromptSuggestions && slashCommandResults.length > 0) {
+								const action = getMenuNavAction(event);
+								if (action === 'accept') {
 									event.preventDefault();
-									selectedPromptIndex = Math.min(selectedPromptIndex + 1, slashCommandResults.length - 1);
+									const selected = slashCommandResults[selectedPromptIndex];
+									if (selected) applyPromptTemplate(selected);
 									return;
 								}
-								if (slashCommandResults.length > 0 && (event.key === 'ArrowUp' || isEmacsPrevious)) {
+								if (action) {
 									event.preventDefault();
-									selectedPromptIndex = Math.max(selectedPromptIndex - 1, 0);
-									return;
-								}
-								if (slashCommandResults.length > 0 && event.key === 'Home') {
-									event.preventDefault();
-									selectedPromptIndex = 0;
-									return;
-								}
-								if (slashCommandResults.length > 0 && event.key === 'End') {
-									event.preventDefault();
-									selectedPromptIndex = slashCommandResults.length - 1;
-									return;
-								}
-								if (
-									slashCommandResults.length > 0 &&
-									(event.key === 'Tab' ||
-										(event.key === 'Enter' && !isComposingKeyboardEvent(event)))
-								) {
-									if (!(event.key === 'Enter' && event.shiftKey)) {
-										event.preventDefault();
-										const selected = slashCommandResults[selectedPromptIndex];
-										if (selected) applyPromptTemplate(selected);
-										return;
-									}
-								}
-								if (event.key === 'Escape') {
-									showPromptSuggestions = false;
+									selectedPromptIndex = moveMenuIndex(action, selectedPromptIndex, slashCommandResults.length);
 									return;
 								}
 							}
@@ -1615,26 +1993,44 @@ $effect(() => {
 						onselect={applyPromptTemplate}
 					/>
 
-					<SpaceMentionMenu
+					{#if showModeSuggestions}
+						<ComposerModeMenu
+							class={`absolute left-2 ${isComposerExpanded ? 'top-9' : 'bottom-[calc(100%+0.5rem)]'}`}
+							items={modeSuggestions}
+							current={mode}
+							label={modeLabel}
+							ariaLabel={m.composer_mode({}, { locale })}
+							selectedIndex={selectedModeSuggestionIndex}
+							onhighlight={(index) => {
+								selectedModeSuggestionIndex = index;
+							}}
+							onselect={applyComposerModeCommand}
+						/>
+					{/if}
+
+					<MentionMenu
 						open={showSpaceMentions}
 						placement={mentionMenuPlacement}
-						items={mentionItems}
+						frame={mentionResults.items}
+						order={mentionKindOrder}
+						tab={mentionTab}
 						query={spaceMentionTrigger?.query ?? ""}
 						selectedIndex={selectedSpaceMentionIndex}
 						loading={spaceMentionLoading}
-						status={spaceMentionStatus}
+						failed={spaceMentionRemoteError !== null}
+						ontab={selectMentionTab}
 						onhighlight={(index) => {
 							selectSpaceMentionIndex(index);
 						}}
 						onselect={applySpaceMention}
 					/>
 
-					<div class="mt-1.5 flex items-center justify-between gap-2">
+					<div class="session-composer-toolbar mt-1.5 flex items-center justify-between gap-2">
 						<div class="flex min-w-0 items-center gap-1">
 							{#if onpickattachment}
 								<button
 									type="button"
-									class="-ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+									class="composer-attach icon-key -ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
 									onclick={() => fileInputEl?.click()}
 									disabled={disabled || sending}
 									title={m.composer_add_attachment({}, { locale })}
@@ -1644,100 +2040,91 @@ $effect(() => {
 								</button>
 							{/if}
 
-							{#if onmodechange && mode !== "agent"}
-								<div class="relative shrink-0">
-									<button
-										type="button"
-										class="flex h-7 items-center gap-1 rounded-full border border-border-subtle px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
-										disabled={disabled || sending}
-										aria-label={m.composer_mode_current({ mode: modeLabel(mode) }, { locale })}
-										aria-expanded={showModeMenu}
-										aria-haspopup="menu"
-										onclick={() => {
-											showModeMenu = !showModeMenu;
-										}}
-										onkeydown={(event) => {
-											if (event.key === "Escape") showModeMenu = false;
-										}}
-									>
-										<span>{modeLabel(mode)}</span>
-										<ChevronDown class="h-3 w-3 opacity-45" />
-									</button>
-									{#if showModeMenu}
-										<button type="button" class="fixed inset-0 z-30 cursor-default" aria-hidden="true" tabindex="-1" onclick={() => { showModeMenu = false; }}></button>
-										<div
-											class="menu-surface absolute bottom-full left-0 z-40 mb-1.5 w-36 overflow-hidden p-1"
-											role="menu"
-											tabindex="-1"
-											aria-label={m.composer_mode({}, { locale })}
-											onkeydown={(event) => {
-												if (event.key === "Escape") showModeMenu = false;
-											}}
-										>
-											{#each COMPOSER_MODES as item}
-												<button
-													type="button"
-													class={`flex min-h-10 w-full items-center gap-2 rounded px-2 text-left text-[12px] transition-colors hover:bg-bg-hover ${mode === item ? "text-text-primary" : "text-text-secondary"}`}
-													role="menuitemradio"
-													aria-checked={mode === item}
-													onclick={() => {
-														onmodechange?.(item);
-														showModeMenu = false;
-													}}
-												>
-													<span class="flex-1">{modeLabel(item)}</span>
-													{#if mode === item}<Check class="h-3.5 w-3.5 text-brand" />{/if}
-												</button>
-											{/each}
-										</div>
-									{/if}
-								</div>
-							{/if}
-
-							{#if runtime && cloud && mode === "agent"}
-								<ComposerRuntimePicker
-									bind:open={modelOpen}
-									{runtime}
-									cloud={{
-										...cloud,
-										label: modelControlLabel,
-										ariaLabel: modelControlAriaLabel,
-										meta: [
-											...pricingMeta,
-											...[thinkingLevelLabel, generationPolicyLabel].filter(
-												(value): value is string => Boolean(value),
-											),
-										],
-									}}
-									disabled={disabled || sending}
-								/>
-							{:else if onModelSelect}
-								<ComposerModelTrigger
-									label={modelControlLabel}
-									meta={[
+							<ComposerPicker
+								bind:open={modelOpen}
+								{mode}
+								{modeLabel}
+								{onmodechange}
+								{runtime}
+								cloud={cloud && {
+									...cloud,
+									label: modelControlLabel,
+									ariaLabel: modelControlAriaLabel,
+									meta: [
 										...pricingMeta,
 										...[thinkingLevelLabel, generationPolicyLabel].filter(
 											(value): value is string => Boolean(value),
 										),
-									]}
-									ariaLabel={modelControlAriaLabel}
-									disabled={disabled || sending}
-									onclick={() => onModelSelect?.()}
+									],
+								}}
+								{generation}
+								estimate={generationEstimate}
+								disabled={disabled || sending}
+							/>
+							{#if mode === "chat" && onpicksystemprompt}
+								<input
+									bind:this={systemPromptInputEl}
+									type="file"
+									accept={SYSTEM_PROMPT_ACCEPT}
+									class="hidden"
+									onchange={(event) => {
+										const input = event.currentTarget as HTMLInputElement;
+										const file = input.files?.[0];
+										if (file) onpicksystemprompt?.(file);
+										input.value = "";
+									}}
 								/>
+								{#if systemPrompt}
+									<div class={`flex h-7 min-w-0 shrink items-center rounded-full border pr-0.5 text-[11px] leading-none text-text-tertiary ${systemPrompt.draft ? 'border-brand/35' : 'border-border-subtle'}`}>
+										<button
+											type="button"
+											class="flex h-full min-w-0 items-center gap-1.5 rounded-full pl-2.5 pr-1 transition-colors hover:text-text-secondary"
+											disabled={disabled || sending}
+											title={systemPrompt.name ?? m.system_prompt({}, { locale })}
+											onclick={() => systemPromptInputEl?.click()}
+										>
+											<ScrollText class="h-3.5 w-3.5 shrink-0" />
+											<span class="min-w-0 truncate">{systemPrompt.name ?? m.system_prompt({}, { locale })}</span>
+										</button>
+										{#if systemPrompt.draft}
+											<button
+												type="button"
+												class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-bg-hover hover:text-text-primary"
+												disabled={disabled || sending}
+												title={m.system_prompt_discard({}, { locale })}
+												aria-label={m.system_prompt_discard({}, { locale })}
+												onclick={() => ondiscardsystemprompt?.()}
+											>
+												<X class="h-3 w-3" />
+											</button>
+										{/if}
+									</div>
+								{:else}
+									<button
+										type="button"
+										class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary"
+										disabled={disabled || sending}
+										title={m.system_prompt_add({}, { locale })}
+										aria-label={m.system_prompt_add({}, { locale })}
+										onclick={() => systemPromptInputEl?.click()}
+									>
+										<ScrollText class="h-3.5 w-3.5" />
+									</button>
+								{/if}
 							{/if}
 						</div>
 
 						<div class="flex items-center gap-2">
-							{#if isVoiceStarting || isVoiceRecording || voiceError}
+							{#if voiceState === "starting" || voiceState === "listening" || voiceError}
 								{#if voiceDenied && canOpenHostPermissionSettings("microphone")}<button type="button" class="shrink-0 text-[11px] leading-none text-brand hover:underline" onclick={() => void openHostPermissionSettings("microphone")}>{m.permission_open_settings({}, { locale })}</button>{/if}
 								<span class={`max-w-[160px] truncate text-[11px] leading-none ${voiceError ? 'text-error-soft' : 'text-text-placeholder'}`}>
-									{voiceError ?? (isVoiceStarting ? 'Starting…' : 'Listening')}
+									{voiceError ?? (voiceState === "starting" ? m.composer_voice_starting({}, { locale }) : m.composer_voice_listening({}, { locale }))}
 								</span>
 							{/if}
 							{#if hasTextareaOverflow || isComposerExpanded}
 								<button
 									type="button"
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
+									class="icon-key flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
 									title={isComposerExpanded ? m.composer_collapse({}, { locale }) : m.composer_expand({}, { locale })}
 									aria-label={isComposerExpanded ? m.composer_collapse({}, { locale }) : m.composer_expand({}, { locale })}
 									aria-expanded={isComposerExpanded}
@@ -1753,19 +2140,29 @@ $effect(() => {
 							{/if}
 							<button
 								type="button"
-								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isVoiceRecording ? 'border-brand/45 bg-brand text-brand-contrast-fg shadow-sm' : isVoiceStarting ? 'border-border-subtle bg-bg-hover-strong text-text-secondary' : 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary'}`}
-								disabled={disabled || sending || isVoiceStarting}
-								title={isVoiceRecording ? m.composer_stop_voice({}, { locale }) : m.composer_start_voice({}, { locale })}
-								aria-label={isVoiceRecording ? m.composer_stop_voice({}, { locale }) : m.composer_start_voice({}, { locale })}
-								aria-pressed={isVoiceRecording}
+								bind:this={voiceButtonEl}
+								data-voice={voiceCallArmed ? undefined : voiceState}
+								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border disabled:cursor-not-allowed disabled:opacity-50 ${voiceState === 'listening' || voiceCallArmed ? 'voice-record-button-live border-brand/45 bg-brand text-brand-contrast-fg' : voiceState === 'idle' ? 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary' : 'border-border-subtle bg-bg-hover-strong text-text-secondary'}`}
+								disabled={voiceState === "idle" && (disabled || sending)}
+								title={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
+								aria-label={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
+								aria-pressed={voiceState !== "idle"}
 								oncontextmenu={(event) => event.preventDefault()}
-								onclick={toggleVoiceInput}
+								onpointerenter={prewarmVoiceInput}
+								onpointerdown={armVoiceCall}
+								onpointerup={releaseVoiceCallHold}
+								onpointerleave={cancelVoiceCallHold}
+								onpointercancel={cancelVoiceCallHold}
+								onfocus={prewarmVoiceInput}
+								onclick={handleVoiceButtonClick}
 							>
 								<Mic class="h-4 w-4" />
 							</button>
 							<ComposerSubmitButton
-								label={showAbort ? "Stop generation" : "Send"}
+								label={showAbort ? m.composer_stop_generation({}, { locale }) : m.composer_send({}, { locale })}
+								{submission}
 								stop={showAbort}
+								loading={showAbort ? aborting : sending}
 								disabled={showAbort ? disabled || aborting : submitDisabled}
 								onclick={showAbort ? () => onabort?.() : undefined}
 							/>
@@ -1774,6 +2171,7 @@ $effect(() => {
 				</div>
 			</div>
 		</ComposerSurface>
+		{/if}
 	</div>
 </div>
 
@@ -1787,7 +2185,7 @@ $effect(() => {
 	}
 
 	:global(::view-transition-group(session-composer)) {
-		animation-duration: 140ms;
+		animation-duration: var(--motion-standard);
 		animation-timing-function: var(--ease-out);
 	}
 
@@ -1799,14 +2197,30 @@ $effect(() => {
 	:global(::view-transition-old(session-composer)),
 	:global(::view-transition-new(session-composer)) {
 		inset-block: auto 0;
-		animation-duration: 100ms;
+		animation-duration: var(--motion-touch);
 	}
 
 	.voice-record-button {
-		touch-action: manipulation;
+		touch-action: none;
 		-webkit-user-select: none;
 		user-select: none;
 		-webkit-touch-callout: none;
+		transition:
+			color var(--motion-fast) var(--ease-out),
+			background-color var(--motion-fast) var(--ease-out),
+			border-color var(--motion-fast) var(--ease-out),
+			box-shadow 90ms linear;
+	}
+
+	.voice-record-button-live {
+		box-shadow: 0 0 0 calc(var(--voice-level, 0) * 6px)
+			color-mix(in srgb, var(--brand) 24%, transparent);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.voice-record-button-live {
+			box-shadow: none;
+		}
 	}
 
 	.composer-input-shell textarea,
@@ -1822,6 +2236,35 @@ $effect(() => {
 		min-height: 44px;
 		overflow-wrap: anywhere;
 		word-break: break-word;
+	}
+
+	:global(html[data-short-viewport]) .session-composer-root {
+		padding-top: 0.25rem;
+		padding-bottom: max(0.375rem, var(--safe-area-bottom));
+	}
+
+	:global(html[data-short-viewport]) .session-composer-quick-actions {
+		margin-bottom: 0.25rem;
+	}
+
+	:global(html[data-short-viewport]) .session-composer-input-wrap {
+		padding-top: 0.125rem;
+		padding-bottom: 0.125rem;
+	}
+
+	:global(html[data-short-viewport]) .composer-input-shell,
+	:global(html[data-short-viewport]) .composer-input-shell textarea,
+	:global(html[data-short-viewport]) .composer-mention-mirror {
+		min-height: 28px;
+	}
+
+	:global(html[data-short-viewport]) .session-composer-toolbar {
+		margin-top: 0.125rem;
+	}
+
+	:global(html[data-ultra-short-viewport]) .session-composer-root {
+		padding-top: 0.125rem;
+		padding-bottom: max(0.25rem, var(--safe-area-bottom));
 	}
 
 	.composer-space-mention {

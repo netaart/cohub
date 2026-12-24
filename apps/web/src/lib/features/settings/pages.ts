@@ -14,7 +14,6 @@ const loaders: Record<
 	referrals: () => import("./ReferralsSettings.svelte"),
 	billing: () => import("./BillingSettings.svelte"),
 	rules: () => import("./RulesSettings.svelte"),
-	channels: () => import("./ChannelsSettings.svelte"),
 	byok: () => import("./ByokSettings.svelte"),
 };
 

@@ -1,3 +1,4 @@
+import { isRecordOnlyTurn } from "@cohub/protocol/model";
 import type { ChannelEnvelope } from "@cohub/protocol/realtime";
 import type { SessionRecord, SessionTurnRecord } from "@neta-art/cohub";
 import { sameData } from "#lib/lists/live-list-core.ts";
@@ -39,7 +40,7 @@ export function mergeSessionTurnState<T extends SessionRecord>(
 		turn.sessionId !== session.id ||
 		!Number.isInteger(turn.sequence) ||
 		!turn.status ||
-		turn.executionKind === "note"
+		isRecordOnlyTurn(turn)
 	)
 		return session;
 	const active = session.activeTurn;

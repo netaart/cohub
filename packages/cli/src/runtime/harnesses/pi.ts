@@ -83,7 +83,7 @@ async function runPi(executor: Executor, turn: HarnessTurn): Promise<HarnessRun>
     signal.throwIfAborted();
     await turn.started(session);
     begun = true;
-    const translator = piTranslator(turn.emit, endpoints);
+    const translator = piTranslator(turn.emit, endpoints, turn.clock);
     const model = !host && input.model && input.provider ? { provider: input.provider, id: input.model } : null;
     await new Promise<void>((resolve, reject) => {
       let escalation: ReturnType<typeof setTimeout> | undefined;
@@ -114,6 +114,7 @@ async function runPi(executor: Executor, turn: HarnessTurn): Promise<HarnessRun>
         for (;;) {
           // Only what follows this request can be this Turn's.
           held = [];
+          turn.clock.ready();
           const { accepted } = await executor.pi.prompt(piSession.sessionId, { turnId: input.turnId, content, model, thinkingLevel: host ? null : input.thinkingLevel ?? null, env: turnEnvironment(input) });
           if (accepted) break;
           // The terminal started a Turn first: wait for it to settle, then ask again.

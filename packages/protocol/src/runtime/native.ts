@@ -1,6 +1,8 @@
 import * as z from "zod";
+import { askAnswersSchema, createAskSchema } from "../ask.js";
 import { contentBlockSchema } from "../core/content-schema.js";
 import { modelThinkingLevelSchema } from "../model/thinking.js";
+import { turnRequestsSchema } from "../model/metrics.js";
 import { localHarnessSchema } from "./harnesses.js";
 
 const id = z.uuid();
@@ -70,6 +72,7 @@ export const nativeTurnCompleteSchema = z.object({
   from: messageOrdinal.optional(),
   status: z.enum(["completed", "failed", "interrupted"]),
   completedAt: z.iso.datetime(),
+  requests: turnRequestsSchema,
 }).strict();
 export type NativeTurnComplete = z.infer<typeof nativeTurnCompleteSchema>;
 
@@ -152,6 +155,12 @@ export const runtimeApprovalSchema = z.object({
   reason: z.string().max(4096).optional(),
   paths: z.array(z.string().max(4096)).max(100).optional(),
   decisions: z.array(approvalDecisionSchema).min(1).max(APPROVAL_DECISIONS.length),
+  /** What `accept_for_session` keeps allowing; absent, only this exact request. */
+  remembers: z.object({
+    rules: z.array(z.string().min(1).max(4096)).min(1).max(20).optional(),
+    directories: z.array(z.string().min(1).max(4096)).min(1).max(20).optional(),
+    edits: z.literal(true).optional(),
+  }).strict().optional(),
   requestedAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
 }).strict();
@@ -167,6 +176,8 @@ export const nativeRuntimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("approval"), sessionId: id, turnId: id, approval: runtimeApprovalSchema }).strict(),
   /** The Runtime stopped waiting: decided, timed out, or the Turn ended. */
   z.object({ type: z.literal("approval.closed"), sessionId: id, turnId: id, approvalId: id }).strict(),
+  /** A Harness asks the person who sent the Turn; asking again for the same call returns the same Ask. */
+  z.object({ type: z.literal("ask"), sessionId: id, turnId: id, toolCallId: z.string().min(1).max(255), ask: createAskSchema }).strict(),
   z.object({ type: z.literal("task"), input: nativeTaskSchema }).strict(),
   z.object({ type: z.literal("tasks"), input: nativeTasksSchema }).strict(),
 ]);
@@ -191,6 +202,20 @@ export const runtimeApprovalDecisionSchema = z.object({
 export type RuntimeApprovalDecision = z.infer<typeof runtimeApprovalDecisionSchema>;
 /** Every Gateway listens; the one holding the Space's Runtime forwards the decision. */
 export const RUNTIME_APPROVAL_CHANNEL = "pubsub:runtime:approval_decision";
+/** Pushed to the Runtime: a person answered or dismissed a local Harness's Ask. Expiry needs no push. */
+export const runtimeAskSettledSchema = z.object({
+  type: z.literal("runtime.ask.settled"), spaceId: id, sessionId: id, turnId: id, askId: id,
+  status: z.enum(["answered", "cancelled"]),
+  cancelReason: z.enum(["dismissed", "steered", "stopped"]).nullable(),
+  answers: askAnswersSchema.nullable(),
+}).strict();
+export type RuntimeAskSettled = z.infer<typeof runtimeAskSettledSchema>;
+export const RUNTIME_ASK_CHANNEL = "pubsub:runtime:ask_settled";
+export const runtimeTurnSettledSchema = z.object({
+  type: z.literal("runtime.turn.settled"), spaceId: id, sessionId: id, turnId: id, resolved: z.boolean(),
+}).strict();
+export type RuntimeTurnSettled = z.infer<typeof runtimeTurnSettledSchema>;
+export const RUNTIME_TURN_SETTLED_CHANNEL = "pubsub:runtime:turn_settled";
 export const runtimeApprovalsKey = (spaceId: string, sessionId: string) => `runtime:approvals:${spaceId}:${sessionId}`;
 
 export const NATIVE_SYNC_SOURCE = "native_client" as const;

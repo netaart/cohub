@@ -151,3 +151,22 @@ test("summary readers reject corrupt and unsupported schemas", () => {
   const stats: SessionStats = { version: 1, updatedAt: "2026-09-30T00:00:00Z", revision: 1, own: emptyExecutionStats(), inherited: emptyExecutionStats(), auxiliaryUsage: null };
   assert.deepEqual(readSessionStats({ stats }), stats);
 });
+
+test("a Turn without request timing keeps model and overhead together, apart from its tools", () => {
+  const tools = { calls: 1, errors: 0, timedCalls: 1, activeMs: 1500 };
+  const untimed = readTurnStats(turn({ meta: { metrics: { version: 1, tools } } }));
+  assert.deepEqual([untimed.modelMs, untimed.toolMs, untimed.unsplitMs], [null, 1500, 3500]);
+  const timed = readTurnStats(turn({ meta: { metrics: { version: 1, tools, requests: { r1: request() } } } }));
+  assert.equal(timed.unsplitMs, null);
+  assert.equal(mergeExecutionStats(untimed, timed).unsplitMs, 3500);
+  const shell = readTurnStats(turn({ totalUsage: null, meta: { llm: false, metrics: { version: 1, tools } } }));
+  assert.equal(shell.unsplitMs, null, "a Turn with no model has nothing to split");
+});
+
+test("tools started while the model still streams count only their time outside its requests", () => {
+  const tools = { calls: 1, errors: 0, timedCalls: 1, activeMs: 3000, intervals: [[3000, 6000]] };
+  const overlapping = readTurnStats(turn({ durationMs: 10000, meta: { metrics: { version: 1, tools, requests: { r1: request({ startedAt: 0, completedAt: 4000, durationMs: 4000 }) } } } }));
+  assert.deepEqual([overlapping.modelMs, overlapping.toolMs], [4000, 2000]);
+  const untimedTools = readTurnStats(turn({ meta: { metrics: { version: 1, tools: { ...tools, intervals: undefined }, requests: { r1: request({ startedAt: 0, completedAt: 4000 }) } } } }));
+  assert.equal(untimedTools.toolMs, 3000, "without intervals nothing says where tools ran");
+});

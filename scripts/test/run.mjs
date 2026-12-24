@@ -82,7 +82,8 @@ if (process.env.COHUB_TEST_SHARD) {
 }
 
 for (const module of imports) nodeArguments.push("--import", module);
-nodeArguments.push("--test", ...nodeOptions, ...testFiles);
+// A stuck test fails by name instead of running until CI cancels the job, which prints nothing.
+nodeArguments.push("--test", "--test-timeout=300000", "--test-force-exit", ...nodeOptions, ...testFiles);
 
 const startedAt = performance.now();
 const child = spawn(process.execPath, nodeArguments, {

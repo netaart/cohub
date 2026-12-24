@@ -245,9 +245,22 @@ if (result.status !== "granted" || result.target.kind !== "space") return;
 const space = client.space(result.target.spaceId);
 ```
 
+要保存到访客自己的 Home，按类型请求一次即可：
+
+```ts
+const result = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["file.view", "file.edit"],
+  reason: "把作品保存到你的 Home。",
+});
+if (result.status !== "granted" || result.target.kind !== "space") return;
+const home = client.space(result.target.spaceId);
+```
+
 关键行为：
 
-- **目标类型：** `{ kind: "account" }`（仅接受账号级 scope）、`{ kind: "space", spaceId }` 或 `{ kind: "pick-space" }`。
+- **目标类型：** `{ kind: "account" }`（仅接受账号级 scope）、`{ kind: "space", spaceId }`、`{ kind: "pick-space" }` 或 `{ kind: "viewer-home" }`。
+- **访客的 Home：** `{ kind: "viewer-home" }` 一次确认即授权到访客自己的 Home Space，不弹选择器，也不需要 `user.space.list`。宿主负责查找 Home（访客没有时先创建），App 只能从授权成功的结果里拿到它的 `spaceId`；和其他目标一样，有效授权会静默续期。不会回退到其他 Space：Home 无法创建时返回 `{ status: "denied", code: "home_unavailable" }`；临时失败会直接报错，可以重试。
 - **返回结果：** 包含 `status`、`requestedTarget`、实际 `target`、`resolution` 与 `grant`。`status: "cancelled"` 表示访客取消，不属于异常。
 - **静默 Shell 授权：** 当目标正好是 `ctx.shell.space.id`，且该 Space 发布或安装了此 App 时，只读 scope（`space.view`、`file.view`、`file.view.filtered`、`session.view`、`taskrun.view`、`checkpoint.view`）与 `file.edit` 会静默通过。其他 App 询问一次后可静默续期只读权限；一旦被撤销则再次弹窗。
 - **回退与重新询问：** 目标 Space 不可用时可能回退到访客可控制的 Space，传 `fallback: "none"` 可禁用回退；传 `alwaysAsk: true` 可强制弹窗（如切换 Space）。
@@ -291,6 +304,8 @@ if (result.status === "joined") {
 | 写入 / 删除 / 移动 Space 文件 | `file.edit` | App 或访客 |
 | 在 Sandbox 执行命令 | `command.execute` | App 或访客 |
 | 发起多模态生成任务 | `generation.create` | **仅访客** |
+| 不在 Session 里的语音通话（`voice.startCall`） | `generation.create` | **仅访客** |
+| 在 Session 里的语音通话 | `session.view` + `session.prompt.readonly` | App 或访客 |
 | 轮询任务、读取 Task Run | `taskrun.view` | App 或访客 |
 | 列出访客的 Space / Chat / 用量 / 全部任务 | `user.space.list` / `user.session.list` / `user.usage.read` / `user.taskrun.list` | **仅访客** |
 | 列出访客跨 Space 的 App / 定时任务 | `user.app.list` / `user.cronjob.list` | **仅访客** |
@@ -344,6 +359,30 @@ for await (const event of space.streamCompletion({
 
 `messages` 支持多轮历史、纯字符串或结构化 `content` 块，以及可选的 Space 相对路径 `systemPromptPath`。图片支持 Cohub/Anthropic、OpenAI Chat（`image_url`）与 Responses（`input_image`）格式；外部 URL 需公网可达，`data:` URL 会内联传递。
 
+#### 提示词缓存
+
+补全会自动复用模型服务商的提示词缓存：系统提示词、上一条回复和最新的用户消息都会被缓存，下一次请求直接读取上一次写入的对话。要保持命中，历史只往后追加；每轮都会变的内容（状态、时间、提醒、检索结果）放进一条本轮生效的 system 消息，放在最新用户消息之后：
+
+```ts
+await space.completion({
+  messages: [
+    { role: "system", content: "角色卡…" },
+    ...history,
+    { role: "user", content: "我推开门。" },
+    { role: "system", clearAt: "next_user_message", content: "<state>HP 12，夜晚</state>" },
+  ],
+  promptCacheKey: `adventure:${adventureId}`,
+});
+```
+
+- `clearAt: "next_user_message"`（同 Anthropic 的 `clear_at`）只对当前这轮生效：它的文本紧跟在最新用户消息之后发送，不进缓存，之后出现新的用户消息时自动忽略，所以旧的可以留在历史里，也可以删掉。其他 system 消息并入系统提示词。
+- `promptCacheKey`（同 OpenAI 的 `prompt_cache_key`）让同一段对话的请求落到缓存所在的位置。默认按用户和对话生成（取系统提示词和第一条消息）；传一个固定 id 可以显式指定。
+- 请求上的 `cacheControl: { type: "ephemeral", ttl: "1h" }`（同 Anthropic 的 `cache_control`）把缓存保留约一小时，默认是 `5m`；服务商对缓存写入计费时，1 小时的写入价格更高。
+- 在最多 2 条 user 或 assistant 消息上设置 `cacheControl: { type: "ephemeral" }`，就只在这些位置写缓存，不再自动放置。一个请求只用一个 `ttl`：写在请求上或任意一条消息上都可以，对所有缓存位置生效。断点只对通过 Anthropic Messages API 提供的模型生效；其他服务商会自行缓存相同的前缀。
+- 用 `usage` 确认：命中时 `cacheRead` 约等于上一次请求的整段输入，`cacheWrite` 只包括新增的部分。
+
+对话模式由 Chat 保存历史，同样支持本轮内容：`space.prompt({ mode: "chat", sessionId, content, systemMessage: { content: "<state>…</state>", clearAt: "next_user_message" }, cacheControl: { type: "ephemeral", ttl: "1h" } })`。
+
 ### 结构化决策（Decision）
 
 对文本、JSON 或图片并行评估结构化问题并返回校准概率，适合路由、审核与打分（仅需 `session.prompt.readonly`）：
@@ -389,6 +428,50 @@ const url = result.output?.find((block) => block.type === "image")?.source?.url;
 ```
 
 模型 ID 始终从 `client.models.listMultimodal()` 读取，不要硬编码。`generation.create` 只能通过访客授权获得，且必须搭配 `taskrun.view` 才能完成状态轮询。
+
+### 语音通话
+
+`client.voice.startCall()` 发起全双工语音通话：访客和语音可以自然地互相打断，双方都有实时字幕。先声明麦克风并在通话前申请；首次同意会让 App 页面重新加载一次，所以放在一个单独的按钮上申请。
+
+```html
+<meta name="cohub:devices" content="microphone" />
+```
+
+```ts
+// 先在一次点击里：获得通话所在 Space 的 generation.create 访客授权。
+const grant = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["generation.create"],
+  reason: "和口语老师对话。",
+});
+// 放在单独的按钮上：首次同意会让 App 重新加载一次。
+await client.app.devices.request(["microphone"]);
+
+// 在点击里直接发起，浏览器才允许通话播放声音。
+startButton.onclick = () => {
+  if (grant.status !== "granted" || grant.target.kind !== "space") return;
+  const call = client.voice.startCall({
+    spaceId: grant.target.spaceId,
+    instructions: "你是一位耐心的英语口语老师，回答尽量简短。",
+    tools: {
+      show_word: {
+        description: "在白板上展示一个单词",
+        parameters: { type: "object", properties: { word: { type: "string" } }, required: ["word"] },
+        run: ({ word }) => board.show(String(word)),
+      },
+    },
+    onUserText: (text, final) => showCaption("you", text, final),
+    onAssistantText: (text, final) => showCaption("tutor", text, final),
+    onError: (error) => showNotice(error.message),
+  });
+  call.say("你好！今天练哪个单词？");
+};
+```
+
+- 不传 `tools` 就是普通打电话。`voice` 取自 `VOICE_CALL_VOICES`；`context` 以 user/assistant 成对的形式带入之前的对话。
+- `run` 在你的页面里执行，返回字符串或 JSON。语音会等每个结果都回来才继续说，超过 15 秒没有结果会按超时回复。通话中用 `call.setTools()` 整体替换工具。`say()` 会在没人说话时把文字原样念出来。
+- 传 `sessionId` 则在 Session 里通话：通话会带上这个 Session 最近几轮，并把每一轮记录下来（需要 `session.view` 和 `session.prompt.readonly`；有 `session.prompt.fullaccess` 时语音还能把任务交给 Agent）。不传则除了用量什么都不保存。
+- 每位访客同时只能有一通电话：在任何 App 或 Cohub 里发起新通话都会结束上一通。一通电话最长 30 分钟，静默 5 分钟会自动挂断。
 
 ### Space 文件与 Sandbox 命令
 
@@ -541,6 +624,8 @@ client.app.surface.handle("image.open", async (input, { commandId }) => {
 - 只有已注册的方法可被调用。调用采用至少一次投递，handler 应保持幂等。
 - handler 返回仅确认收到；最终结果通过 `client.desktop.reportResult()` 上报，若操作可能跨重载则持久化 `commandId`。
 - 自托管或自定义宿主 origin 需显式放行：`client.app.surface.allowHostOrigins(["https://cohub.internal"])`。
+- 方法需要等人操作时（选择器、审阅等），Agent 用 `cohub desktop open <app> --call <method> --reply` 打开：命令立即返回，你上报的结果（或超过 `--timeout-ms` 后的超时）作为一条后续消息回到 Chat。
+- 在代码中，`client.desktop.open({ type: "desktop.open", target: { kind: "app", appId }, call: { method, input } }, { wait, timeoutMs, reply })` 发送同样的命令，默认等待结果；`client.desktop.get(commandId, { wait: true })` 稍后读取结果。
 
 ### 窗口状态、快捷键、拖放、Composer chip 与导航
 

@@ -28,7 +28,7 @@ export class SpaceWalletApi {
     return this.transport.request<SpaceWalletActivityPage>(`/api/spaces/${this.spaceId}/wallet/activities${query}`);
   }
 
-  createOrder(input: { id: string; productKey: string; returnPath?: string }) {
+  createOrder(input: { id: string; productKey: string; returnPath?: string; appId?: string }) {
     return this.transport.request<{ checkout: BillingCheckoutResult; orderId: string }>(`/api/spaces/${this.spaceId}/wallet/orders`, {
       method: "POST", body: JSON.stringify(input),
     });
@@ -38,7 +38,7 @@ export class SpaceWalletApi {
     return this.transport.request<{ settled: boolean; pending: boolean }>(`/api/spaces/${this.spaceId}/wallet/orders/${encodeURIComponent(orderId)}`);
   }
 
-  transfer(input: { id: string; amountUsd: number }) {
+  transfer(input: { id: string; amountUsd: number; appId?: string }) {
     return this.transport.request<SpaceWalletTransferStatus>(`/api/spaces/${this.spaceId}/wallet/transfers`, {
       method: "POST", body: JSON.stringify(input),
     });

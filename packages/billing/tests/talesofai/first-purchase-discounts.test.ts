@@ -327,6 +327,68 @@ test("catalog shares one first-purchase offer across plans and isolates addon of
   }
 });
 
+test("referenced Cohub plans are displayable without receiving Web offers or previews", async (t) => {
+  const web = product("web", "recurring");
+  const store = { ...product("cohub_store", "recurring"), billing_channel: "store" };
+  const referenced = [
+    { ...product("archived", "recurring"), status: "archived" },
+    { ...product("private", "recurring"), visibility: "private" },
+    store,
+    { ...store, key: "cohub_legacy", meta: {} },
+    { ...store, key: "cohub_studio", meta: { appName: "studio" } },
+    { ...store, key: "studio_legacy", meta: {} },
+    { ...product("old_pack", "one_time"), status: "archived" },
+  ];
+  const subscriptions = referenced.map(({ key }) => ({
+    id: `sub_${key}`,
+    product_key_snapshot: key,
+    status: key === "private" ? "payment_conflicted" : "active",
+  }));
+  const previews: string[] = [];
+  const page = (items: unknown[]) => response({ items, pagination: { has_more: false } });
+  t.mock.method(globalThis, "fetch", async (input: URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input));
+    switch (pathname) {
+      case "/v1/customers": return response({ customer: { external_user_id: "buyer" } });
+      case "/v1/products": return page([web, ...referenced]);
+      case "/v1/benefits": return page([]);
+      case "/v1/business-default-plan": return response({ default_plan: { status: "disabled" } });
+      case "/v1/providers/status": return response({ status: "available", checkout_available: true });
+      case "/v1/subscriptions": return page(subscriptions);
+      case "/v1/discounts": return page([
+        discount({ id: "sub", kind: "subscription" }),
+        discount({ id: "pack", kind: "addon", productKey: "old_pack" }),
+      ]);
+      case "/v1/customers/buyer/purchase-facts":
+        return response({ facts: { subscription_purchase: { exists: false } } });
+      case "/v1/discounts/preview": {
+        const body = JSON.parse(String(init?.body));
+        previews.push(body.product_key);
+        return response(preview(body.discount_id));
+      }
+    }
+    const found = referenced.find(({ key }) => pathname === `/v1/products/${key}`);
+    if (found) return response({ product: found });
+    throw new Error(`Unexpected request: ${pathname}`);
+  });
+  const operations = createTalesofaiBillingOperations({
+    baseUrl: "https://billing.example.test/v1", businessKey: "cohub", adminApiKey: "test-key",
+  });
+  const catalog = await operations.getCatalog({ userId: "buyer" });
+  assert.deepEqual(Object.fromEntries(catalog.plans.map(({ key, billingChannel }) => [key, billingChannel])), {
+    web: "billing", archived: "billing", private: "billing",
+    cohub_store: "store", cohub_legacy: "store",
+  });
+  assert.deepEqual(catalog.addons, []);
+  assert.deepEqual(previews, ["web"]);
+  assert.ok(catalog.plans.find(({ key }) => key === web.key)?.offer);
+  for (const item of catalog.products.filter(({ key }) => key !== web.key)) {
+    assert.equal(item.promotion, null);
+    assert.equal(item.offer, null);
+  }
+  assert.deepEqual((await operations.getCatalog()).products.map(({ key }) => key), ["web"]);
+});
+
 test("promotion code preview preserves Billing pricing and rejection reasons", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
@@ -634,3 +696,38 @@ for (const kind of ["order", "subscription"] as const) {
     } finally { release(); globalThis.fetch = originalFetch; }
   });
 }
+
+test("a wallet order retry resolves the original order after its App changes", async () => {
+  const originalFetch = globalThis.fetch;
+  let order: Record<string, unknown> | null = null;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const checkout = { checkout_usable: true, checkout_url: "https://checkout.example.test/original" };
+    if (url.pathname === "/v1/customers") return response({ customer: { external_user_id: "wallet" } });
+    if (url.pathname === "/v1/products/tier") return response({ product: product("tier", "one_time") });
+    if (url.pathname === "/v1/providers/status") return response({ status: "available", checkout_available: true });
+    if (url.pathname === "/v1/orders/original") return response({ order, checkout });
+    if (url.pathname === "/v1/orders" && method === "GET") return response({ items: order ? [order] : [], pagination: { has_more: false } });
+    if (url.pathname === "/v1/orders" && method === "POST") {
+      assert.equal(order, null);
+      const { meta } = JSON.parse(String(init?.body)) as { meta: Record<string, unknown> };
+      order = { id: "original", status: "pending_checkout", external_user_id: "wallet", product_key_snapshot: "tier", meta };
+      return response({ order, checkout });
+    }
+    throw new Error(`Unexpected request: ${method} ${url.pathname}`);
+  };
+  try {
+    const operations = createTalesofaiBillingOperations({ baseUrl: "https://billing.example.test/v1", businessKey: "wallet", adminApiKey: "test-key" });
+    const purchase = (app?: { id: string; versionId?: string }) => operations.purchaseAddon({
+      userId: "wallet", productKey: "tier", walletCheckout: { id: "request", actorUserId: "user", spaceId: "space", app },
+    });
+    await purchase({ id: "app", versionId: "v1" });
+    assert.deepEqual((order as Record<string, unknown> | null)?.meta, { space_id: "space", actor_user_id: "user", wallet_checkout_id: "request", app_id: "app", app_version_id: "v1" });
+    for (const app of [{ id: "app", versionId: "v2" }, undefined]) {
+      const retried = await purchase(app);
+      assert.equal(retried.orderId, "original");
+      assert.equal(retried.checkoutUrl, "https://checkout.example.test/original");
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});

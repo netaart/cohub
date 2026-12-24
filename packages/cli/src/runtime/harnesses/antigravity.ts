@@ -30,6 +30,7 @@ import {
 import { projectChainedSession } from "./chained-projection.js";
 import { fitHandoff, type HandoffBudget, imageChars } from "./handoff-budget.js";
 import { array, closeHost, harnessCommand, type ImageBlock, probe, localStateDirectory, missing, text, turnEnvironment, writeImage } from "./process.js";
+import { RequestClock } from "./request-clock.js";
 import type { HarnessModel, HarnessRun, HarnessTurn, LocalHarnessAdapter } from "./types.js";
 
 const BINARY = "agy";
@@ -121,15 +122,17 @@ type Message = { ordinal: number; step: number; content: ContentBlock[] };
 
 /**
  * Maps `--output-format stream-json` onto Cohub's streaming protocol. Each `agent_response` step opens a
- * message; the `tool` steps after it are its tool calls, keyed by step index.
+ * message; the `tool` steps after it are its tool calls, keyed by step index. An `agent_response` step
+ * is one model call: it ends when the step is done, carrying that call's usage.
  */
-export function antigravityTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; model: string | null }) {
+export function antigravityTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; model: string | null }, clock = new RequestClock()) {
   let current: Message | null = null;
   let count = 0;
   let model = identity.model;
   let final: RuntimeMessage | null = null;
   // `result.usage` counts the whole conversation, so this Turn's usage is the sum of its own steps.
   const spent = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 };
+  const ended = new Set<number>();
   const settledContent = (content: ContentBlock[]) => content.map((block) => block.type === "text" ? { ...block, text: block.text.trimEnd() } : block);
   const snapshot = (message: Message): RuntimeMessage => ({
     ordinal: message.ordinal, content: settledContent(message.content), provider: identity.provider, model,
@@ -167,7 +170,13 @@ export function antigravityTranslator(emit: (event: RuntimeExecutionEvent) => vo
         const index = Number(step.step_index);
         const kind = text(step.step_type);
         const usage = record(step.usage);
-        if (text(step.state) === "DONE") for (const key of Object.keys(spent) as Array<keyof typeof spent>) if (typeof usage[key] === "number") spent[key] += usage[key] as number;
+        const done = text(step.state) === "DONE";
+        if (kind === "user_input" || (kind === "tool" && done)) clock.ready();
+        if (kind === "agent_response" && !ended.has(index)) {
+          if (text(step.text_delta)) clock.output(); else clock.running();
+          if (done) { ended.add(index); clock.end({ provider: identity.provider, model, usage: antigravityUsage(usage) }); }
+        }
+        if (done) for (const key of Object.keys(spent) as Array<keyof typeof spent>) if (typeof usage[key] === "number") spent[key] += usage[key] as number;
         if (kind === "agent_response") {
           const message = current?.step === index ? current : begin(index);
           const delta = text(step.text_delta);
@@ -272,7 +281,7 @@ async function runAntigravity(executor: Executor, turn: HarnessTurn): Promise<Ha
   let created: string | null = null;
   const directory = async () => created ??= await mkdtemp(join(tmpdir(), "cohub-antigravity-"));
   let host: JsonRpcProcess | null = null;
-  const translator = antigravityTranslator(turn.emit, { provider: input.provider || PROVIDER, model });
+  const translator = antigravityTranslator(turn.emit, { provider: input.provider || PROVIDER, model }, turn.clock);
   let message: RuntimeMessage = { ordinal: 0, content: [] };
   let begun = false;
   let before = 0;
@@ -343,7 +352,7 @@ async function runAntigravity(executor: Executor, turn: HarnessTurn): Promise<Ha
           if (error) reject(error); else resolve();
         };
         signal.addEventListener("abort", abort, { once: true });
-        try { rpc.write({ event: "user", message: { content: content || " " } }); } catch (error) { finish(error); }
+        try { rpc.write({ event: "user", message: { content: content || " " } }); turn.clock.ready(); } catch (error) { finish(error); }
         if (signal.aborted) abort();
       });
     } finally {

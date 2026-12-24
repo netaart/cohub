@@ -24,11 +24,12 @@ func platformEnv(env []string) []string {
 	return env
 }
 
-func shellCommand(ctx context.Context, command string) (*exec.Cmd, error) {
-	return exec.CommandContext(ctx, commandShell(), "-c", command), nil
+func shellCommand(ctx context.Context, command string, login bool) (*exec.Cmd, error) {
+	shell := commandShell()
+	return exec.CommandContext(ctx, shell, shellFlag(shell, login), command), nil
 }
 
-func processTreeAttr() *syscall.SysProcAttr {
+func processTreeAttr(_ bool) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true}
 }
 

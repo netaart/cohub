@@ -1,5 +1,6 @@
 import process from "node:process";
 import { currentUsagePercent, extractBillingPayload, type UsageLimits } from "@neta-art/cohub";
+import { AuthRequiredError, authSource, formatAuthClearReason } from "./auth.js";
 import { fetchFailureReason, isFetchFailure } from "./network-error.js";
 
 // -- Table rendering ---------------------------------------------------------
@@ -87,6 +88,17 @@ export function printable(text: string): string {
 
 export function excerptColumn(key: string, label: string, maxLength = 60): Column {
   return { key, label, format: (value) => truncateText(value, maxLength) };
+}
+
+export function turnUserColumn(key: "userPreview" | "userText", maxLength = 60): Column {
+  return { key, label: "User", format: (value, row) => truncateText(row.executionKind === "system_prompt" ? systemPromptCell(row) : value, maxLength) };
+}
+
+function systemPromptCell(row: Row): string {
+  const index = row.systemPrompt && typeof row.systemPrompt === "object" ? row.systemPrompt as Record<string, unknown> : null;
+  const meta = row.meta && typeof row.meta === "object" ? row.meta as Record<string, unknown> : {};
+  const filename = index ? index.filename : meta.filename;
+  return typeof filename === "string" && filename ? `[system prompt: ${filename}]` : "[system prompt]";
 }
 
 function cellText(column: Column, row: Row): string {
@@ -236,8 +248,9 @@ export function handleHttp(e: unknown, hint?: string): never {
     process.exit(1);
   }
 
-  if (e instanceof Error && e.name === "AuthRequiredError") {
-    return error("not authenticated", "run `cohub auth login`");
+  if (e instanceof AuthRequiredError) {
+    const reason = e.lastClear ? `${formatAuthClearReason(e.lastClear)} · ` : "";
+    return error("not authenticated", `${reason}run \`cohub auth login\``);
   }
 
   if (status === 402) {
@@ -263,12 +276,19 @@ export function handleHttp(e: unknown, hint?: string): never {
   if (diagnosticDetail) detailParts.push(diagnosticDetail);
   if (presentation?.detail) detailParts.push(presentation.detail);
   if (hint) detailParts.push(hint);
+  else if (status === 401) detailParts.push(unauthorizedHint());
   if (process.env.COHUB_DEBUG_ERRORS) {
     if (status) detailParts.push(`HTTP ${status}`);
     detailParts.push(...debugErrorMetaFromBody(body));
   }
 
   error(message, detailParts.length > 0 ? detailParts.join(" · ") : fetchDetail ?? undefined);
+}
+
+function unauthorizedHint(): string {
+  return authSource() === "execution-token"
+    ? "COHUB_EXECUTION_TOKEN was rejected; it may have expired"
+    : "run `cohub auth login` to sign in again";
 }
 
 // -- Spinner -----------------------------------------------------------------

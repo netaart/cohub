@@ -5,6 +5,7 @@ import {
   setSessionTitleMeta,
 } from "@cohub/core/sessions";
 import { recordModelUsage, type ModelUsageRecord } from "@cohub/core/model-usage";
+import { notSuspended } from "@cohub/core/permissions";
 import { sessionMessages, sessionTurns, spaceSessions } from "@cohub/db";
 import type {
   ModelTaskConfig,
@@ -138,7 +139,7 @@ export async function runSessionTitleGenerateJob(data: SessionTitleGenerateJobDa
       eq(sessionMessages.sessionId, spaceSessions.id),
     ))
     .leftJoin(sessionTurns, eq(sessionTurns.id, sessionMessages.turnId))
-    .where(eq(spaceSessions.id, data.sessionId))
+    .where(and(eq(spaceSessions.id, data.sessionId), notSuspended(spaceSessions.spaceId)))
     .limit(1);
   if (!context) return { ok: true, skipped: "missing_context" };
   if (context.message.role !== "user") return { ok: true, skipped: "not_user_message" };

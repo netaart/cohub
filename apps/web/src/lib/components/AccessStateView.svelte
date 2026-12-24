@@ -1,10 +1,19 @@
 <script lang="ts">
-import { AlertTriangle, Eye, Ghost, Lock, LogIn, WifiOff } from "lucide-svelte";
+import {
+	AlertTriangle,
+	Ban,
+	Eye,
+	Ghost,
+	Lock,
+	LogIn,
+	WifiOff,
+} from "lucide-svelte";
 import type { AccessState } from "#lib/access/access-state.ts";
 import { appHomeHref } from "#lib/app-entry.ts";
 import { redirectToSignIn } from "#lib/auth-redirect.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { reachability } from "#lib/sync/reachability.ts";
 import { goto } from "$app/navigation";
 
 const {
@@ -21,6 +30,12 @@ const locale = $derived(getLocale());
 
 const config = $derived.by(() => {
 	switch (state.kind) {
+		case "suspended":
+			return {
+				icon: Ban,
+				title: m.access_space_suspended({}, { locale }),
+				description: m.access_space_suspended_detail({}, { locale }),
+			};
 		case "not-found":
 			return {
 				icon: Ghost,
@@ -45,6 +60,12 @@ const config = $derived.by(() => {
 				icon: LogIn,
 				title: "Sign in required",
 				description: "Sign in to access this space.",
+			};
+		case "offline":
+			return {
+				icon: WifiOff,
+				title: m.access_offline_title({}, { locale }),
+				description: m.access_offline_detail({}, { locale }),
 			};
 		case "error":
 			return {
@@ -72,11 +93,25 @@ const showSignIn = $derived(
 		(state.kind === "forbidden" && !state.isAuthenticated),
 );
 const showRetry = $derived(
-	(state.kind === "error" || state.kind === "not-found") && retry !== undefined,
+	(state.kind === "error" ||
+		state.kind === "not-found" ||
+		state.kind === "offline") &&
+		retry !== undefined,
+);
+
+$effect(() => {
+	if (state.kind !== "offline" || !retry) return;
+	return reachability.onReconnect(retry);
+});
+
+const homeLabel = $derived(
+	state.kind === "suspended"
+		? m.access_back_to_spaces({}, { locale })
+		: m.access_go_home({}, { locale }),
 );
 
 function goHome() {
-	void goto(appHomeHref());
+	void goto(state.kind === "suspended" ? "/spaces" : appHomeHref());
 }
 
 function signIn() {
@@ -101,7 +136,7 @@ function signIn() {
 							<button type="button" class="access-btn secondary-key" onclick={retry}>{m.common_retry({}, { locale })}</button>
 						{/if}
 						{#if showHome}
-							<button type="button" class="access-btn secondary-key" onclick={goHome}>{m.access_go_home({}, { locale })}</button>
+							<button type="button" class="access-btn secondary-key" onclick={goHome}>{homeLabel}</button>
 						{/if}
 					</div>
 				{/if}
@@ -111,11 +146,11 @@ function signIn() {
 		<div class="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center">
 			<div class="flex max-w-sm flex-col items-center gap-4">
 				<div class="flex h-12 w-12 items-center justify-center rounded-full bg-bg-surface text-text-tertiary ring-1 ring-border-subtle">
-					<Icon class="h-6 w-6" />
+					<Icon class="h-6 w-6" aria-hidden="true" />
 				</div>
 				<div class="space-y-1.5">
 					<h2 class="text-[16px] font-semibold text-text-primary">{config.title}</h2>
-					<p class="text-[13px] leading-6 text-text-tertiary">{config.description}</p>
+					<p class="text-[13px] leading-6 text-text-secondary">{config.description}</p>
 				</div>
 				{#if showSignIn || showHome || showRetry}
 					<div class="mt-1 flex flex-wrap items-center justify-center gap-2">
@@ -126,7 +161,7 @@ function signIn() {
 							<button type="button" class="access-btn secondary-key" onclick={retry}>{m.common_retry({}, { locale })}</button>
 						{/if}
 						{#if showHome}
-							<button type="button" class="access-btn secondary-key" onclick={goHome}>{m.access_go_home({}, { locale })}</button>
+							<button type="button" class="access-btn secondary-key touch:min-h-11" onclick={goHome}>{homeLabel}</button>
 						{/if}
 					</div>
 				{/if}

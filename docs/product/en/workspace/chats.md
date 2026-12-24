@@ -15,22 +15,24 @@ Each Chat is a turn-based conversation thread inside a Space (called a `session`
 - **Model selector:** Open with `⌘ Shift M` / `Ctrl Shift M` (or click the model picker) to choose a platform model, a custom provider from Home Space `.cohub/models.json`, or a BYOK / shared ChatGPT (Codex) subscription (`<username>/<name>`).
 - **Thinking level:** Pick a thinking level in the composer or via CLI `--thinking-level <off|minimal|low|medium|high|xhigh|max|ultra>`.
 - **Context window:** Effective context windows layer `platform < mod < user < prompt` and are capped at the platform limit. Web shows the active context window in message token usage; set a per-session override from the CLI with `--context-window <tokens>` (or configure a model override in `.cohub/models.json`).
-- **Compact first:** When a long session's prompt cache expires, Web shows a cold-cache notice with a **Compact first** button to compact context before the next message. From the CLI, pass `--compact-first`.
+- **Compact first:** When a long session's prompt cache expires, Web compacts context before the next message by default and shows a notice with **Send as is** to skip it for that message. From the CLI, pass `--compact-first`.
 - **Read-only mode:** Pass `cohub prompt --read-only` to run a Cohub cloud turn with `accessMode: "read_only"`, restricting the Agent to inspect-only tools (`read`, `ls`, `find`, `grep`). (The Web composer sends Cohub turns with `full_access`; Local Harness turns expose approval modes including `read_only`.)
 - **Local Harness:** When a [Local Runtime](/docs/workspace/local-runtime) is connected to the Space, select a local harness (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) instead of the default cloud `cohub` harness. Set approval mode (`inherit`, `auto`, `full_access`, `read_only`) and service tier (for example `priority` for Codex Fast) in Web or via CLI `--harness`, `--approval-mode`, and `--service-tier`.
+- **Chat mode:** Type `:chat` (or pick **Chat** in the mode menu) to talk to the model directly: the Turn runs on Cohub without tools, under the Chat's own **System prompt** instead of the Agent's. Add one from the composer, drop a `.md`/`.markdown`/`.txt`/`.prompt` file from the Files panel, or use a text attachment. It is saved as its own message just before the one you send, and stays in effect for later chat messages until you replace it. Switch back with `:agent` at any time: the Agent sees the chat history, with each System prompt as context where it was set. From the CLI, pass `--chat` with optional `--system-prompt <path>`, `--temperature` and `--max-tokens`; the last two go to the model as-is, so with thinking on some models ignore or reject `--temperature`, and thinking counts toward `--max-tokens`. `--system-message <text>` adds a system message for that turn only: it follows your message, is not kept in the chat history, and keeps the prompt cache of the conversation before it, so per-turn state belongs there rather than in the System prompt.
 - **Continuing a Chat:** A prompt to an existing Chat continues whatever it leaves out, the same way Web does: the last Harness, then that Harness's model, thinking level, service tier, and approval mode. This applies to the CLI, the API, Channels, and scheduled prompts. If a continued model is no longer offered, the default runs; a model you name explicitly fails instead.
 
 ```bash
 cohub -s <space> prompt "Audit src/auth.ts for token leaks" --read-only --thinking-level high --wait
 cohub -s <space> prompt --session <sessionId> "Continue after summary" --compact-first --context-window 128000 --stream
 cohub -s <space> prompt --harness codex --approval-mode read_only --service-tier priority "Run unit tests" --wait
+cohub -s <space> prompt --chat --system-prompt prompts/editor.md --temperature 0.7 "Tighten this paragraph: ..." --wait
 ```
 
 ### Attachments, `/` prompts, mentions, and cross-Space replies
 
 - **Attachments:** Attach images or text files in the Web composer, or pass repeatable `--image <path>` flags to `cohub prompt`.
 - **Slash commands and skills (`/`):** Type `/` to insert prompt templates or skills (such as `/skill:name`) available from the Space, your Home Space, mounted Mods, or the platform (see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts)). Prompt templates interpolate `{{cohub.session.id}}`, `{{cohub.space.id}}`, and `{{cohub.user.uuid}}`; unknown or unavailable variables stay literal.
-- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, or `@` a Space member to notify them (only members with access to the Chat receive notifications; see [Inbox & Notifications](/docs/account/inbox-and-notifications)).
+- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, pick one of your connections or [machines](/docs/workspace/machines) to have the Agent work with it, or `@` a Space member to notify them (only members with access to the Chat receive notifications; see [Inbox & Notifications](/docs/account/inbox-and-notifications)).
 - **Notes without AI reply:** Pass `--note` to `cohub prompt` to record a message in the Chat without triggering an Agent turn.
 - **Cross-Space replies:** Hand work to another Space and route its final reply back into the calling Chat with `--reply`:
 
@@ -60,23 +62,26 @@ cohub -s <space> spaces sessions files <sessionId> --limit 100
 
 ### Queued follow-ups
 
-Messages sent while an Agent turn is running wait in the Chat queue as follow-ups. When the Agent finishes, queued follow-ups are claimed according to the sender's Home Space `.cohub/agent.json`:
+Messages sent while an Agent turn is running wait in the Chat queue as follow-ups. After each turn, Cohub reads `.cohub/agent.json` from the Home Space of the first queued message's sender. To process human messages one by one and consecutive Agent messages together, use:
 
 ```json
 {
   "version": 1,
-  "followupDelivery": "one_by_one"
+  "followupDelivery": "one_by_one",
+  "agentFollowupDelivery": "together"
 }
 ```
 
-- `together` (default when the file or Home Space is absent): merges queued follow-ups into one turn, up to one turn's message count or byte budget.
-- `one_by_one`: runs each queued follow-up as its own turn in sent order.
+`followupDelivery` controls human and automation messages. The optional `agentFollowupDelivery` overrides it for Agent messages, including requests and replies from other Chats. Omit it to use `followupDelivery` for all messages. Without a file or Home Space, all messages use `together`.
 
-The earliest queued follow-up chooses the delivery mode for that claim.
+- `together`: processes consecutive messages using this mode in one turn with one answer. Messages retain their order and identity. Messages beyond the turn's count or byte limit wait for the next turn.
+- `one_by_one`: runs each message in its own turn, separating the messages before and after it.
+
+With the settings above, Agent A, Agent B, human C, Agent D run in three turns: A and B together, then C, then D. Setting both fields to `together` lets all four share a turn.
 
 ### Steer, Stop, Cancel, and Fork
 
-- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Queued steers are sent together in one turn, in queue order, regardless of `followupDelivery`; a slash or shell command, a Harness or approval mode change, or the per-turn budget starts a new turn. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
+- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Queued steers are sent together in one turn, in queue order, regardless of either delivery setting. For both steers and follow-ups, a slash or shell command, a Harness or approval mode change, or the per-turn budget starts a new turn. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
 - **Stop:** Interrupts the active turn immediately. In Web, stopping also restores queued steers and follow-ups back into the composer in order ahead of your current draft (queued messages whose attachments cannot be restored stay in the queue). For an unreachable terminal run that has already exited locally, pass `--confirm-stopped` to `turns stop`.
 - **Cancel:** Removes a queued follow-up before it runs.
 - **Fork:** Branches a new Chat from any settled turn without modifying the original thread.
@@ -115,6 +120,21 @@ cohub -s <space> spaces sessions turns speak <sessionId> <turnId> --no-wait --js
 ```
 
 Without `--no-wait`, the command waits for all segments and prints their audio URLs; it exits with status `1` unless every segment completes.
+
+## Pinned Chats
+
+Pinned Chats sit at the top of the Chats list, above the Space filters, and stay there whatever filter is selected. Each one shows its Space's avatar and name, with an unread dot or run status on the avatar.
+
+- **Pin or unpin:** Use **Pin chat** in a Chat's menu (right-click, or long-press on touch) in Chats or a Space's Chat list, or in the **More** menu at the top of an open Chat.
+- **Reorder:** Drag a pinned Chat to a new spot. On touch, long-press until the menu opens, then keep your finger down and drag.
+- **More pins:** When they don't all fit, tap **+N** to show the rest, which scroll inside the pinned area.
+- **Only for you:** Pins use your personal system label `user:pinned`, so other members never see them and every device you use shows the same pins in the same order. Archiving a Chat doesn't unpin it.
+
+```bash
+cohub spaces sessions pin <sessionId>
+cohub spaces sessions unpin <sessionId>
+cohub me sessions --pinned
+```
 
 ## Archiving, labels, and access
 
@@ -160,7 +180,7 @@ Shortcuts defined in the in-app **Help** panel (`?`):
 ## Boundaries and common failures
 
 - **Chat vs `session` terminology:** Docs and the Web UI call a conversation thread a **Chat**; the CLI (`cohub spaces sessions ...`, `cohub prompt --session <id>`), SDK, and HTTP API (`/api/sessions/:id`) call the same resource a **session**.
-- **Invalid `.cohub/agent.json` stalls queued follow-ups:** Home Space `.cohub/agent.json` must be a regular file inside the workspace, at most 4,096 bytes, with valid `version` (`1`) and `followupDelivery` (`together` or `one_by_one`) and no unknown fields. An invalid file makes queue claim fail so follow-ups remain queued until the file is fixed and a new message is sent or a turn finishes.
+- **Invalid `.cohub/agent.json` stalls queued follow-ups:** The file must be a regular file inside the Home Space workspace, at most 4,096 bytes. It requires `version` (`1`) and `followupDelivery`, and optionally accepts `agentFollowupDelivery`. Both delivery fields accept only `together` or `one_by_one`. Invalid values or unknown fields leave follow-ups queued until the file is fixed and a new message is sent or a turn finishes.
 - **Changed files only track Agent `write`/`edit` tools:** **This chat → Changed files** and `cohub spaces sessions files` record only Agent `write` and `edit` tool calls targeting `/workspace`. Files written by shell commands or outside `/workspace` do not appear there; run `cohub -s <space> spaces files diff` to inspect all uncommitted workspace changes.
 - **Cannot archive a running Chat:** Archiving while a turn is active fails with HTTP `409` (`session is running; stop it before archiving`). Stop the turn first.
 - **Speech errors:** Calling `speak` fails with `404 speech_unavailable` when no voice is configured at any level, `409 turn_not_speakable` when the turn is not a completed agent reply or has no text left after stripping code/links/Markdown, and `503 speech_config_preparing` while a Space is still preparing (it does not fall back to another level).

@@ -18,6 +18,7 @@ export const SYNC_TIMING = {
 
 export type SyncSignals = {
 	online: boolean;
+	reachable: boolean;
 	socket: SocketState;
 	socketDownSince: number | null;
 	willReconnect: boolean;
@@ -25,7 +26,8 @@ export type SyncSignals = {
 };
 
 export function resolveSyncPhase(signals: SyncSignals, now: number): SyncPhase {
-	if (!signals.online) return "offline";
+	if (signals.socket !== "open" && (!signals.online || !signals.reachable))
+		return "offline";
 	const reconnecting =
 		signals.socket === "connecting" ||
 		signals.socket === "reconnecting" ||

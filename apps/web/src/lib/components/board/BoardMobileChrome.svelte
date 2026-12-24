@@ -7,7 +7,6 @@ import {
 } from "@neta-art/cohub/board";
 import {
 	ArrowUpRight,
-	Blend,
 	ChevronDown,
 	Circle,
 	Clapperboard,
@@ -15,7 +14,6 @@ import {
 	Diamond,
 	Download,
 	Frame,
-	GanttChart,
 	Hand,
 	History,
 	Layers,
@@ -29,6 +27,7 @@ import {
 	Pencil,
 	Plus,
 	Presentation,
+	Sparkles,
 	Square,
 	SquareRoundCorner,
 	Trash2,
@@ -203,19 +202,19 @@ function focusContent() {
 
 		{#if moreOpen}
 			<div class="sheet" role="menu" aria-label={m.board_more({}, { locale })}>
-				<button type="button" class="sheet-item sheet-item--wide" class:sheet-item--on={appearanceOpen} onclick={() => { moreOpen = false; onToggleAppearance?.(); }}>
+				<button type="button" class="sheet-item sheet-item--wide" data-board-popover-trigger class:sheet-item--on={appearanceOpen} onclick={() => { moreOpen = false; onToggleAppearance?.(); }}>
 					<Palette class="h-4 w-4" />
 					<span>{m.board_appearance({}, { locale })}</span>
 				</button>
 				{#if onToggleGeneration}
 					<button type="button" class="sheet-item sheet-item--wide" class:sheet-item--on={generationOpen} onclick={() => { moreOpen = false; onToggleGeneration(); }}>
-						<Blend class="h-4 w-4" />
+						<Sparkles class="h-4 w-4" />
 						<span>{m.board_generate_media({}, { locale })}</span>
 					</button>
 				{/if}
 				{#if onToggleTimeline}
 					<button type="button" class="sheet-item sheet-item--wide" class:sheet-item--on={timelineOpen} onclick={() => { moreOpen = false; onToggleTimeline?.(); }}>
-						<GanttChart class="h-4 w-4" />
+						<Clapperboard class="h-4 w-4" />
 						<span>{m.board_timeline({}, { locale })}</span>
 					</button>
 				{/if}

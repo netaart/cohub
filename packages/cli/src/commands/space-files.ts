@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { dirname, posix } from "node:path";
-import type { SpaceFsCopyResult, SpaceFsCopyStats } from "@neta-art/cohub";
+import { isTextMime, type SpaceFile, type SpaceFsCopyResult, type SpaceFsCopyStats } from "@neta-art/cohub";
 import { Option, type Command } from "commander";
 import { createClient } from "../client.js";
 import { error, json as outJson, jsonRequested, ok } from "../output.js";
@@ -170,7 +170,7 @@ async function copyFiles(spacesCmd: Command, raw: string[], opts: CopyCliOptions
   }
 }
 
-async function writeFileBody(response: Response, path: string) {
+export async function writeFileBody(response: Response, path: string, command = `cohub spaces files cat ${path}`) {
   const reader = response.body?.getReader();
   if (!reader) return;
   let first = true;
@@ -179,18 +179,31 @@ async function writeFileBody(response: Response, path: string) {
     if (done) return;
     if (first && process.stdout.isTTY && value.includes(0)) {
       await reader.cancel();
-      return error(`'${path}' is a binary file`, `Redirect it to a file: cohub spaces files cat ${path} > <file>`);
+      return error(`'${path}' is a binary file`, `Redirect it to a file: ${command} > <file>`);
     }
     first = false;
     if (!process.stdout.write(value)) await once(process.stdout, "drain");
   }
 }
 
-async function catFiles(spacesCmd: Command, paths: string[], opts: { json?: boolean }) {
+const JSON_CONTENT_MAX_BYTES = 10 * 1024 * 1024;
+
+export async function fileJson(file: SpaceFile | null, path: string) {
+  if (!file) return error(`'${path}' was not found`);
+  const { name, size, mimeType, mtimeMs, url } = file;
+  const content = isTextMime(mimeType) && size <= JSON_CONTENT_MAX_BYTES ? await file.text() : null;
+  return { path: file.path, name, size, mimeType, mtimeMs, url, content };
+}
+
+export function exitOnClosedStdout() {
   process.stdout.on("error", (e: NodeJS.ErrnoException) => {
     if (e.code === "EPIPE") process.exit(0);
     error(e.message);
   });
+}
+
+async function catFiles(spacesCmd: Command, paths: string[], opts: { json?: boolean }) {
+  exitOnClosedStdout();
   const client = createClient();
   const resolveSpaceId = operandSpaceResolver(spacesCmd);
   try {
@@ -198,7 +211,7 @@ async function catFiles(spacesCmd: Command, paths: string[], opts: { json?: bool
     const operands = paths.map((path) => parseSpaceFileOperand(path, cwd));
     if (jsonRequested(opts)) {
       const files = await Promise.all(operands.map(async (operand) =>
-        client.space(await resolveSpaceId(operand.space)).files.read(operand.path)));
+        fileJson(await client.space(await resolveSpaceId(operand.space)).files.get(operand.path), operand.path)));
       return outJson(files.length === 1 ? files[0] : files);
     }
     for (const operand of operands) {

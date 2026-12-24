@@ -1,6 +1,6 @@
 module github.com/cohub/apps/sandbox
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Eyevinn/mp4ff v0.63.0

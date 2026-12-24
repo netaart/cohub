@@ -23,6 +23,9 @@ import live.cohub.android.push.Push
 import live.cohub.android.runtime.DeviceRuntime
 import live.cohub.android.runtime.LocalWorkspaces
 import live.cohub.android.runtime.RuntimeInstance
+import live.cohub.android.update.AppUpdater
+import live.cohub.android.update.AppUpdates
+import live.cohub.android.update.UpdateChannel
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -70,6 +73,10 @@ class CohubApplication : Application() {
 
     val display: DeviceDisplay? by lazy {
         if (!BuildConfig.PLAY_BUILD && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) DeviceDisplay(this, scope, PhoneControl(this, scope), ::stopTurn) else null
+    }
+
+    val updates: AppUpdates? by lazy {
+        if (BuildConfig.PLAY_BUILD || BuildConfig.DEBUG) null else UpdateChannel.of(BuildConfig.COHUB_ENV)?.let { AppUpdater(this, http, scope, it) }
     }
 
     private suspend fun stopTurn(activity: Activity) = withContext(Dispatchers.IO) {

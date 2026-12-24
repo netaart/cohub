@@ -9,10 +9,14 @@ declare global {
 	}
 
 	namespace App {
-		// interface Error {}
+		interface Error {
+			message: string;
+			unreachable?: boolean;
+		}
 		// interface Locals {}
 		// interface PageData {}
 		interface PageState {
+			completedCheckpointId?: string;
 			workspacePreview?: string | null;
 			commandPalette?: import("#lib/command-palette/open.ts").CommandPaletteHistoryEntry;
 			hostLink?: boolean;

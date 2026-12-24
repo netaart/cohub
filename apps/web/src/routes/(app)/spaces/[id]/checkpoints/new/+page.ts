@@ -9,7 +9,6 @@ export const load: PageLoad = async ({ params, url }) => {
 		spaceId: params.id,
 		view: "checkpoint-new" as const,
 		sessionId: null,
-		filePath: null,
 		checkpointId: null,
 		windowKind: preview?.kind ?? null,
 		windowKey: preview?.key ?? null,

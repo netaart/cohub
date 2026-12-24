@@ -11,8 +11,10 @@ import { readFile } from "node:fs/promises";
 import { ensureFsCdnManifest, shouldUseFsCdnForMeta } from "../../space-fs-cdn-cache.js";
 import { FS_CDN_DOWNLOAD_WAIT_TIMEOUT_MS } from "../../space-fs-cdn-constants.js";
 import { cdnDownloadUrl } from "../../space-fs-cdn-policy.js";
-import { getOptionalAuth, useAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { getOptionalAuth, useAuth, requireValidId, authzDenied, type RequestPrincipal } from "../../lib/middleware.js";
 import { jsonWithEtag } from "../../lib/json-etag.js";
+import { fileRangeResponse } from "../../lib/file-range.js";
+import { readLocalFileTicket } from "../../local-file-urls.js";
 import { hasPermission, resolveFileViewVisibility } from "../../permissions.js";
 import { getSpacePendingDiffFile, getSpacePendingDiffSummary } from "../../checkpoint-pending-diff.js";
 import { checkpointFsJsonError } from "../../checkpoint-fs.js";
@@ -25,8 +27,10 @@ import {
   moveSpaceNode,
   readSpaceFile,
   readSpaceFiles,
+  resolveRelayDownload,
   resolveSpaceFileDownload,
   SpaceFsError,
+  statSpaceEntry,
   statSpaceFileVersion,
   spaceFsJsonError,
   streamSpaceFile,
@@ -77,7 +81,7 @@ import {
 
 
 const logger = createLogger({ serviceName: "cohub-api" });
-const router = new Hono();
+const router = new Hono<{ Variables: { principal: RequestPrincipal | null } }>();
 
 const MAX_INLINE_WRITE_REQUEST_BYTES = Math.ceil(INLINE_WRITE_MAX_BYTES * 4 / 3) + 256 * 1024;
 const UPLOAD_TARGET_STAT_CONCURRENCY = 8;
@@ -229,11 +233,34 @@ router.get("/file", async (c) => {
   if (!visibility) return authzDenied(c);
 
   const path = c.req.query("path") ?? "";
+  const waitMs = Number(c.req.query("waitMs"));
   try {
-    const result = await readSpaceFile(spaceId, path, { visibility, describeSymlink: true });
+    const result = await readSpaceFile(spaceId, path, {
+      visibility,
+      describeSymlink: true,
+      stream: c.get("principal")?.type === "user",
+      ...(Number.isFinite(waitMs) ? { waitMs: Math.min(Math.max(waitMs, 0), FS_CDN_DOWNLOAD_WAIT_TIMEOUT_MS) } : {}),
+    });
     if (isSpaceFsSymlink(result)) return c.json(result);
     if (!("content" in result)) return c.json(result, 202);
     return result.delivery === "url" ? c.json(result) : jsonWithEtag(c, result);
+  } catch (error) {
+    const { status, body } = spaceFsJsonError(error);
+    return c.json(body, status as never);
+  }
+});
+
+router.get("/stat", async (c) => {
+  const user = getOptionalAuth(c);
+  const spaceId = c.req.param("id");
+  if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  const visibility = await resolveFileViewVisibility(user, spaceId);
+  if (!visibility) return authzDenied(c);
+
+  try {
+    const entry = await statSpaceEntry(spaceId, c.req.query("path") ?? "", { visibility });
+    if (!entry) return c.json({ code: "path_not_found", message: "File or directory not found." }, 404);
+    return c.json(entry);
   } catch (error) {
     const { status, body } = spaceFsJsonError(error);
     return c.json(body, status as never);
@@ -283,7 +310,7 @@ router.post("/files", async (c) => {
   const body = await c.req.json<{ paths: string[] }>().catch(() => null);
   if (!Array.isArray(body?.paths)) return c.json({ message: "paths are required" }, 400);
   try {
-    return c.json(await readSpaceFiles(spaceId, body.paths, { visibility }));
+    return c.json(await readSpaceFiles(spaceId, body.paths, { visibility, stream: c.get("principal")?.type === "user" }));
   } catch (error) {
     const { status, body: errBody } = spaceFsJsonError(error);
     return c.json(errBody, status as never);
@@ -500,6 +527,29 @@ router.get("/copies/:copyId", async (c) => {
   return copyStateResponse(c, copyId, state);
 });
 
+const attachment = (name: string) => `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+router.get("/stream", async (c) => {
+  const spaceId = c.req.param("id");
+  if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  const ticket = readLocalFileTicket(spaceId, c.req.query("ticket") ?? "");
+  if (!ticket) return c.json({ message: "invalid or expired file link" }, 403);
+  try {
+    const file = await resolveSpaceFileDownload(spaceId, ticket.path, { visibility: "full", version: ticket.version });
+    if (file.kind !== "local") return c.json({ message: "file not found" }, 404);
+    const inline = c.req.query("download") !== "1" && /^(audio|video)\//.test(file.mimeType ?? "");
+    return fileRangeResponse(c, file, {
+      "cache-control": "private, no-store",
+      "content-security-policy": "sandbox",
+      "x-content-type-options": "nosniff",
+      "content-disposition": inline ? "inline" : attachment(file.name),
+    });
+  } catch (error) {
+    const { status, body } = spaceFsJsonError(error);
+    return c.json(body, status as never);
+  }
+});
+
 router.get("/download", async (c) => {
   const user = getOptionalAuth(c);
   const spaceId = c.req.param("id");
@@ -509,11 +559,13 @@ router.get("/download", async (c) => {
 
   const path = c.req.query("path") ?? "";
   try {
+    const relayed = await resolveRelayDownload(spaceId, path, { visibility });
+    if (relayed) return c.redirect(relayed, 302);
     const download = await resolveSpaceFileDownload(spaceId, path, { visibility });
-    if (download.kind === "buffer") {
-      return c.body(new Uint8Array(download.buffer), 200, {
-        "content-type": download.mimeType ?? "application/octet-stream",
-        "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(download.name)}`,
+    if (download.kind === "local") {
+      return fileRangeResponse(c, download, {
+        "cache-control": "private, no-store",
+        "content-disposition": attachment(download.name),
       });
     }
     const info = await streamSpaceFile(spaceId, path, { visibility });
@@ -533,7 +585,7 @@ router.get("/download", async (c) => {
     const buffer = await readFile(info.target);
     return c.body(new Uint8Array(buffer), 200, {
       "content-type": info.mimeType ?? "application/octet-stream",
-      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(info.name)}`,
+      "content-disposition": attachment(info.name),
     });
   } catch (error) {
     const { status, body: errBody } = spaceFsJsonError(error);
@@ -639,7 +691,7 @@ router.post("/uploads", async (c) => {
     return c.json({ uploadId, expiresAt, entries: planned });
   } catch (error) {
     if (error instanceof UploadRateLimitError) return uploadRateLimitedResponse(c, error);
-    if (error instanceof SpaceFsError || (error instanceof Error && error.name === "SandboxOfflineError")) {
+    if (error instanceof SpaceFsError || (error instanceof Error && (error.name === "SandboxOfflineError" || "errno" in error))) {
       const mapped = spaceFsJsonError(error);
       return c.json(mapped.body, mapped.status as never);
     }

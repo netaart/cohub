@@ -1,9 +1,8 @@
 import { resolveAtMentions } from "./utils.js";
 
-export type FeishuInboundResource = {
-  type: "image";
-  fileKey: string;
-};
+export type FeishuInboundResource =
+  | { type: "image"; fileKey: string }
+  | { type: "file"; fileKey: string; kind: "file" | "audio" | "media"; name: string | null };
 
 export type FeishuParsedMessageBlock =
   | { type: "text"; text: string }
@@ -34,7 +33,7 @@ function readJsonObject(value: string): Record<string, unknown> | null {
 function appendResource(
   output: FeishuParsedMessageContent,
   resource: FeishuInboundResource,
-  fallbackText = `![image](${resource.fileKey})`,
+  fallbackText = resource.type === "image" ? `![image](${resource.fileKey})` : `[${resource.kind}: ${resource.name ?? resource.fileKey}]`,
 ) {
   output.resources.push(resource);
   output.blocks.push({ type: "resource", resource, fallbackText });
@@ -133,10 +132,10 @@ function parsePostContent(content: string, output: FeishuParsedMessageContent) {
         flushText();
         const imageKey = itemText(item, "image_key") || itemText(item, "file_key");
         if (imageKey) appendResource(output, { type: "image", fileKey: imageKey });
-      } else if (tag === "media") {
-        textParts.push(`[media:${itemText(item, "file_key") || "unknown"}]`);
-      } else if (tag === "file") {
-        textParts.push(`[file:${itemText(item, "file_key") || "unknown"}]`);
+      } else if (tag === "media" || tag === "file") {
+        flushText();
+        const fileKey = itemText(item, "file_key");
+        if (fileKey) appendResource(output, { type: "file", fileKey, kind: tag === "media" ? "media" : "file", name: itemText(item, "file_name") || null });
       }
     }
   }
@@ -161,14 +160,46 @@ export function parseFeishuMessageContent(msg: {
     const imageKey = typeof parsed?.image_key === "string" ? parsed.image_key : "";
     if (imageKey) appendResource(output, { type: "image", fileKey: imageKey });
     else output.blocks.push({ type: "text", text: "[image]" });
-  } else if (msg.message_type === "file") {
+  } else if (msg.message_type === "file" || msg.message_type === "audio" || msg.message_type === "media") {
     const parsed = readJsonObject(msg.content);
     const fileName = typeof parsed?.file_name === "string" ? parsed.file_name : null;
     const fileKey = typeof parsed?.file_key === "string" ? parsed.file_key : null;
-    output.blocks.push({ type: "text", text: `[file: ${fileName ?? fileKey ?? "unknown"}]` });
+    if (fileKey) appendResource(output, { type: "file", fileKey, kind: msg.message_type, name: fileName });
+    else output.blocks.push({ type: "text", text: `[${msg.message_type}: ${fileName ?? "unknown"}]` });
+  } else if (msg.message_type === "interactive") {
+    const text = cardText(readJsonObject(msg.content));
+    output.blocks.push({ type: "text", text: text ? `[card]\n${text}` : "[card]" });
+  } else if (msg.message_type === "sticker") {
+    output.blocks.push({ type: "text", text: "[sticker]" });
   } else {
     output.blocks.push({ type: "text", text: `[${msg.message_type} message]` });
   }
 
   return output;
+}
+
+const CARD_TEXT_KEYS = new Set(["content", "text", "title", "subtitle", "placeholder"]);
+const CARD_TEXT_MAX_CHARS = 4000;
+
+export function cardText(card: unknown): string {
+  const lines: string[] = [];
+  const visit = (node: unknown, key: string | null) => {
+    if (lines.join("\n").length > CARD_TEXT_MAX_CHARS) return;
+    if (typeof node === "string") {
+      if (key && CARD_TEXT_KEYS.has(key) && node.trim()) lines.push(node.trim());
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, key);
+      return;
+    }
+    if (node && typeof node === "object") {
+      for (const [childKey, value] of Object.entries(node)) {
+        if (childKey === "tag" || childKey === "value" || childKey === "url" || childKey.endsWith("_key")) continue;
+        visit(value, CARD_TEXT_KEYS.has(childKey) ? childKey : typeof value === "object" ? childKey : null);
+      }
+    }
+  };
+  visit(card, null);
+  return [...new Set(lines)].join("\n").slice(0, CARD_TEXT_MAX_CHARS);
 }

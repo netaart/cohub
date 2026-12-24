@@ -9,6 +9,7 @@ public struct CliAbout: Equatable, Sendable {
     public let node: String
     public let path: String?
     public let pathVersion: String?
+    public let pathKnown: Bool
     public let runtimes: [Runtime]
 
     public init?(_ json: JSON) {
@@ -18,13 +19,14 @@ public struct CliAbout: Equatable, Sendable {
         self.node = node
         path = json["path"]?["path"]?.string
         pathVersion = json["path"]?["version"]?.string
+        pathKnown = json["pathKnown"]?.bool ?? false
         runtimes =
             json["runtimes"]?.array?.compactMap { item in
                 item["root"]?.string.map { Runtime(root: $0, version: item["version"]?.string) }
             } ?? []
     }
 
-    public static func fetch(from service: (any BridgeService)?) async -> CliAbout? {
+    public static func fetch(from service: (any BridgeService)?, timeout: Duration = .seconds(2)) async -> CliAbout? {
         guard let service else { return nil }
         let answers = AsyncStream<CliAbout?> { continuation in
             Task {
@@ -35,7 +37,7 @@ public struct CliAbout: Equatable, Sendable {
                 }
             }
             Task {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: timeout)
                 continuation.yield(nil)
             }
         }

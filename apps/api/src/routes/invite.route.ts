@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { db } from "../db/index.js";
 import { getOptionalAccountAuth, getSpacePublicProfile, useAccountPrincipal } from "../lib/middleware.js";
+import { spaceSuspended } from "../space-suspension.js";
 import { getSpaceMemberRole } from "../permissions.js";
 import { dispatchSpaceListChanged } from "../space-list-events.js";
 import { resolveSpaceGuestAppId } from "../space-guest.js";
@@ -58,6 +59,7 @@ router.get("/:token", async (c) => {
     viewer ? getSpaceMemberRole(invitation.spaceId, viewer.uuid) : null,
   ]);
   if (!loaded) return spaceGone(c);
+  if (loaded.space.suspendedAt) return spaceSuspended(c);
 
   const { id, token, role, expiresAt, expiresInSeconds } = serializeInvitation(invitation);
   return c.json({
@@ -83,6 +85,7 @@ router.post("/:token/accept", async (c) => {
   if (!invitation) return unavailable(c, "missing");
   const loaded = await loadInvitationSpace(invitation.spaceId);
   if (!loaded) return spaceGone(c);
+  if (loaded.space.suspendedAt) return spaceSuspended(c);
 
   const redemption = await redeemSpaceInvitation(invitation, user.uuid);
   if (redemption.status !== "joined" && redemption.status !== "member") {

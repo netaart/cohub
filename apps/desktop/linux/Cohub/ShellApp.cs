@@ -16,6 +16,7 @@ internal sealed class ShellApp : IDisposable
     private SynchronizationContext? main;
     private HostService? service;
     private Updates? updates;
+    private Gio.NetworkMonitor? network;
     private Gtk.CssProvider? edgeStyle;
     private RuntimeOverview overview = RuntimeOverview.Empty;
     private EdgePalette? appliedPalette;
@@ -48,6 +49,7 @@ internal sealed class ShellApp : IDisposable
 
     public string EdgeColor => Rgb.Parse(State.EdgeColor)?.Hex ?? "#ffffff";
     public bool CanReopenClosedTab => !closedTabs.IsEmpty;
+    public bool Online => network?.GetNetworkAvailable() ?? true;
 
     public int Run(string[] args)
     {
@@ -63,6 +65,11 @@ internal sealed class ShellApp : IDisposable
         Gtk.Window.SetDefaultIconName(Config.AppId);
         Session = WebKit.NetworkSession.New(Path.Combine(Config.DataDirectory, "WebKit"), Path.Combine(Config.CacheDirectory, "WebKit"));
         Session.OnDownloadStarted += (_, args) => Downloads.Track(args.Download, Notify);
+        network = Gio.NetworkMonitorHelper.GetDefault();
+        network.OnNetworkChanged += (_, _) =>
+        {
+            foreach (var tab in tabs.Values.ToList()) tab.NetworkChanged();
+        };
         edgeStyle = Gtk.CssProvider.New();
         if (Gdk.Display.GetDefault() is { } display) Gtk.StyleContext.AddProviderForDisplay(display, edgeStyle, 600);
         ApplyEdge(EdgeColor);
@@ -270,7 +277,13 @@ internal sealed class ShellApp : IDisposable
         updateReady = true;
         updateSection.RemoveAll();
         updateSection.Append(Strings.L("Restart to Update"), "app.restart-to-update");
+        if (about is { } dialog && UpdateLine is { } line) dialog.Comments = string.IsNullOrEmpty(dialog.Comments) ? line : $"{line}\n{dialog.Comments}";
+        foreach (var tab in tabs.Values.ToList()) tab.Emit(HostProtocol.Events.AppUpdateChanged, UpdateStatus());
     }
+
+    private string? UpdateLine => updates?.ReadyVersion is { } next ? Strings.Format("Cohub {0} is ready. Choose Restart to Update from the menu.", next) : null;
+
+    private JsonObject UpdateStatus() => new() { ["current"] = CliAbout.AppVersion(typeof(ShellApp).Assembly).Version, ["ready"] = updates?.ReadyVersion };
 
     private void ApplyLocale()
     {
@@ -423,6 +436,17 @@ internal sealed class ShellApp : IDisposable
                 return Ok();
             },
         };
+        if (updates is { Installed: true } installed)
+        {
+            capabilities.Add(HostProtocol.Capabilities.AppUpdate);
+            handlers[HostProtocol.Methods.AppUpdateStatus] = _ => Task.FromResult<JsonNode?>(UpdateStatus());
+            handlers[HostProtocol.Methods.AppUpdateApply] = _ =>
+            {
+                if (!installed.Ready) return Task.FromResult<JsonNode?>(false);
+                Post(installed.RestartNow);
+                return Ok();
+            };
+        }
         if (service is { } host)
         {
             capabilities.Add(HostProtocol.Capabilities.RuntimePicker);
@@ -461,6 +485,26 @@ internal sealed class ShellApp : IDisposable
             }),
             Log);
         service.Start();
+        _ = SetUpCommandLineAsync(service);
+    }
+
+    private async Task SetUpCommandLineAsync(HostService host)
+    {
+        if (Config.IsDevelopment || State.CommandLineOffered) return;
+        if (CommandLineSetup.ShouldInstall(await CliAbout.FetchAsync(host, CommandLineSetup.ProbeTimeout)) is not { } install) return;
+        var link = DesktopEntry.CommandLineLink;
+        try
+        {
+            State.CommandLineOffered = true;
+            State.Save();
+            if (!install || !File.Exists(Config.CommandLineTool)) return;
+            CommandLineSetup.Link(link, Config.CommandLineTool);
+            Log($"Linked {link} to the bundled cohub");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log($"Left {link} alone: {error.Message}");
+        }
     }
 
     private void ServiceEvent(string name, JsonNode? payload)
@@ -545,10 +589,11 @@ internal sealed class ShellApp : IDisposable
         };
         var webLine = web is null ? null : Strings.Format("Web {0}", web);
         if (webLine is not null) dialog.SystemInformation = webLine;
+        if (UpdateLine is { } update) dialog.Comments = update;
         dialog.Present();
         if (await CliAbout.FetchAsync(service) is not { } cli || about != dialog) return;
         var lines = cli.Describe(key => Strings.L(key)).ToList();
-        if (lines.Any(line => line.Attention)) dialog.Comments = string.Join("\n", lines.Where(line => line.Attention).Select(line => line.Text));
+        if (lines.Any(line => line.Attention)) dialog.Comments = string.Join("\n", lines.Where(line => line.Attention).Select(line => line.Text).Prepend(UpdateLine).OfType<string>());
         dialog.SystemInformation = string.Join("\n", lines.Select(line => line.Text).Prepend(webLine).OfType<string>());
     }
 

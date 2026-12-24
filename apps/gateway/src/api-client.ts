@@ -3,10 +3,10 @@ import { AuthorizationError, verifyUserAccessToken } from "@cohub/identity";
 import { buildTraceHeaders, getTraceResponseHeaders, type TraceIdentifiers } from "@cohub/infra/tracing";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { RealtimeRoom, RealtimeRoomDescriptor, RealtimeRoomRejection } from "@cohub/protocol/realtime";
-import type { ApprovalMode, BillingPayload, HarnessKind } from "@cohub/protocol";
+import type { ApprovalMode, BillingPayload, HarnessKind, VoiceCallContextItem, VoiceCallUsage } from "@cohub/protocol";
 import type { GatewayAuthUser } from "./config.js";
 import { gatewayConfig } from "./config.js";
-import { verifyLocalSandboxAccessToken } from "./local-sandbox-auth.js";
+import { isMachineRuntimeToken, verifyLocalSandboxAccessToken } from "./local-sandbox-auth.js";
 
 const parseJson = async <T>(response: Response): Promise<T | null> => {
   return response.json().catch(() => null) as Promise<T | null>;
@@ -16,10 +16,14 @@ export type RealtimeAuthResult =
   | {
       ok: true;
       user: GatewayAuthUser & { uuid: string };
+      sourceSpaceId?: string;
+      /** Read from an App token's claims to renew it in time; never used to grant access. */
+      appSessionExpiresAt?: number;
     }
   | {
       ok: false;
       status: 401 | 403;
+      unavailable?: boolean;
       error: {
         message: string;
         type: "authentication_error";
@@ -65,6 +69,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
   }
 
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/api/me`, {
+    signal: AbortSignal.timeout(5_000),
     headers: {
       authorization: `Bearer ${input.token}`,
       ...buildTraceHeaders(),
@@ -74,6 +79,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
     return {
       ok: false,
       status: response?.status === 403 ? 403 : 401,
+      unavailable: !response || response.status === 429 || response.status >= 500,
       error: {
         message: response?.status === 403 ? "Forbidden" : "Unauthorized",
         type: "authentication_error",
@@ -91,8 +97,23 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
       },
     };
   }
+  // The API verified this exact bearer. Its Space claim is only used to revoke, never to grant access.
+  const payload = input.token.split(".")[1];
+  let sourceSpaceId: string | undefined;
+  let appSessionExpiresAt: number | undefined;
+  if (payload) {
+    try {
+      const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString());
+      if (isRecord(claims) && typeof claims.spaceId === "string") sourceSpaceId = claims.spaceId;
+      if (isRecord(claims) && claims.typ === "app_session" && typeof claims.exp === "number") appSessionExpiresAt = claims.exp * 1000;
+    } catch {
+      // Account credentials may be opaque.
+    }
+  }
   return {
     ok: true,
+    sourceSpaceId,
+    appSessionExpiresAt,
     user: {
       uuid: data.uuid,
       nick_name: data.profile?.displayName ?? undefined,
@@ -119,6 +140,32 @@ export const requestGatewayChannelReconcile = async (): Promise<{ stats: unknown
   return { stats: data.stats };
 };
 
+const internalPost = (path: string, body: unknown) => fetch(`${gatewayConfig.apiBaseUrl}${path}`, {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
+  body: JSON.stringify(body),
+});
+
+export async function mayHearRepository(connectionId: string, repo: string, repositoryId: number) {
+  const response = await internalPost("/internal/gateway/repository-access", { connectionId, repo, repositoryId });
+  if (!response.ok) throw new Error(`Could not verify repository access (${response.status})`);
+  return (await response.json() as { allowed: boolean }).allowed;
+}
+
+/** What a listener signs in with. Asked for when it starts and kept in memory only. */
+export const requestListenerSignIn = async (connectionId: string): Promise<{ connector: string; credentials: Record<string, string> }> => {
+  const response = await internalPost("/internal/gateway/listener-sign-in", { connectionId });
+  const data = response.ok ? await parseJson<{ connector?: string; credentials?: Record<string, string> }>(response) : null;
+  if (!data?.connector || !data.credentials) throw new Error(`Connection ${connectionId} is not available to listen on (${response.status})`);
+  return { connector: data.connector, credentials: data.credentials };
+};
+
+/** The service refused the connection's sign-in: the user must connect it again. */
+export const reportListenerRefused = async (connectionId: string, rev: number, reason: string): Promise<void> => {
+  const response = await internalPost("/internal/gateway/listener-refused", { connectionId, rev, reason });
+  if (!response.ok) throw new Error(`Reporting a refused sign-in failed ${response.status}`);
+};
+
 export const notifySpacePresenceUpdated = async (spaceId: string): Promise<void> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/space-presence-updated`, {
     method: "POST",
@@ -135,11 +182,21 @@ export const notifySpacePresenceUpdated = async (spaceId: string): Promise<void>
   }
 };
 
+export async function loadSuspensions(): Promise<{ spaceIds: string[]; boardIds: string[] }> {
+  const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/suspensions`, {
+    method: "POST",
+    headers: { "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) throw new Error(`Space suspension sync failed: ${response.status}`);
+  return response.json();
+}
+
 export const authorizeAppRoom = async (input: {
   authToken: string;
   roomId: string;
   ticket: string;
-}): Promise<{ room: RealtimeRoomDescriptor; participantId: string; userKey: string }> => {
+}): Promise<{ spaceId: string; room: RealtimeRoomDescriptor; participantId: string; userKey: string }> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/authorize-app-room`, {
     method: "POST",
     headers: {
@@ -150,18 +207,18 @@ export const authorizeAppRoom = async (input: {
     },
     body: JSON.stringify({ roomId: input.roomId, ticket: input.ticket }),
   });
-  const data = await parseJson<{ ok?: boolean; room?: RealtimeRoomDescriptor; participantId?: string; userKey?: string; message?: string }>(response);
+  const data = await parseJson<{ ok?: boolean; spaceId: string; room?: RealtimeRoomDescriptor; participantId?: string; userKey?: string; message?: string }>(response);
   if (!response.ok || !data?.ok || !data.room || !data.participantId || !data.userKey) {
     throw new Error(data?.message || `App room authorization failed ${response.status}`);
   }
-  return { room: data.room, participantId: data.participantId, userKey: data.userKey };
+  return { spaceId: data.spaceId, room: data.room, participantId: data.participantId, userKey: data.userKey };
 };
 
 export const authorizeHostedRoom = async (input: {
   authToken: string;
   roomId: string;
   ticket: string;
-}): Promise<{ room: RealtimeRoomDescriptor; participantId: string }> => {
+}): Promise<{ spaceId: string; room: RealtimeRoomDescriptor; participantId: string }> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/authorize-hosted-room`, {
     method: "POST",
     headers: {
@@ -172,11 +229,11 @@ export const authorizeHostedRoom = async (input: {
     },
     body: JSON.stringify({ roomId: input.roomId, ticket: input.ticket }),
   });
-  const data = await parseJson<{ ok?: boolean; room?: RealtimeRoomDescriptor; participantId?: string; message?: string }>(response);
+  const data = await parseJson<{ ok?: boolean; spaceId: string; room?: RealtimeRoomDescriptor; participantId?: string; message?: string }>(response);
   if (!response.ok || !data?.ok || !data.room || !data.participantId) {
     throw new Error(data?.message || `Hosted room authorization failed ${response.status}`);
   }
-  return { room: data.room, participantId: data.participantId };
+  return { spaceId: data.spaceId, room: data.room, participantId: data.participantId };
 };
 
 export const authorizeBoardAwareness = async (input: {
@@ -268,6 +325,7 @@ export const submitInternalSessionPrompt = async (input: {
   approvalMode?: ApprovalMode;
   serviceTier?: string;
   context?: Record<string, unknown> | null;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; turnId: string; userMessageId: string; trace: TraceIdentifiers }> => {
   const requestId = typeof input.context?.requestId === "string" ? input.context.requestId : null;
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/spaces/${input.spaceId}/sessions/${input.sessionId}/prompt`, {
@@ -291,6 +349,7 @@ export const submitInternalSessionPrompt = async (input: {
       ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
       context: input.context ?? null,
     }),
+    signal: input.signal,
   });
 
   if (!response.ok) {
@@ -299,6 +358,7 @@ export const submitInternalSessionPrompt = async (input: {
       throw new InternalPromptError(body.message ?? "prompt blocked", body.code, body.billing);
     }
     const message = isRecord(body) && typeof body.message === "string" ? body.message : null;
+    if (isRecord(body) && body.code === "prompt_blocked") throw new InternalPromptError(message ?? "prompt blocked", body.code, null);
     throw new Error(message ?? `Internal prompt submit failed ${response.status}`);
   }
   const data = await parseJson<{ ok?: boolean; turnId?: string; userMessageId?: string }>(response);
@@ -405,9 +465,12 @@ export type LocalSandboxAuthorizeResult =
 export const authorizeLocalSandbox = async (input: {
   authToken: string;
   spaceId: string;
+  purpose: "harness" | "files";
 }): Promise<LocalSandboxAuthorizeResult> => {
-  const local = await verifyLocalSandboxAccessToken(input.authToken);
-  if (!local.ok) return local;
+  if (!isMachineRuntimeToken(input.authToken)) {
+    const local = await verifyLocalSandboxAccessToken(input.authToken);
+    if (!local.ok) return local;
+  }
 
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/local-sandbox/authorize`, {
     method: "POST",
@@ -417,7 +480,7 @@ export const authorizeLocalSandbox = async (input: {
       authorization: `Bearer ${input.authToken}`,
       ...buildTraceHeaders(),
     },
-    body: JSON.stringify({ spaceId: input.spaceId }),
+    body: JSON.stringify({ spaceId: input.spaceId, purpose: input.purpose }),
     signal: AbortSignal.timeout(10_000),
   });
   const data = await parseJson<{ ok?: boolean; spaceId?: string; userId?: string; message?: string }>(response);
@@ -452,4 +515,73 @@ export const reportLocalSandboxStatus = async (input: {
     const text = await response.text().catch(() => "");
     throw new Error(`Local sandbox status report failed ${response.status}: ${text}`);
   }
+};
+
+export class VoiceCallApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+type VoiceCallCaller = { userId: string; token: string };
+
+const requestVoiceCall = async <T>(path: string, caller: VoiceCallCaller | null, body?: Record<string, unknown>): Promise<T> => {
+  const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/spaces/${path}`, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "content-type": "application/json",
+      "x-worker-secret": gatewayConfig.workerSecret,
+      ...(caller ? { "x-cohub-caller-token": caller.token } : {}),
+      ...buildTraceHeaders(),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const data = await parseJson<T & { message?: string }>(response);
+  if (!response.ok || !data) throw new VoiceCallApiError(response.status, data?.message ?? `Voice call request failed ${response.status}`);
+  return data;
+};
+
+export type VoiceCallGrant = {
+  context: VoiceCallContextItem[];
+  delegate: boolean;
+  attribution: unknown;
+};
+
+export const openVoiceCall = (input: VoiceCallCaller & { spaceId: string; sessionId: string | null }) =>
+  requestVoiceCall<VoiceCallGrant>(`${input.spaceId}/voice-call`, input, { userId: input.userId, sessionId: input.sessionId });
+
+export const readVoiceCallTurn = (input: VoiceCallCaller & { spaceId: string; sessionId: string; turnId: string }) =>
+  requestVoiceCall<{ id: string; status: string; assistantText: string | null; summary: { mergedIntoTurnId: string | null } }>(
+    `${input.spaceId}/sessions/${input.sessionId}/voice-call/turns/${input.turnId}?userId=${encodeURIComponent(input.userId)}`,
+    input,
+  );
+
+export const recordVoiceCallTurn = (input: VoiceCallCaller & {
+  spaceId: string;
+  sessionId: string;
+  clientMessageId: string;
+  userText: string;
+  assistantText: string;
+  interrupted: boolean;
+  startedAt: string;
+  provider: string;
+  model: string;
+}) => {
+  const { spaceId, sessionId, token, ...body } = input;
+  return requestVoiceCall<{ turnId: string }>(`${spaceId}/sessions/${sessionId}/voice-call/turns`, input, body);
+};
+
+export const reportVoiceCallUsage = (input: {
+  spaceId: string;
+  sessionId: string | null;
+  userId: string;
+  attribution: unknown;
+  provider: string;
+  model: string;
+  usage: VoiceCallUsage;
+  failed: boolean;
+}) => {
+  const { spaceId, ...body } = input;
+  return requestVoiceCall<{ ok: true }>(`${spaceId}/voice-call/usage`, null, body);
 };

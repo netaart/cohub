@@ -63,11 +63,11 @@ Open a Space's wallet from **Space Settings → Space wallet** (`/spaces/<spaceI
 
 | Method | Where | Rules and limits |
 | --- | --- | --- |
-| **Balance transfer (tier or custom amount)** | **Space wallet** (`/spaces/<spaceId>/wallet`), `/spaces/<spaceId>/fund`, or `cohub spaces wallet transfer` | Moves **purchased** personal balance into the Space Wallet in whole USD from **$1 to $5,000**. Custom amounts are balance-only. Free and subscription credits are not transferable; bonus credits bundled with a purchase count as purchased. Transfers are final. |
+| **Balance transfer (tier or custom amount)** | **Space wallet** (`/spaces/<spaceId>/wallet`), `/spaces/<spaceId>/fund`, or `cohub spaces wallet transfer` | Moves **paid** personal balance — purchased and subscription credits — into the Space Wallet in whole USD from **$1 to $5,000**. Custom amounts are balance-only. Free and promotional credits are not transferable; bonus credits bundled with a purchase count as purchased. Transfers are final. |
 | **Online checkout (catalog tier)** | **Space wallet**, `/spaces/<spaceId>/fund`, or `cohub spaces wallet recharge` | Purchases a one-time wallet tier product (no bonus credits). When your transferable balance already covers a selected tier in the web UI, balance is offered first with a **Pay online instead** switch. |
-| **Public funding** | `/spaces/<spaceId>/fund` or the **Fund** button on published Apps | Available to any signed-in user once a Host enables **Public funding**. Balance and activity history remain restricted to users with `space.view`. |
+| **Public funding** | `/spaces/<spaceId>/fund` or the **Fund** button on published Apps | Available to any signed-in user once a Host enables **Public funding**. Balance and activity history remain restricted to users with `space.view`. Balance transfers made from an App's **Fund** button show that App in the wallet activity. |
 
-Your **transferable balance** is `min(remaining one-time purchased credits, lifetime purchased − net transferred, net balance)`. Transfers require a direct signed-in user session — Agent execution tokens and App sessions cannot initiate transfers.
+Your **transferable balance** is `min(remaining paid credits, lifetime paid credits kept − net transferred, net balance)`. Paid credits are one-time purchases and paid subscription periods; an expired subscription period keeps only what was spent from it. Transfers require a direct signed-in user session — Agent execution tokens and App sessions cannot initiate transfers.
 
 If a transfer is interrupted and returns `processing`, background recovery finishes crediting the Space Wallet or automatically refunds any uncredited remainder back to your personal balance with original credit types and expiry preserved.
 
@@ -85,7 +85,7 @@ If a transfer is interrupted and returns `processing`, background recovery finis
 cohub -s <space> spaces wallet balance
 cohub -s <space> spaces wallet funding            # catalog tiers, public-funding state, and transferable balance
 cohub -s <space> spaces wallet catalog
-cohub -s <space> spaces wallet transfer 50        # whole USD ($1-$5,000) from purchased personal balance
+cohub -s <space> spaces wallet transfer 50        # whole USD ($1-$5,000) from paid personal balance
 cohub -s <space> spaces wallet transfer-status <request-uuid>
 cohub -s <space> spaces wallet recharge <product-key>
 cohub -s <space> spaces wallet confirm <request-uuid>
@@ -94,6 +94,33 @@ cohub -s <space> spaces wallet activity --json
 ```
 
 If `transfer` or `recharge` ends with an uncertain network or server error, the CLI prints a retry command with `--request-id <uuid>`. Reusing the same UUID resumes the original transfer or checkout without creating a duplicate charge.
+
+## Gifts and gift cards
+
+Give paid balance to someone else from **Gifts** (`/gifts`), also linked from **Settings → Billing → Gifts** and the pricing page. Pick an amount, add an optional note, and choose how to send it:
+
+| Send as | What happens |
+| --- | --- |
+| **A link** | Creates a gift card link (`/gifts/<id>#<code>`). Whoever opens it first and signs in can add it to their balance. Until then you can copy the link again or **Take back** the gift from **Settings → Billing → Gifts**; the credit returns to where it came from, with its original expiry. Gift cards do not expire. |
+| **A Cohub user** | Puts the amount straight into that user's balance by username. They are notified in their inbox, by push and by email (per their settings). |
+
+Rules:
+
+- **What you can give:** gifts draw on the same transferable paid balance (purchased and subscription credits) as Space Wallet transfers, so one allowance covers both. If your balance is short, the page offers to pay by card; the payment adds the amount to your balance and the gift is created from it.
+- **What the recipient gets:** a claimed gift is purchased balance in the recipient's account, usable for any model, App or Space. Claiming a gift is not a payment, so it does not settle a referral.
+- **Activity:** each gift appears in balance activity as **Gift sent**, **Gift received**, or **Gift returned** (after you take a gift back, or when a gift could not be completed and is returned automatically).
+- **Sessions:** creating and taking back gifts require a direct signed-in user session, like balance transfers.
+
+```bash
+cohub gifts tiers                              # amounts and your givable balance
+cohub gifts send 20 --message "Happy birthday" # create a gift card link
+cohub gifts send 20 --to alice                 # send straight to @alice
+cohub gifts ls                                 # gifts you sent, with links still waiting
+cohub gifts claim "https://cohub.live/gifts/<id>#<code>"
+cohub gifts reclaim <id>
+```
+
+If `send` ends with an uncertain error, retry with the printed `--request-id <uuid>`; the same ID never charges twice.
 
 ## Space & App Commerce
 
@@ -110,15 +137,15 @@ If `transfer` or `recharge` ends with an uncertain network or server error, the 
 Space Commerce models purchases with two building blocks:
 
 1. **Benefits** — what a buyer receives:
-   - **Feature (`feature`):** Access gate carrying a flat JSON metadata object (`string`, `number`, or `boolean` values). Name, description, status (`active` / `archived`), and metadata can be edited after creation.
+   - **Feature (`feature`):** Access gate carrying a flat JSON metadata object (`string`, `number`, or `boolean` values). Name, description, status (`active` / `archived`, archiving is permanent), and metadata can be edited after creation.
    - **Credits (`credits`):** Consumable Space-scoped integer credits (`amount` ≥ 1) with optional expiration (`expiresInDays` ≥ 1). Benefit type, credit amount, and expiry are **immutable** after creation.
 2. **Products** — what a buyer pays for:
    - One-time USD pricing only; minimum **$0.50** (up to 2 decimal places).
    - Optional **Include Cohub Balance** (`--cohub-balance-usd`): whole USD from **$1** up to the product price, credited directly to the buyer's platform balance upon purchase. The underlying Cohub Balance benefit is platform-managed and cannot be manually edited, bound, or unbound.
    - **Immutable fields:** System key (`productKey`), price (`amountUsd`), and included Cohub Balance **cannot be changed after creation**. To change price or included balance, archive the existing product and create a new versioned product (for example `pro_pack_v2`).
-   - **Mutable fields:** Name, description, `status` (`draft`, `active`, `archived`), and `visibility` (`public`, `private`). Draft products are hidden from buyers and cannot have benefits bound until active.
+   - **Mutable fields:** Name, description, `status` (`draft`, `active`, `archived`), and `visibility` (`public`, `private`). Draft products are hidden from buyers while you configure and bind benefits; archiving a product or benefit is permanent.
 
-Bind one or more active benefits to an active product so buyers receive them immediately when checkout completes.
+Bind one or more active benefits to a draft or active product so buyers receive them immediately when checkout completes.
 
 ### Link products to published Apps
 
@@ -165,13 +192,13 @@ cohub apps commerce orders get --app-id <app-id> --order-id <order-id>
 | Symptom or error | Cause and fix |
 | --- | --- |
 | Personal balance was charged even though the Space Wallet has funds | The Space Wallet pays a charge only when it covers the **entire** amount, and personal discounts do not reduce Space Wallet prices. Otherwise a positive personal balance pays. Top up the Space Wallet above the full charge cost. |
-| Transfer rejected for insufficient balance even though personal balance looks high enough | Only one-time **purchased** balance is transferable (`$1–$5,000` whole USD). Free grants and subscription credits cannot be transferred into a Space Wallet. |
+| Transfer rejected for insufficient balance even though personal balance looks high enough | Only **paid** balance — purchased and subscription credits — is transferable (`$1–$5,000` whole USD). Free and promotional credits cannot be transferred into a Space Wallet. |
 | `cohub spaces wallet transfer` fails inside a Sandbox or Agent run (`transfer_forbidden`) | Balance transfers require a direct signed-in user session, not an Agent execution token or App session. Unset `COHUB_EXECUTION_TOKEN`, run `cohub auth login`, and retry from a user shell. |
 | Transfer or wallet checkout timed out or returned a 5xx error | Reuse the printed `--request-id <uuid>` to continue the same transfer or checkout safely, or check state with `cohub spaces wallet transfer-status <uuid>` / `confirm <uuid>`. Uncredited transfer remainders refund automatically. |
 | Wallet recharge unavailable (`wallet_business_unavailable` or `wallet_unsupported_credits`) | The deployment does not have a separate Space Wallet billing business configured, or the wallet holds non-purchased/global grants. Usage continues on personal billing until the deployment configuration is fixed. |
 | **Space Settings → Commerce** shows **Managing commerce requires a Max plan**, or CLI returns 402/403 | Space Commerce requires both the Space **Host** role (`space.commerce.manage`) and an active **Max** plan (`space.commerce` entitlement). |
 | Cannot change a product's price, included Cohub Balance, or a credit benefit's amount | Prices, included Cohub Balance, and credit benefit amounts/expiry are immutable after creation. Archive the old item and create a new product or benefit with a new key. |
-| Binding a benefit fails on a draft product, or editing a Cohub Balance benefit returns 403 | Set the product to `active` before binding benefits. Platform-managed Cohub Balance benefits cannot be manually bound, unbound, or modified. |
+| Binding or unbinding a benefit fails on an archived product, or editing a Cohub Balance benefit returns 403 | Archived products and benefits are read-only, and products with active commitments cannot unbind benefits. Platform-managed Cohub Balance benefits cannot be manually bound, unbound, or modified. |
 | `cohub apps commerce` returns `app not found` or authorization denied | App Commerce endpoints only work on **published** Apps. If the App has `space` visibility, the caller must have `space.view` on that Space. |
 
 ## Next steps

@@ -14,11 +14,7 @@ import { clock, minuteClock } from "#lib/clock.svelte.ts";
 import ListRow from "#lib/components/list-page/ListRow.svelte";
 import ListRowText from "#lib/components/list-page/ListRowText.svelte";
 import type { ListRowDensity } from "#lib/components/list-page/list-row.ts";
-import StatusGlyph, {
-	type StatusGlyphMotion,
-	type StatusGlyphShape,
-	type StatusGlyphTone,
-} from "#lib/components/StatusGlyph.svelte";
+import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import SidebarActionButton from "#lib/components/sidebar/SidebarActionButton.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import type { ContextMenuContent } from "#lib/context-menu/context-menu.svelte.ts";
@@ -28,6 +24,7 @@ import {
 	removeLabelEntry,
 } from "#lib/context-menu/menu.ts";
 import { contextMenuTrigger } from "#lib/context-menu/trigger.ts";
+import { sessionPinEntry } from "#lib/features/sessions/session-pins.svelte.ts";
 import type { SessionRename } from "#lib/features/sessions/session-rename.svelte.ts";
 import { formatElapsedMs } from "#lib/format-duration.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -36,7 +33,6 @@ import { m } from "#lib/paraglide/messages.js";
 import {
 	getSessionRowStatus,
 	getSessionStoppedLabel,
-	type SessionRowStatusKind,
 } from "#lib/session-activity.ts";
 import type { SessionRowTree } from "#lib/session-fork-tree.ts";
 import {
@@ -44,6 +40,7 @@ import {
 	getSessionPreviewText,
 } from "#lib/session-preview.ts";
 import { getSessionActivityAt } from "#lib/session-sort.ts";
+import { sessionStatusGlyph } from "#lib/session-status-glyph.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { sessionAttributionName } from "#lib/stores/chats-filter.ts";
 import { unreadTracker } from "#lib/stores/session-state.svelte.ts";
@@ -105,25 +102,6 @@ type Participant = {
 	avatarUrl: string | null;
 };
 
-type Glyph = {
-	shape: StatusGlyphShape;
-	tone: StatusGlyphTone;
-	motion?: StatusGlyphMotion;
-	soft?: boolean;
-};
-
-const GLYPHS: Record<
-	Exclude<SessionRowStatusKind, "idle" | "unread">,
-	Glyph
-> = {
-	approval: { shape: "dot", tone: "warning", motion: "slow" },
-	running: { shape: "dots", tone: "activity", motion: "active" },
-	queued: { shape: "dots", tone: "muted", soft: true },
-	stopping: { shape: "dots", tone: "muted", motion: "slow" },
-	failed: { shape: "ring", tone: "error" },
-	lost: { shape: "ring", tone: "warning", soft: true },
-};
-
 const locale = $derived(getLocale());
 let rowElement = $state<HTMLElement | null>(null);
 let renameInput = $state<HTMLInputElement | null>(null);
@@ -142,14 +120,10 @@ const status = $derived(
 		session,
 		isUnread,
 		locale,
-		session.pendingApproval ? minuteClock.now : undefined,
+		session.awaitingInput ? minuteClock.now : undefined,
 	),
 );
-const glyph = $derived(
-	status.kind === "idle" || status.kind === "unread"
-		? null
-		: GLYPHS[status.kind],
-);
+const glyph = $derived(sessionStatusGlyph(status.kind));
 const startedAtMs = $derived(
 	status.startedAt ? Date.parse(status.startedAt) : Number.NaN,
 );
@@ -226,10 +200,10 @@ const actionCount = $derived(
 );
 const HOVER_ROOM = [
 	"",
-	"hover:pr-8 focus-within:pr-8",
-	"hover:pr-12 focus-within:pr-12",
-	"hover:pr-16 focus-within:pr-16",
-	"hover:pr-20 focus-within:pr-20",
+	"hover:pr-[34px] focus-within:pr-[34px]",
+	"hover:pr-15 focus-within:pr-15",
+	"hover:pr-[86px] focus-within:pr-[86px]",
+	"hover:pr-28 focus-within:pr-28",
 ] as const;
 const hoverRoomClass = $derived(HOVER_ROOM[actionCount] ?? "");
 
@@ -294,6 +268,7 @@ function menu(): ContextMenuContent {
 				icon: Pencil,
 				run: startRename,
 			},
+			sessionPinEntry(session),
 			canToggleArchive &&
 				onArchive && {
 					id: "archive",
@@ -370,7 +345,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 {#snippet secondLine()}
 	{#if glyph}
 		<span class="inline-flex w-full min-w-0 items-center gap-1.5 align-top">
-			<span class="session-status" data-tone={glyph.tone} data-attention={status.kind === "approval" || undefined} title={statusText}>
+			<span class="session-status" data-tone={glyph.tone} data-attention={status.kind === "approval" || status.kind === "ask" || undefined} title={statusText}>
 				<StatusGlyph {...glyph} class="[--status-glyph-size:5px]" />
 				<span class="truncate">{statusText}</span>
 			</span>
@@ -502,7 +477,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 		/>
 		{#snippet trailing()}
 			{#if actionCount > 0}
-				<span class="pointer-events-none absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100">
+				<span class="pointer-events-none absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100">
 					{#if showInsert && onInsert}
 						<SidebarActionButton icon={TextCursorInput} title={m.common_insert({}, { locale })} onClick={() => onInsert(`/sessions/${session.id}.jsonl`)} />
 					{/if}
@@ -537,6 +512,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 		padding-inline: 6px;
 		border-radius: var(--indicator-radius);
 		background: color-mix(in oklab, var(--status-tone) 10%, transparent);
+		transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 		color: var(--color-text-tertiary);
 		font-size: var(--list-meta-size);
 		font-weight: 500;

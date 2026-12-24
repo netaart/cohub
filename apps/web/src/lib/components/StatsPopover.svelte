@@ -16,6 +16,7 @@ let {
 	children,
 	onopen,
 	triggerClass = "",
+	hint,
 }: {
 	title: string;
 	open?: boolean;
@@ -24,6 +25,7 @@ let {
 	children: Snippet;
 	onopen?: () => void;
 	triggerClass?: string;
+	hint?: string;
 } = $props();
 const id = $props.id();
 const locale = $derived(getLocale());
@@ -104,6 +106,7 @@ $effect(() => {
 		type="button"
 		class={`relative -mx-1 inline-flex items-center gap-1 rounded px-1 text-inherit after:absolute after:-inset-y-1.5 after:inset-x-0 hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand ${triggerClass}`}
 		aria-label={title}
+		title={hint || undefined}
 		aria-haspopup="dialog"
 		aria-expanded={open}
 		aria-controls={open ? id : undefined}

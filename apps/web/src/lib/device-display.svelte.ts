@@ -69,8 +69,8 @@ export async function stopDeviceDisplay(): Promise<void> {
 	status = await callHost("display.stop");
 }
 
-export async function openDeviceControlSettings(): Promise<void> {
-	await callHost("display.openControlSettings");
+export async function openDeviceControlSettings(): Promise<"failed" | null> {
+	return (await callHost("display.openControlSettings")) ? null : "failed";
 }
 
 export async function setupPhoneControl(): Promise<void> {

@@ -5,6 +5,7 @@
  */
 import type { AppNavigationOpenMessage } from "@cohub/protocol/app-navigation";
 import type { AppComposerChip } from "@cohub/protocol/app-surface";
+import type { SessionAwaitingInput } from "@cohub/protocol/model";
 import {
 	Archive,
 	ArrowDown,
@@ -14,7 +15,7 @@ import {
 	Upload,
 } from "lucide-svelte";
 import type { Snippet } from "svelte";
-import { onMount, untrack } from "svelte";
+import { untrack } from "svelte";
 import {
 	createBackgroundCommands,
 	provideBackgroundCommands,
@@ -22,7 +23,6 @@ import {
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import ChatTimeline from "#lib/components/ChatTimeline.svelte";
-import CreateModelSelectorDialog from "#lib/components/CreateModelSelectorDialog.svelte";
 import type { CloudModels } from "#lib/components/composer/runtime-picker.ts";
 import NewChatBackground from "#lib/components/NewChatBackground.svelte";
 import PricingNotice, {
@@ -38,8 +38,11 @@ import {
 	readCohubPathFromDataTransfer,
 } from "#lib/drag/chat-draft-drop.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
+import { runsLocalHarnesses } from "#lib/features/space/runtime-status-view.ts";
+import { provideHookLogs } from "#lib/hook-logs.ts";
 import { takeHostShare } from "#lib/host-share.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { useShortViewport } from "#lib/layout/compact-shell.svelte.ts";
 import { provideMarkdownWorkspaceAsset } from "#lib/markdown-asset-context.ts";
 import { mediaAsk } from "#lib/media/media-ask.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -51,7 +54,7 @@ import { modelsStatusStore } from "#lib/stores/models-status.svelte.ts";
 import { sessionStore } from "#lib/stores/session-store.ts";
 import { provideTurnSpeech } from "#lib/turn-speech.svelte.ts";
 import { entriesFromDataTransfer } from "#lib/upload-entries.ts";
-import SessionApprovals from "./SessionApprovals.svelte";
+import SessionAwaiting from "./SessionAwaiting.svelte";
 import SessionCacheNotice from "./SessionCacheNotice.svelte";
 import SessionRuntimeRecovery from "./SessionRuntimeRecovery.svelte";
 import type { SessionChatHost } from "./session-chat-host.controller.svelte.ts";
@@ -96,8 +99,8 @@ let {
 const locale = $derived(getLocale());
 
 // Only the chat needs model catalogs.
-onMount(() => {
-	void host.loadModelsCatalog();
+$effect(() => {
+	if (host.workspaceDataAllowed) untrack(() => void host.loadModelsCatalog());
 });
 
 // Chat markdown resolves workspace-relative images and media to workspace
@@ -107,14 +110,22 @@ provideSessionRelations(untrack(() => host.relations));
 provideBackgroundCommands(
 	createBackgroundCommands(
 		() => host.spaceId,
-		() => host.activeSessionId,
+		() => (host.workspaceDataAllowed ? host.activeSessionId : null),
 	),
 );
 provideDisplayReplay(() => host.spaceId);
 provideTurnSpeech(() => host.spaceId);
+provideHookLogs(() => host.spaceId);
 
 const access = $derived(host.access);
+const capabilities = $derived(host.activeSessionCapabilities);
 const activeSessionState = $derived(host.activeSessionState);
+const asksKey = (awaiting: SessionAwaitingInput | null | undefined) =>
+	awaiting === undefined
+		? undefined
+		: awaiting?.asks
+			? `${awaiting.asks.count}:${awaiting.asks.requestedAt}`
+			: null;
 const activeSessionId = $derived(host.activeSessionId);
 const isNewSessionRoute = $derived(host.isNewSessionRoute);
 const timeline = $derived(host.timeline);
@@ -140,9 +151,9 @@ let composerHostEl = $state<HTMLDivElement | null>(null);
 let chatChromeEl = $state<HTMLDivElement | null>(null);
 let composerInput = $state("");
 let shouldAutoFollow = $state(true);
-let showTurnBottomSheet = $state(false);
+let showTurnList = $state(false);
+let railDragging = $state(false);
 let showModelSelector = $state(false);
-let showCreateModelSelector = $state(false);
 let draftDropKind = $state<ChatDraftDropKind | null>(null);
 let draftDropCounter = 0;
 const modelsCatalog = $derived(modelsCatalogStore.items);
@@ -176,7 +187,7 @@ const cloudCatalog = $derived<Pick<CloudModels, "list" | "onOpen">>({
 		generationEnumSelections,
 		generationNumericConstraints,
 		generationBooleanConstraints,
-		onGenerationTabOpen: () => {
+		onGenerationOpen: () => {
 			void host.loadGenerationModelsCatalog();
 		},
 		onGenerationPolicyModeChange: host.setGenerationPolicyMode,
@@ -192,7 +203,7 @@ const announcedModels = $derived<AnnouncedModel[]>(
 				...(generationModelsCatalog ?? []).map((model) => ({
 					title: model.title?.trim() || model.model,
 					offer: model.offer,
-					select: () => host.handleCreateModelSelect(model.model),
+					select: () => host.handleGenerationModelSelect(model.model),
 				})),
 				...(host.modelsCatalog ?? []).map((item) => ({
 					title:
@@ -216,6 +227,7 @@ $effect(() => {
 const hasCustomPage = $derived(
 	shouldShowNewChatProfile || shouldShowNewChatBackground,
 );
+const shortViewport = $derived(useShortViewport());
 
 $effect(() => {
 	const el = listEl;
@@ -260,15 +272,15 @@ $effect(() => {
 	});
 });
 $effect(() => {
-	const next = host.showTurnBottomSheet;
+	const next = host.showTurnList;
 	untrack(() => {
-		if (showTurnBottomSheet !== next) showTurnBottomSheet = next;
+		if (showTurnList !== next) showTurnList = next;
 	});
 });
 $effect(() => {
-	const next = showTurnBottomSheet;
+	const next = showTurnList;
 	untrack(() => {
-		if (host.showTurnBottomSheet !== next) host.showTurnBottomSheet = next;
+		if (host.showTurnList !== next) host.showTurnList = next;
 	});
 });
 $effect(() => {
@@ -285,7 +297,7 @@ $effect(() => {
 });
 
 const canAcceptDraftDrop = $derived(
-	Boolean(activeSessionState || isNewSessionRoute),
+	capabilities.prompt && Boolean(activeSessionState || isNewSessionRoute),
 );
 
 const canAskAboutMedia = $derived(
@@ -402,7 +414,8 @@ async function handleDraftDrop(event: DragEvent) {
 
 	const path = readCohubPathFromDataTransfer(event.dataTransfer);
 	if (!path) return;
-	insertComposerSnippet(` \`${path}\` `);
+	if (host.composerMode === "chat") host.handleSystemPromptPath(path);
+	else insertComposerSnippet(` \`${path}\` `);
 }
 </script>
 
@@ -480,7 +493,7 @@ async function handleDraftDrop(event: DragEvent) {
 						<span>{m.chat_drop_files({}, { locale })}</span>
 					{:else}
 						<FileCode2 class="h-4 w-4 text-brand" />
-						<span>{m.chat_drop_path({}, { locale })}</span>
+						<span>{host.composerMode === "chat" ? m.system_prompt_use({}, { locale }) : m.chat_drop_path({}, { locale })}</span>
 					{/if}
 				</div>
 			</div>
@@ -509,14 +522,18 @@ async function handleDraftDrop(event: DragEvent) {
 					sessionId={activeSessionId}
 					timeline={timeline}
 					revealTurnSequence={host.revealTurnSequence}
+					holdFill={railDragging}
 					onReachOldest={host.preloadOlderTurns}
 					onLoadToolCalls={host.onLoadToolCalls}
 					onLoadIntermediate={host.onLoadIntermediate}
 					onRequestIntermediateSync={host.onRequestIntermediateSync}
 					onMarkdownRenderStart={host.handleTimelineMarkdownRenderStart}
 					onMarkdownRendered={host.handleTimelineMarkdownRendered}
-					onForkTurn={host.handleForkTurn}
+					onBodyToggle={host.scroll.updateAutoFollow}
+					onForkTurn={capabilities.edit ? host.handleForkTurn : undefined}
 					forkingTurnId={host.forkingTurnId}
+					generationActions={host.generationActions}
+					generationModels={generationModelsCatalog}
 					loading={host.activeSessionInitialLoadingVisible}
 					loadingOlder={activeSessionState?.loadingOlder ?? false}
 					onOpenFile={(target) => {
@@ -534,6 +551,7 @@ async function handleDraftDrop(event: DragEvent) {
 			class:bg-chat-panel={!hasCustomPage}
 			class:chat-chrome--overlay={hasCustomPage}
 		>
+			{#if capabilities.prompt}
 			{#if followupQueue.length > 0}
 				<div class="chat-gutter-x">
 					<div
@@ -584,9 +602,6 @@ async function handleDraftDrop(event: DragEvent) {
 					</div>
 				</div>
 			{/if}
-			{#if activeSessionId && host.runtimeCatalog?.kind === "local"}
-				<SessionApprovals spaceId={host.spaceId} sessionId={activeSessionId} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
-			{/if}
 			{#if activeSessionId && runtimeRecoveryTurn}
 				<SessionRuntimeRecovery spaceId={host.spaceId} sessionId={activeSessionId} turnId={runtimeRecoveryTurn.id} />
 			{/if}
@@ -612,14 +627,12 @@ async function handleDraftDrop(event: DragEvent) {
 						</div>
 					</div>
 				{/if}
-				{#if !archivedSession}
+				{#if !archivedSession && !shortViewport}
 					<PricingNotice models={announcedModels} />
-					<SessionCacheNotice
-						coldResend={host.coldResend}
-						compactFirst={host.compactFirst}
-						oncompactfirst={host.setCompactFirst}
-						ondismiss={host.dismissColdResend}
-					/>
+				{/if}
+				<SessionCacheNotice coldResend={host.coldResend} onskip={host.skipCompact} />
+				{#if activeSessionId}
+					<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={runsLocalHarnesses(host.runtimeCatalog)} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
 				{/if}
 				<SessionComposer
 					bind:value={composerInput}
@@ -629,26 +642,28 @@ async function handleDraftDrop(event: DragEvent) {
 					aborting={host.aborting}
 					streamError={host.composerNotice}
 					showBillingAction={host.composerShowsBillingAction}
+					streamErrorHref={host.composerNoticeHref}
 					billingIntent={host.composerBillingIntent}
 					attachments={host.attachments}
 					mode={host.composerMode}
 					onmodechange={host.setComposerMode}
 					viewportContexts={host.viewportContexts}
-					currentModel={host.composerMode === "create" ? host.activeGenerationModel : host.activeSessionModel}
+					currentModel={host.activeSessionModel}
 					runtime={host.composerRuntime}
-					thinkingLevelLabel={host.composerMode === "agent" ? host.activeSessionThinkingLevelLabel : null}
+					thinkingLevelLabel={host.composerMode === "agent" || host.composerMode === "chat" ? host.activeSessionThinkingLevelLabel : null}
 					generationPolicyLabel={host.composerMode === "agent" ? host.generationPolicyLabel : null}
 					pricingMeta={host.composerPricingMeta}
 					quickActions={host.composerMode === "note" ? [] : host.quickPromptActions}
 					onquickaction={(action) => {
 						host.handleQuickPromptAction(action);
 					}}
-					placeholder={host.composerMode === "create"
-					? m.chat_describe_create({}, { locale })
+					placeholder={host.composerMode === "generate"
+					? m.chat_describe_generate({}, { locale })
 					: host.composerMode === "note"
 						? m.chat_write_note({}, { locale })
 						: m.chat_send_message({}, { locale })}
 					currentSpaceId={host.spaceId}
+					sessionId={activeSessionId}
 					mobileAutoFocusOnMount={isNewSessionRoute && !activeSessionId}
 					promptTemplates={host.promptTemplates}
 					promptTemplatesLoaded={host.promptTemplatesLoaded}
@@ -657,42 +672,36 @@ async function handleDraftDrop(event: DragEvent) {
 					onpickattachment={host.handlePickAttachments}
 					onremoveattachment={host.handleRemoveAttachment}
 					onremoveviewport={host.handleRemoveViewportContext}
+					systemPrompt={host.composerSystemPrompt}
+					onpicksystemprompt={host.handlePickSystemPrompt}
+					ondiscardsystemprompt={host.discardSystemPromptDraft}
+					onuseassystemprompt={host.useAttachmentAsSystemPrompt}
 					onsubmit={host.handleSend}
 					onabort={host.handleAbort}
 					bind:modelOpen={showModelSelector}
 					cloud={cloudCatalog}
-					onModelSelect={host.composerMode === "create" ? () => {
-						void host.loadGenerationModelsCatalog();
-						showCreateModelSelector = true;
-					} : undefined}
+					generation={host.composerGeneration}
 				/>
 			</div>
+			{/if}
 		</div>
 		<TurnRail
 			turns={activeTurnRailItems}
-			loadedTurns={activeSessionState.turns}
-			markerPositions={host.turnMarkerPositions}
-			markerHeights={host.turnMarkerHeights}
+			geometry={host.turnRailGeometry}
 			scrollTop={host.timelineScrollTop}
-			scrollHeight={host.timelineScrollHeight}
 			clientHeight={host.timelineClientHeight}
 			bottomOffset={host.chatChromeHeight}
-			olderCount={host.unloadedOlderTurnCount}
-			newerCount={host.unloadedNewerTurnCount}
+			currentSequence={host.currentTurnSequence}
 			hasMoreOlder={activeSessionState.hasMore}
 			hasMoreNewer={activeSessionState.hasMoreNewer}
 			loadingOlder={activeSessionState.loadingOlder}
 			loadingNewer={activeSessionState.loadingNewer}
-			currentSequence={host.currentTurnSequence}
-			loadingSequence={host.loadingTurnSequence}
 			onJump={(sequence) => {
 				void host.jumpToTurnAndUpdateUrl(sequence);
 			}}
-			onScrollTo={(scrollTop) => {
-				host.setProgrammaticScrollTop(scrollTop);
-			}}
-			onScrollCommit={() => {
-				host.snapScrollToNearestTurn();
+			onDrag={host.dragTimelineTo}
+			onDraggingChange={(value) => {
+				railDragging = value;
 			}}
 			onLoadOlder={() => {
 				if (activeSessionId) void host.loadOlderTurns(activeSessionId);
@@ -708,79 +717,57 @@ async function handleDraftDrop(event: DragEvent) {
 		{/if}
 		{#if host.hasUnread || !shouldAutoFollow || activeTurnRailItems.length > 1}
 			<div
-				class={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${!host.hasUnread && host.shouldAutoFollow ? "lg:hidden" : ""}`}
-				style:bottom={`${Math.max(host.chatChromeHeight + 12, 96)}px`}
-				style="animation: cohub-scroll-to-bottom-in 180ms var(--ease-out);"
+				class={`feedback-in pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${!host.hasUnread && shouldAutoFollow ? "lg:hidden" : ""}`}
+				style:bottom={`${Math.max(host.chatChromeHeight + 12, capabilities.prompt ? 96 : 24)}px`}
 			>
 				<div
 					class="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border-subtle/80 bg-bg-primary/95 p-1 shadow-[0_4px_18px_rgba(0,0,0,0.16)] backdrop-blur-sm"
 				>
-					{#if host.hasUnread}
+					{#if host.hasUnread || !shouldAutoFollow}
 						<button
 							type="button"
-							aria-label={m.chat_jump_new({}, { locale })}
-							class="flex h-7 items-center justify-center rounded-full bg-brand px-2.5 text-[11px] font-semibold leading-none text-brand-contrast-fg transition-colors duration-150 hover:bg-brand-hover active:scale-95"
+							aria-label={host.hasUnread
+								? m.chat_jump_new({}, { locale })
+								: m.chat_jump_bottom({}, { locale })}
+							class="relative flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
 							onclick={() => {
 								shouldAutoFollow = true;
 								void host.forceScrollToBottom();
 							}}
 						>
-							{m.chat_new_messages({}, { locale })}
-						</button>
-					{/if}
-					{#if !shouldAutoFollow}
-						<button
-							type="button"
-							aria-label={m.chat_jump_bottom({}, { locale })}
-							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:scale-95"
-							onclick={() => {
-								shouldAutoFollow = true;
-								void host.forceScrollToBottom();
-							}}
-						>
-							<ArrowDown class="w-4 h-4" />
+							<ArrowDown class="h-4 w-4" />
+							{#if host.hasUnread}
+								<span
+									class="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-brand ring-2 ring-bg-primary"
+								></span>
+							{/if}
 						</button>
 					{/if}
 					{#if activeTurnRailItems.length > 1}
 						<button
 							type="button"
 							aria-label={m.chat_open_turn_list({}, { locale })}
-							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:scale-95 lg:hidden"
+							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong lg:hidden"
 							onclick={() => {
-								showTurnBottomSheet = true;
+								showTurnList = true;
 								if (activeSessionId) void host.loadTurnIndex(activeSessionId, true);
 							}}
 						>
-							<ListTree class="w-4 h-4" />
+							<ListTree class="h-4 w-4" />
 						</button>
 					{/if}
 				</div>
 			</div>
 		{/if}
 		<TurnBottomSheet
-			open={showTurnBottomSheet}
+			open={showTurnList}
 			turns={activeTurnRailItems}
 			currentSequence={host.currentTurnSequence}
 			onClose={() => {
-				showTurnBottomSheet = false;
+				showTurnList = false;
 			}}
 			onJump={(sequence) => {
 				void host.jumpToTurnAndUpdateUrl(sequence);
-			}}
-		/>
-		<CreateModelSelectorDialog
-			open={showCreateModelSelector}
-			models={generationModelsCatalog ?? []}
-			currentModelId={host.createModelId}
-			loading={host.generationModelsLoading}
-			loaded={host.generationModelsLoaded}
-			error={host.generationModelsError}
-			onClose={() => {
-				showCreateModelSelector = false;
-			}}
-			onSelect={host.handleCreateModelSelect}
-			onRetry={() => {
-				void host.loadGenerationModelsCatalog();
 			}}
 		/>
 	</div>
@@ -795,5 +782,24 @@ async function handleDraftDrop(event: DragEvent) {
 			color-mix(in srgb, var(--bg-content) 82%, transparent) 65%,
 			var(--bg-content) 100%
 		);
+	}
+
+	@media (vertical-viewport-segments: 2) {
+		.chat-chrome {
+			display: flex;
+			flex-direction: column;
+			justify-content: flex-end;
+			--hinge-height: max(
+				0px,
+				calc(
+					env(viewport-segment-top 0 1, 0px) -
+						env(viewport-segment-bottom 0 0, 0px)
+				)
+			);
+			min-height: calc(
+				env(viewport-segment-height 0 1, 0px) + var(--hinge-height)
+			);
+			padding-top: var(--hinge-height);
+		}
 	}
 </style>

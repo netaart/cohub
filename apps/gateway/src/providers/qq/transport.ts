@@ -12,6 +12,7 @@ import {
 import {
   markChannelDegraded,
   markChannelError,
+  refusesCredentials,
 } from "../../channel-health.js";
 import type { QQDispatchEvent, QQWSPayload } from "./types.js";
 
@@ -70,6 +71,7 @@ type QQWebSocketTransportOptions = {
   api: QQApiClient;
   onEvent: (event: QQDispatchEvent) => void | Promise<void>;
   onReady?: () => void;
+  onRefused?: (reason: string) => void;
 };
 
 export class QQWebSocketTransport {
@@ -286,6 +288,7 @@ export class QQWebSocketTransport {
     }
     logger.error(`[QQ:${this.options.channelId}] failed to connect`, error);
     void markChannelError(this.options.channelId, error).catch(() => undefined);
+    if (refusesCredentials(error)) this.options.onRefused?.("The bot's App ID or secret is no longer valid");
   }
 
   private scheduleReconnect(error?: unknown) {

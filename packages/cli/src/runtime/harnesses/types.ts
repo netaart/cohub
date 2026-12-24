@@ -8,6 +8,7 @@ import type { Executor } from "../native/execution.js";
 import type { NativeSession, ResumeKind } from "../native/sessions.js";
 import type { NativeTranscript, NativeTranscriptTurn } from "../native/transcript.js";
 import type { ConfiguredEndpoints } from "./endpoints.js";
+import type { RequestClock } from "./request-clock.js";
 
 export type HarnessExecutables = Partial<Record<LocalHarness, string>>;
 export type HarnessModel = RuntimeCapabilities["models"][number];
@@ -29,6 +30,7 @@ export type HarnessTurn = {
   started: (session: NativeSession) => Promise<void>;
   /** Synchronous, so no output passes before the adapter listens. */
   spawned: (host: JsonRpcProcess) => void;
+  clock: RequestClock;
   context?: RuntimeDiagnosticContext;
 };
 
@@ -45,6 +47,7 @@ export type NativeSessionFormat = {
   path(nativeSessionId: string, cwd: string): string;
   /** An empty session is created by the harness itself instead of a projected file. */
   startsWithoutFile: boolean;
+  resumes?(session: NativeSession): Promise<boolean>;
   project(input: ProjectionInput): NativeProjection;
   /** Rewrite the session identity of a full projection. */
   rebind(records: ProjectionRecord[], nativeSessionId: string): ProjectionRecord[];

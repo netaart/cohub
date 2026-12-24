@@ -76,7 +76,7 @@ export function createBoardLiveSessions(input: {
 								session,
 								unreadTracker.isUnread(session, session.lastMessageId),
 								locale,
-								session.pendingApproval ? minuteClock.now : undefined,
+								session.awaitingInput ? minuteClock.now : undefined,
 							)
 						: null;
 				const key = view ? JSON.stringify(view) : "";

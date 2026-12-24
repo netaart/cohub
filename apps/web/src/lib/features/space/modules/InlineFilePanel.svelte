@@ -6,7 +6,6 @@ import {
 } from "@cohub/protocol";
 import type {
 	AppRecord,
-	SpaceFsFileResponse,
 	SpaceFsSymlink,
 	SpacePendingDiffFileResponse,
 } from "@neta-art/cohub";
@@ -36,6 +35,7 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { createLazyModuleLoader, pending } from "#lib/lazy-module.ts";
 import { m } from "#lib/paraglide/messages.js";
 import type { FileViewMode } from "#lib/resource-kit/diff.ts";
+import { type FileView, isFileUrlExpired } from "#lib/space-file-text.ts";
 import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 import type {
 	OpenWorkspaceFileTarget,
@@ -53,7 +53,7 @@ import type { WindowSyncStatus } from "./window-sync-status.ts";
 import type { Window } from "./windows.ts";
 
 type InlineFilePanelState = {
-	response: SpaceFsFileResponse | null;
+	response: FileView | null;
 	symlink: SpaceFsSymlink | null;
 	symlinkTargetIsFile: boolean;
 	draft: string;
@@ -205,7 +205,7 @@ const hasUsableText = $derived(
 			inlineFileIsText &&
 			inlineFile.response &&
 			(!inlineFile.error ||
-				Boolean(inlineFile.response?.content) ||
+				Boolean(inlineFile.response?.text) ||
 				Boolean(inlineFile.draft)),
 	),
 );
@@ -217,7 +217,7 @@ const hasUsableMedia = $derived(
 			inlineFileDataUrl) ||
 			((previewKind === "pdf" || previewKind === "model3d") &&
 				inlineFile.response &&
-				(inlineFile.response.content || inlineFile.response.url)),
+				inlineFile.response.url),
 	),
 );
 const showExclusiveFallback = $derived(
@@ -506,7 +506,13 @@ $effect(() => {
 	})}
 {/snippet}
 
-<div class="inline-file-preview relative flex h-full min-w-0 flex-col bg-bg-content">
+<div
+	class="inline-file-preview relative flex h-full min-w-0 flex-col bg-bg-content"
+	onerrorcapture={(event) => {
+		if (!inlineFile.error && event.target instanceof HTMLMediaElement && isFileUrlExpired(inlineFile.response))
+			void onRetryInlineFile?.();
+	}}
+>
 	<PreviewHeader
 		{windows}
 		variant={isMobile ? "mobile" : "dock"}

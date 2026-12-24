@@ -163,7 +163,7 @@ $effect(() => {
 				</div>
 			</div>
 
-			<div bind:this={listEl} onscroll={revealMoreNearEnd} class="max-h-[320px] min-h-0 overflow-y-auto py-1.5" data-drawer-swipe-ignore>
+			<div bind:this={listEl} onscroll={revealMoreNearEnd} class="max-h-[min(45dvh,320px)] min-h-0 overflow-y-auto py-1.5" data-drawer-swipe-ignore>
 				{#if loading && items.length === 0}
 					<div class="flex items-center gap-2 px-3 py-3 text-[12px] text-text-tertiary">
 						<Loader2 class="h-3.5 w-3.5 animate-spin text-brand" />
@@ -246,7 +246,7 @@ $effect(() => {
 					{/if}
 				</div>
 			</div>
-			<div bind:this={listEl} onscroll={revealMoreNearEnd} class="max-h-[min(45vh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
+			<div bind:this={listEl} onscroll={revealMoreNearEnd} class="max-h-[min(42dvh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
 				{#if loading && items.length === 0}
 					<div class="flex min-h-16 items-center gap-2 px-4 py-3 text-[12px] text-text-tertiary">
 						<Loader2 class="h-3.5 w-3.5 animate-spin text-brand" />

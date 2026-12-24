@@ -4,6 +4,7 @@ import {
   parseCohubAppHostTemplate,
   type CohubAppHostTemplate,
 } from "@cohub/protocol";
+import { parseConnectionReturnOrigins } from "./connection-return-origins.js";
 
 export type AppConfig = {
   logtoEndpoint: string;
@@ -11,11 +12,26 @@ export type AppConfig = {
   redisUrl: string;
   talesofaiBillingBaseUrl?: string;
   talesofaiBillingBusinessKey?: string;
+  talesofaiBillingAppleAppId?: string;
   talesofaiBillingSpaceWalletBusinessKey?: string;
   talesofaiBillingAdminApiKey?: string;
   talesofaiBillingWebhookSecret?: string;
   env: "dev" | "prod";
   appEncryptionKey: string;
+  apiOrigin: string;
+  connectionReturnOrigins: ReturnType<typeof parseConnectionReturnOrigins>;
+  googleConnectorGmail?: boolean;
+  googleConnectorClientId?: string;
+  googleConnectorClientSecret?: string;
+  discordClientId?: string;
+  discordClientSecret?: string;
+  githubClientId?: string;
+  githubClientSecret?: string;
+  githubAppSlug?: string;
+  githubWebhookSecret?: string;
+  slackClientId?: string;
+  slackClientSecret?: string;
+  slackSigningSecret?: string;
   /** Optional checkpoint to bootstrap first-time Home spaces from; blank when unset. */
   homeBootstrapCheckpointId?: string;
   sandboxImage: string;
@@ -39,6 +55,10 @@ export type AppConfig = {
   checkpointCacheSubpath: string;
   configsSubpath: string;
   platformConfigRoot: string;
+  /** The relay machines connect through; unset where machines are unavailable. */
+  relay?: { url: string; secret: string; /** The preview host whose `/m/*` reaches the relay; the API serves machine Spaces itself elsewhere. */ previewHost?: string };
+  generationApiKey?: string;
+  generationBaseUrl?: string;
   rtcTurnKeyId?: string;
   rtcTurnKeyApiToken?: string;
   rtcSfuAppId?: string;
@@ -194,11 +214,30 @@ export const config: AppConfig = {
   redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
   talesofaiBillingBaseUrl: process.env.TALESOFAI_BILLING_BASE_URL?.replace(/\/+$/, ""),
   talesofaiBillingBusinessKey: process.env.TALESOFAI_BILLING_BUSINESS_KEY,
+  talesofaiBillingAppleAppId: process.env.TALESOFAI_BILLING_APPLE_APP_ID?.trim(),
   talesofaiBillingSpaceWalletBusinessKey: process.env.TALESOFAI_BILLING_SPACE_WALLET_BUSINESS_KEY,
   talesofaiBillingAdminApiKey: process.env.TALESOFAI_BILLING_ADMIN_API_KEY,
   talesofaiBillingWebhookSecret: process.env.TALESOFAI_BILLING_WEBHOOK_SECRET,
   env,
   appEncryptionKey: process.env.APP_ENCRYPTION_KEY ?? "",
+  apiOrigin: (process.env.PUBLIC_API_ORIGIN?.trim() || (env === "prod" ? "https://api.cohub.live" : "https://api-dev.cohub.live")).replace(/\/+$/, ""),
+  connectionReturnOrigins: parseConnectionReturnOrigins(
+    process.env.WEB_ORIGIN?.trim() || (env === "prod" ? "https://cohub.live" : "https://dev.cohub.live"),
+    parseCommaList(process.env.CONNECTION_RETURN_ORIGINS),
+    env,
+  ),
+  googleConnectorGmail: process.env.GOOGLE_CONNECTOR_GMAIL !== "false",
+  googleConnectorClientId: process.env.GOOGLE_CONNECTOR_CLIENT_ID?.trim() || undefined,
+  googleConnectorClientSecret: process.env.GOOGLE_CONNECTOR_CLIENT_SECRET?.trim() || undefined,
+  discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
+  discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
+  githubClientId: process.env.GITHUB_APP_CLIENT_ID?.trim() || undefined,
+  githubClientSecret: process.env.GITHUB_APP_CLIENT_SECRET?.trim() || undefined,
+  githubAppSlug: process.env.GITHUB_APP_SLUG?.trim() || undefined,
+  githubWebhookSecret: process.env.GITHUB_APP_WEBHOOK_SECRET?.trim() || undefined,
+  slackClientId: process.env.SLACK_CLIENT_ID?.trim() || undefined,
+  slackClientSecret: process.env.SLACK_CLIENT_SECRET?.trim() || undefined,
+  slackSigningSecret: process.env.SLACK_SIGNING_SECRET?.trim() || undefined,
   homeBootstrapCheckpointId: process.env.HOME_BOOTSTRAP_CHECKPOINT_ID?.trim() || undefined,
   sandboxImage:
     process.env.SANDBOX_IMAGE ?? getDefaultSandboxImage(env),
@@ -224,6 +263,11 @@ export const config: AppConfig = {
   checkpointCacheSubpath: process.env.CHECKPOINT_CACHE_SUBPATH ?? `${process.env.SPACE_STORAGE_SUBPATH ?? (env === "prod" ? "cohub-prod" : "cohub-dev")}/checkpoints`,
   configsSubpath: process.env.CONFIGS_SUBPATH ?? (env === "prod" ? "configs/prod" : "configs/dev"),
   platformConfigRoot: process.env.PLATFORM_CONFIG_ROOT ?? "/configs",
+  relay: process.env.RELAY_URL?.trim() && process.env.RELAY_TOKEN_SECRET?.trim()
+    ? { url: process.env.RELAY_URL.trim(), secret: process.env.RELAY_TOKEN_SECRET.trim(), previewHost: process.env.RELAY_PREVIEW_HOST?.trim() || undefined }
+    : undefined,
+  generationApiKey: process.env.GENERATION_API_KEY?.trim() || undefined,
+  generationBaseUrl: process.env.GENERATION_BASE_URL?.trim() || undefined,
   rtcTurnKeyId: process.env.RTC_TURN_KEY_ID?.trim() || undefined,
   rtcTurnKeyApiToken: process.env.RTC_TURN_KEY_API_TOKEN?.trim() || undefined,
   rtcSfuAppId: process.env.RTC_SFU_APP_ID?.trim() || undefined,
@@ -261,11 +305,11 @@ export const config: AppConfig = {
   checkpointAssetOssSecretAccessKey: process.env.CHECKPOINT_ASSET_OSS_SECRET_ACCESS_KEY ?? process.env.TURN_OBJECT_S3_SECRET_ACCESS_KEY,
   routerStatusUrl: process.env.ROUTER_STATUS_URL?.trim() || undefined,
   previewHostnames: parseDomainList(
-    process.env.PREVIEW_HOSTNAMES ?? process.env.PREVIEW_HOSTNAME,
+    process.env.PREVIEW_HOSTNAMES,
     [],
   ),
   sandboxPublicDomains: parseDomainList(
-    process.env.SANDBOX_PUBLIC_DOMAINS ?? process.env.SANDBOX_PUBLIC_DOMAIN,
+    process.env.SANDBOX_PUBLIC_DOMAINS,
     ["cohub.live", "cohub.run"],
   ),
   allowedAppContentHostSuffixes: parseDomainList(

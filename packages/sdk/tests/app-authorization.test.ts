@@ -5,7 +5,8 @@ import { AppRuntimeApi, AppRuntimeError, type AppRuntimeTransport } from "../src
 
 const originalFetch = globalThis.fetch;
 const originalSessionStorage = globalThis.sessionStorage;
-afterEach(() => { globalThis.fetch = originalFetch; globalThis.sessionStorage = originalSessionStorage; });
+const originalLocalStorage = globalThis.localStorage;
+afterEach(() => { globalThis.fetch = originalFetch; globalThis.sessionStorage = originalSessionStorage; globalThis.localStorage = originalLocalStorage; });
 
 const grant = { id: "grant-1", spaceId: "viewer-space", scopes: ["file.view"], expiresAt: "2026-10-01T00:00:00.000Z" };
 function setup(viewer: string | null = "viewer") {
@@ -248,4 +249,52 @@ test("only broker tokens are marked to end with the account's web sign-out", asy
     await core.handleMessage({ data: { type: "cohub.app.token", requestId: "t" } } as MessageEvent);
     assert.deepEqual(bodies, [surface === "broker" ? { broker: true } : undefined]);
   }
+});
+
+test("viewer-home grants the viewer's own Home in one fixed consent, then renews silently", async () => {
+  const storage = new Map<string, string>();
+  globalThis.localStorage = {
+    get length() { return storage.size; },
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+  } as Storage;
+  const replies: Record<string, unknown>[] = [];
+  const paths: string[] = [];
+  const authorized: unknown[] = [];
+  globalThis.fetch = (async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    paths.push(path);
+    if (path === "/api/me/spaces/home") return Response.json({ id: "home", name: "Home", relation: "owner" });
+    const { spaceId } = JSON.parse(String(init?.body));
+    authorized.push(spaceId);
+    return Response.json({ token: "token", grant: { ...grant, spaceId } });
+  }) as typeof fetch;
+  const core = createAppBridgeCore({
+    app: { id: "app", spaceId: "author-space", slug: "app", userUuid: "author", appScopes: [] },
+    apiOrigin: "https://api.test", reply: (_id, payload) => replies.push(payload),
+    getCheckoutState: () => ({ status: null, orderId: null }),
+    getAccessToken: async () => "user-token",
+    getViewerUuid: async () => "viewer",
+    requestSignIn: async () => {},
+    shell: { surface: "workspace", space: { id: "other-space", name: "Other" } },
+    isInstalledIn: () => true,
+  });
+  const homeRequest = (requestId: string) => ({ data: { type: "cohub.app.authorize.v2", requestId, target: { kind: "viewer-home" }, scopes: ["file.view"] } }) as MessageEvent;
+
+  await core.handleMessage(homeRequest("r1"));
+  assert.equal(core.getState().authOpen, true);
+  assert.equal(core.getState().canChangeSpace, false);
+  await core.confirmAuth();
+  assert.deepEqual(replies[0].result, {
+    status: "granted", requestedTarget: { kind: "viewer-home" },
+    target: { kind: "space", spaceId: "home", name: "Home" },
+    resolution: "requested", grant: { ...grant, spaceId: "home" },
+  });
+
+  await core.handleMessage(homeRequest("r2"));
+  assert.equal(core.getState().authOpen, false);
+  assert.deepEqual(authorized, ["home", "home"]);
+  assert.equal(paths.filter((path) => path === "/api/me/spaces/home").length, 1);
 });

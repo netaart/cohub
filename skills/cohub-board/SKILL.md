@@ -141,6 +141,9 @@ cohub boards path ship -i path.json            # a position track along a polyli
 - Video editing uses clips. `place` shows each target only for its span and plays its
   video, audio or nested animation. Cut, trim and fade with ordinary tracks
   (`props.volume` for sound); titles are text items and layers are `z`.
+- A window wider or taller than the `viewport` shows the Board around the shot. When
+  shots sit side by side, give each its span with `place` so neighbours never show.
+  Captions that must stay in frame are a script's shot scene (see [scripts](references/scripts.md)).
 
 ## Present
 

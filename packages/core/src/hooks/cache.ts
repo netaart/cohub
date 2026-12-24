@@ -75,6 +75,13 @@ async function directoryExists(path: string): Promise<boolean> {
   }
 }
 
+const UNUSABLE_FILE_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "ELOOP", "EACCES", "EPERM"]);
+
+function isStorageFailure(error: unknown) {
+  const { errno, code } = error as NodeJS.ErrnoException;
+  return errno !== undefined && !UNUSABLE_FILE_CODES.has(code ?? "");
+}
+
 async function readSpaceHookDefinitionsFromDir(dir: string): Promise<ListedSpaceHookDefinitions> {
   let entries: string[];
   try {
@@ -95,6 +102,7 @@ async function readSpaceHookDefinitionsFromDir(dir: string): Promise<ListedSpace
       const raw = await readFile(path, "utf8");
       definitions.push(parseSpaceHookDefinition(raw, relativePath));
     } catch (error) {
+      if (isStorageFailure(error)) throw error;
       // Invalid declarations are skipped for matching, but kept out of cache
       // so the next successful read can refresh after a fix.
       console.warn(`[SpaceHooks] skipping invalid hook file ${relativePath}: ${error instanceof Error ? error.message : String(error)}`);

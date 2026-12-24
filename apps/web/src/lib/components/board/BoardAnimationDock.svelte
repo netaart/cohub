@@ -516,6 +516,8 @@ const moreItems = $derived<BoardMenuItem[]>([
 				onToggleGroup={(target) => opened.set(target, !isOpen(target))}
 				onFocusTarget={focusTarget}
 				onSeek={(at) => transport.seek(at)}
+				onScrub={transport.scrub}
+				onScrubEnd={transport.release}
 				onSelect={(next) => { selection = next; }}
 				onKey={keyRow}
 				onMoveKeys={moveKeys}

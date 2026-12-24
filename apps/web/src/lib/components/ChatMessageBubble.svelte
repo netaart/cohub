@@ -1,4 +1,5 @@
 <script lang="ts">
+import { readTurnHooksMeta } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import {
 	canForkTurn,
@@ -6,6 +7,7 @@ import {
 	readReplyBlockRole,
 	readReplyStatus,
 	readSessionTurnOrigin,
+	readSystemPrompt,
 	readTurnInitiator,
 	readTurnMetrics,
 	readTurnStats,
@@ -18,13 +20,15 @@ import {
 } from "@neta-art/cohub";
 import {
 	ArrowDownLeft,
+	ArrowLeftRight,
 	Check,
+	ChevronDown,
 	Copy,
 	GitFork,
 	Loader2,
 	TriangleAlert,
 } from "lucide-svelte";
-import { type Snippet, untrack } from "svelte";
+import { type Snippet, tick, untrack } from "svelte";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
 import MessageContentFlow from "#lib/components/MessageContentFlow.svelte";
 import RelatedSessionLink from "#lib/components/RelatedSessionLink.svelte";
@@ -34,6 +38,7 @@ import StatsContent, {
 import StatsPopover from "#lib/components/StatsPopover.svelte";
 import TurnSpeechButton from "#lib/components/TurnSpeechButton.svelte";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
+import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import {
 	formatDurationDetail,
 	formatDurationMs,
@@ -47,8 +52,9 @@ import {
 	getContextUsagePercent,
 	getDisplayInputTokens,
 	getUsageCostTotal,
+	markEstimatedCost,
 } from "#lib/format-usage.ts";
-import { getGenerationCostPresentation } from "#lib/generation-cost.ts";
+import { useHookLogsHref } from "#lib/hook-logs.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { provideMarkdownWorkspaceAsset } from "#lib/markdown-asset-context.ts";
@@ -81,6 +87,7 @@ type Props = {
 	modelsCatalog?: ModelCatalogItem[];
 	onMarkdownRenderStart?: (message: ChatMessage) => void;
 	onMarkdownRendered?: (message: ChatMessage) => void;
+	onBodyToggle?: () => void;
 	showToolCalls?: boolean;
 	showMeta?: boolean;
 	onOpenFile?: (target: OpenWorkspaceFileTarget) => void;
@@ -97,6 +104,7 @@ const {
 	modelsCatalog,
 	onMarkdownRenderStart,
 	onMarkdownRendered,
+	onBodyToggle,
 	showToolCalls = true,
 	showMeta = true,
 	onOpenFile,
@@ -233,6 +241,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 const turnMeta = $derived(asRecord(message.meta?.turn?.meta));
+const hookLogsHref = useHookLogsHref();
+const hookOriginal = $derived(
+	isUserMessage ? (readTurnHooksMeta(turnMeta)?.original ?? null) : null,
+);
+let showSent = $state(false);
+const displayContent = $derived(
+	hookOriginal && !showSent ? hookOriginal : message.content,
+);
 const turnContext = $derived(asRecord(turnMeta?.context));
 const turnClientMessageId = $derived.by(() => {
 	const value = turnMeta?.clientMessageId;
@@ -267,6 +283,16 @@ const initiatorLabel = $derived.by(() => {
 	return initiator === "human" ? "" : sessionInitiatorName(initiator, locale);
 });
 
+const systemPrompt = $derived.by(() => {
+	if (message.meta?.messageKind !== "system_prompt") return null;
+	const meta = asRecord(message.meta.turn?.meta) ?? {};
+	const prompt = readSystemPrompt(message.content, meta);
+	const filename =
+		prompt?.filename ??
+		(typeof meta.filename === "string" && meta.filename ? meta.filename : null);
+	return { text: prompt?.text ?? "", filename };
+});
+
 const messageContainerClass = $derived(
 	isUserMessage
 		? "ml-auto grid w-fit max-w-[var(--chat-user-message-max-width)]"
@@ -275,8 +301,8 @@ const messageContainerClass = $derived(
 
 const messageBubbleClass = $derived.by(() => {
 	const base = "px-[var(--chat-msg-inset)] py-2 text-[14px] leading-[1.7]";
-	if (reply)
-		return `${base} rounded-xl border border-border-subtle/70 bg-bg-hover/30 text-text-primary`;
+	if (reply || systemPrompt)
+		return `${base} rounded-xl border border-border-subtle/70 bg-bg-hover/30 ${systemPrompt ? "text-text-secondary" : "text-text-primary"}`;
 	if (message.role === "user") {
 		const user = `${base} justify-self-end`;
 		if (isCancelledBeforeDispatch)
@@ -354,10 +380,29 @@ const modelName = $derived(
 
 const modelDisplayName = $derived(message.meta?.model ? modelName : "");
 
-const modelHoverText = $derived(
-	message.meta?.provider && message.meta?.model
-		? `${message.meta.provider}/${modelName}`
-		: "",
+const turnHooks = $derived.by(() => readTurnHooksMeta(statsTurnMeta));
+const hookModelSource = $derived.by(() => {
+	const requested = turnHooks?.requested;
+	return requested?.model && requested.model !== message.meta?.model
+		? getModelDisplayName(modelsCatalog, requested)
+		: "";
+});
+const modelHoverText = $derived.by(() => {
+	const model =
+		message.meta?.provider && message.meta?.model
+			? `${message.meta.provider}/${modelName}`
+			: "";
+	return hookModelSource
+		? [
+				model,
+				m.chat_hook_model_switched({ model: hookModelSource }, { locale }),
+			]
+				.filter(Boolean)
+				.join("\n")
+		: model;
+});
+const hookFailed = $derived(
+	turnHooks?.runs.some((run) => run.status === "failed") ?? false,
 );
 
 const requestedThinkingLevel = $derived(getRequestedThinkingLevel(turnMeta));
@@ -432,12 +477,16 @@ const footerRequests = $derived.by(() => {
 	const receipt = requestMetricSchema.safeParse(message.meta?.llmTiming);
 	return receipt.success ? [receipt.data] : [];
 });
+const footerGenerations = $derived(
+	Object.values(turnMetrics?.generations ?? {}),
+);
 const footerTimeline = $derived(
 	turnMetrics
 		? buildTurnTimeline(
 				footerRequests,
 				turnMetrics.tools?.intervals ?? [],
 				locale,
+				footerGenerations,
 			)
 		: null,
 );
@@ -482,22 +531,6 @@ const hasUsage = $derived.by(() => {
 	);
 });
 
-const isDirectGeneration = $derived(
-	message.meta?.turn?.executionKind === "direct_generation",
-);
-
-const visibleCost = $derived(
-	isDirectGeneration
-		? getGenerationCostPresentation(
-				{
-					usage: message.meta?.usage,
-					generation: turnMeta?.generation,
-				},
-				locale,
-			)
-		: null,
-);
-
 const tokenDisplay = $derived.by(() => {
 	const u = message.meta?.usage;
 	if (!u) return "";
@@ -523,16 +556,11 @@ const tokenDisplay = $derived.by(() => {
 			{ count: formatTokenCount(u.cacheWrite) },
 			{ locale },
 		);
-	if (!isDirectGeneration) {
-		const costTotal = getUsageCostTotal(u);
-		if (costTotal != null) return formatUsageCost(costTotal, locale);
-	}
-	return "";
+	const costTotal = getUsageCostTotal(u);
+	if (costTotal == null) return "";
+	const cost = formatUsageCost(costTotal, locale);
+	return markEstimatedCost(cost, estimatedCost);
 });
-
-const tokenDetailText = $derived(
-	formatUsageDetail(message.meta?.usage, locale),
-);
 
 const modelContextWindow = $derived.by(() => {
 	const contextWindow =
@@ -554,6 +582,10 @@ const statsTurnMeta = $derived(
 	turnMeta ?? asRecord(message.meta?.parentTurnMeta),
 );
 const sourceHarness = $derived(resolveHarness(statsTurnMeta));
+const estimatedCost = $derived(sourceHarness !== "cohub");
+const tokenDetailText = $derived(
+	formatUsageDetail(message.meta?.usage, locale, estimatedCost),
+);
 
 const statsIdentity = $derived.by((): StatsIdentity | null => {
 	const model = message.meta?.model?.trim();
@@ -609,7 +641,6 @@ const statsIdentity = $derived.by((): StatsIdentity | null => {
 });
 
 const statsContext = $derived.by((): StatsContext | null => {
-	if (isDirectGeneration) return null;
 	const usage = message.meta?.usage;
 	const tokens =
 		usage?.contextTokens ??
@@ -628,13 +659,28 @@ function getTokenDisplayClass(percent: number | null) {
 	return `${base} text-error-soft/90`;
 }
 
-// Copy
-let copied = $state(false);
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
+let bubble = $state<HTMLDivElement>();
+let bodyRect = $state<DOMRectReadOnly>();
+let bodyExpanded = $state(false);
+const bodyCollapsible = $derived((bodyRect?.height ?? 0) > 400);
 
-function handleCopy() {
+async function toggleBody() {
+	bodyExpanded = !bodyExpanded;
+	await tick();
+	if (!bodyExpanded) bubble?.scrollIntoView({ block: "start" });
+	onBodyToggle?.();
+}
+
+async function revealFocusedControl(event: FocusEvent) {
+	const target = event.target as HTMLElement;
+	if (!target.matches(":focus-visible")) return;
+	await toggleBody();
+	target.scrollIntoView({ block: "center" });
+}
+
+function handleCopy(button: HTMLButtonElement) {
 	const text =
-		(reply?.body ?? message.content)
+		(reply?.body ?? displayContent)
 			?.flatMap((block) => {
 				if (block.type === "text") return [block.text];
 				if (block.type === "shell_command") return [block.rawText];
@@ -643,13 +689,7 @@ function handleCopy() {
 			.join("\n\n")
 			.trim() || message.text;
 
-	navigator.clipboard.writeText(text).then(() => {
-		copied = true;
-		if (copyTimer) clearTimeout(copyTimer);
-		copyTimer = setTimeout(() => {
-			copied = false;
-		}, 1800);
-	});
+	void copyWithFeedback(button, text);
 }
 </script>
 
@@ -663,9 +703,34 @@ function handleCopy() {
     {onOpenFile}
     {onOpenUrl}
   />
-{:else}
+{:else if systemPrompt}
   <div class={`min-w-0 ${messageContainerClass}`}>
     <div class={messageBubbleClass}>
+      <div class="flex min-w-0 items-center gap-1.5 text-[12px] leading-5 text-text-tertiary">
+        <span class="shrink-0 font-medium text-text-secondary">{m.system_prompt({}, { locale })}</span>
+        {#if systemPrompt.filename}
+          <span class="shrink-0" aria-hidden="true">·</span>
+          <span class="min-w-0 truncate" title={systemPrompt.filename}>{systemPrompt.filename}</span>
+        {/if}
+      </div>
+      {#if systemPrompt.text}
+        <div class="mt-1">
+          <MessageContentFlow
+            content={[{ type: 'text', text: systemPrompt.text }]}
+            thinkingExpanded={false}
+            showToolCalls={false}
+            onMarkdownSegmentRendered={handleMarkdownSegmentRendered}
+            onMarkdownSegmentStart={handleMarkdownSegmentStart}
+            {onOpenFile}
+            {onOpenUrl}
+          />
+        </div>
+      {/if}
+    </div>
+  </div>
+{:else}
+  <div class={`min-w-0 ${messageContainerClass}`}>
+    <div bind:this={bubble} class={messageBubbleClass}>
       {#if reply}
         <div class="mb-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-5 text-text-tertiary">
           <ArrowDownLeft class="h-3.5 w-3.5 shrink-0 text-brand/70" aria-hidden="true" />
@@ -687,22 +752,50 @@ function handleCopy() {
           <p class="text-[13px] text-text-placeholder">{m.reply_empty({}, { locale })}</p>
         {/if}
       {/if}
-      <MessageContentFlow
-        content={reply ? reply.body : message.content?.length ? message.content : [{ type: 'text', text: message.text }]}
-        {isUserMessage}
-        {thinkingExpanded}
-        {isStreaming}
-        {showToolCalls}
-        defaultExpandToolCalls={defaultExpandToolCalls}
-        onToggleThinking={toggleThinking}
-        onMarkdownSegmentRendered={handleMarkdownSegmentRendered}
-        onMarkdownSegmentStart={handleMarkdownSegmentStart}
-        onLoadToolCalls={message.toolCallsLoader ?? undefined}
-        turnId={message.meta?.turnId ?? message.meta?.turn?.id ?? null}
-        harness={sourceHarness}
-        onOpenFile={reply ? undefined : onOpenFile}
-        {onOpenUrl}
-      />
+      {#snippet messageBody()}
+        <MessageContentFlow
+          content={reply ? reply.body : displayContent?.length ? displayContent : [{ type: 'text', text: message.text }]}
+          {isUserMessage}
+          {thinkingExpanded}
+          {isStreaming}
+          {showToolCalls}
+          defaultExpandToolCalls={defaultExpandToolCalls}
+          onToggleThinking={toggleThinking}
+          onMarkdownSegmentRendered={handleMarkdownSegmentRendered}
+          onMarkdownSegmentStart={handleMarkdownSegmentStart}
+          onLoadToolCalls={message.toolCallsLoader ?? undefined}
+          turnId={message.meta?.turnId ?? message.meta?.turn?.id ?? null}
+          harness={sourceHarness}
+          onOpenFile={reply ? undefined : onOpenFile}
+          {onOpenUrl}
+        />
+      {/snippet}
+      {#if message.role === 'user'}
+        {@const collapsed = bodyCollapsible && !bodyExpanded}
+        <div
+          class={collapsed ? 'max-h-[300px] overflow-clip mask-b-from-[calc(100%-64px)]' : ''}
+          onfocusin={collapsed ? revealFocusedControl : undefined}
+        >
+          <div bind:contentRect={bodyRect}>
+            {@render messageBody()}
+          </div>
+        </div>
+        {#if bodyCollapsible}
+          <button
+            type="button"
+            class="group mt-1 flex min-h-7 cursor-pointer items-center rounded-full text-[12px] font-medium text-text-secondary focus-visible:outline-2 focus-visible:outline-brand/60 touch:min-h-11 {bodyExpanded ? 'sticky bottom-1' : ''}"
+            aria-expanded={bodyExpanded}
+            onclick={toggleBody}
+          >
+            <span class="flex h-7 items-center gap-1 rounded-full px-2.5 group-hover:bg-bg-surface-hover group-hover:text-text-primary group-active:bg-bg-surface-hover {bodyExpanded ? 'bg-bg-surface ring-1 ring-inset ring-border-subtle' : ''}">
+              <ChevronDown class="size-3.5 group-aria-expanded:rotate-180" aria-hidden="true" />
+              {bodyExpanded ? m.common_collapse({}, { locale }) : m.chat_expand_message({}, { locale })}
+            </span>
+          </button>
+        {/if}
+      {:else}
+        {@render messageBody()}
+      {/if}
 
       {#if assistantErrorMessage}
         <div class="mt-3 rounded-lg border border-status-error/30 bg-status-error/8 px-3 py-2 text-[12px] text-status-error whitespace-pre-wrap break-words">
@@ -723,16 +816,26 @@ function handleCopy() {
         <!-- Copy button -->
         <button
           type="button"
-          class="shrink-0 inline-flex items-center p-1 rounded cursor-pointer opacity-60 hover:opacity-100 transition-opacity"
-          onclick={(e) => { e.stopPropagation(); handleCopy(); }}
+          class="copy-feedback shrink-0 inline-flex items-center p-1 rounded cursor-pointer opacity-60 hover:opacity-100 transition-opacity"
+          onclick={(e) => { e.stopPropagation(); handleCopy(e.currentTarget); }}
+          data-copy-label={m.chat_copy_message({}, { locale })}
           title={m.chat_copy_message({}, { locale })}
         >
-          {#if copied}
-            <Check class="w-3.5 h-3.5 text-status-running" />
-          {:else}
-            <Copy class="w-3.5 h-3.5" />
-          {/if}
+          <Copy class="w-3.5 h-3.5" />
+          <Check class="w-3.5 h-3.5 text-status-running" />
         </button>
+
+        {#if hookOriginal}
+          <button
+            type="button"
+            class={`shrink-0 inline-flex items-center p-1 rounded cursor-pointer transition-opacity ${showSent ? 'text-brand opacity-90 hover:opacity-100' : 'opacity-60 hover:opacity-100'}`}
+            onclick={(e) => { e.stopPropagation(); showSent = !showSent; }}
+            aria-pressed={showSent}
+            title={showSent ? m.chat_hook_show_original({}, { locale }) : m.chat_hook_show_sent({}, { locale })}
+          >
+            <ArrowLeftRight class="w-3.5 h-3.5" />
+          </button>
+        {/if}
 
         {#if message.meta?.messageKind === 'assistant_final' && message.meta.turn && !isStreaming}
           <TurnSpeechButton turn={message.meta.turn} />
@@ -820,23 +923,18 @@ function handleCopy() {
           {/if}
 
           {#if !isStreaming && (hasUsage || hasDuration || message.meta?.turn)}
-            <StatsPopover title={message.meta?.turn ? m.stats_turn({}, { locale }) : m.stats_call({}, { locale })} triggerClass="shrink-0">
+            <StatsPopover title={message.meta?.turn ? m.stats_turn({}, { locale }) : m.stats_call({}, { locale })} triggerClass="shrink-0" hint={hasUsage && estimatedCost ? tokenDetailText : undefined}>
               {#snippet trigger()}
                 {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)}>{tokenDisplay}</span>{/if}
                 {#if hasDuration}<span class="shrink-0 whitespace-nowrap tabular-nums text-text-placeholder/65">{durationDisplay}</span>{/if}
                 {#if !tokenDisplay && !hasDuration}<span class="text-text-placeholder/65">{m.stats_turn({}, { locale })}</span>{/if}
+                {#if hookFailed}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-soft/85" aria-hidden="true"></span>{/if}
               {/snippet}
-              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} modelName={statsModelName} />
+              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} generations={footerGenerations} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} {estimatedCost} />
             </StatsPopover>
           {:else}
             {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)} title={tokenDetailText}>{tokenDisplay}</span>{/if}
             {#if hasDuration}<span class="shrink-0 tabular-nums text-text-placeholder/65" title={durationDetailText}>{durationDisplay}</span>{/if}
-          {/if}
-
-          {#if visibleCost}
-            <span class="shrink-0 tabular-nums cursor-default text-text-placeholder/65" title={visibleCost.detail}>
-              {visibleCost.label}
-            </span>
           {/if}
 
           {#if assistantAbortMessage}

@@ -8,8 +8,7 @@ import type { AccessPolicyRole } from "@cohub/db";
 import { syncSessionBoardsLater } from "../board-session-sync.js";
 
 const router = new Hono();
-const SIGNED_IN_VALID_ROLES = new Set<AccessPolicyRole>(["builder", "guest", null]);
-const ANONYMOUS_VALID_ROLES = new Set<AccessPolicyRole>(["guest", null]);
+const VALID_ROLES = new Set<AccessPolicyRole>(["guest", null]);
 
 // Session-level access (share/unshare) is gated on `session.access.manage`, held
 // by builders and hosts. Space-level access and member management stay host-only.
@@ -50,11 +49,11 @@ router.patch("/:id/access", async (c) => {
   if (!body || (body.signed_in_user === undefined && body.anonymous_user === undefined)) {
     return c.json({ message: "invalid body" }, 400);
   }
-  if (body.signed_in_user !== undefined && !SIGNED_IN_VALID_ROLES.has(body.signed_in_user)) {
-    return c.json({ message: "access role must be guest, builder (signed-in only), or null" }, 400);
-  }
-  if (body.anonymous_user !== undefined && !ANONYMOUS_VALID_ROLES.has(body.anonymous_user)) {
-    return c.json({ message: "access role must be guest or null" }, 400);
+  if (
+    (body.signed_in_user !== undefined && !VALID_ROLES.has(body.signed_in_user)) ||
+    (body.anonymous_user !== undefined && !VALID_ROLES.has(body.anonymous_user))
+  ) {
+    return c.json({ message: "session access role must be guest or null" }, 400);
   }
 
   const updateSet: { signedInUserRole?: AccessPolicyRole; anonymousUserRole?: AccessPolicyRole; updatedBy: string; updatedAt: Date } = {

@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import * as z from "zod";
 import { ApiError, isBillingApiError } from "../lib/billing-api-error.js";
 import {
   BILLING_BALANCE_ACTIVITY_FILTERS,
@@ -16,6 +17,7 @@ import { trialCredit } from "../space-wallet-billing.js";
 import { usagePricing } from "../usage-pricing.js";
 import { readLedgerTags } from "../usage-attributions.js";
 import { db } from "../db/index.js";
+import { labelGiftActivities } from "../gift-ledger.js";
 
 const router = new Hono();
 const BILLING_PAGE_SIZE = 10;
@@ -35,6 +37,8 @@ function parsePositiveInt(value: string | undefined, fallback: number, max: numb
   return Math.min(parsed, max);
 }
 
+const CHECKOUT_RETURN_PATHS = new Set(["/settings/billing", "/gifts"]);
+
 function billingSettingsUrl(origin: string) {
   return new URL("/settings/billing", origin).toString();
 }
@@ -48,8 +52,8 @@ function parseReturnUrl(value: unknown) {
     const url = new URL(trimmed);
     if (!config.webOrigin) return fallback;
     const allowedOrigin = new URL(config.webOrigin).origin;
-    if (url.origin !== allowedOrigin || url.pathname !== "/settings/billing") return fallback;
-    return billingSettingsUrl(allowedOrigin);
+    if (url.origin !== allowedOrigin || !CHECKOUT_RETURN_PATHS.has(url.pathname)) return fallback;
+    return new URL(url.pathname, allowedOrigin).toString();
   } catch {
     return fallback;
   }
@@ -184,7 +188,6 @@ router.get("/quotas", async (c) => {
 });
 
 const ACTIVITY_LIMIT = 100;
-const LEGACY_ACTIVITY_MAX_OFFSET = 2_000;
 
 router.get("/balance-activities", async (c) => {
   const user = useAuth(c);
@@ -197,30 +200,18 @@ router.get("/balance-activities", async (c) => {
   if (filter && !(BILLING_BALANCE_ACTIVITY_FILTERS as readonly string[]).includes(filter)) {
     return c.json({ message: "Invalid filter" }, 400);
   }
-  // Requests without a cursor also answer older page-number clients (SDK <= 13.x).
-  const legacyPage = cursor ? null : parsePositiveInt(c.req.query("page"), 1, 10_000);
   const limit = parsePositiveInt(c.req.query("limit"), 50, ACTIVITY_LIMIT);
-  const offset = legacyPage ? (legacyPage - 1) * limit : 0;
-  if (legacyPage && offset >= LEGACY_ACTIVITY_MAX_OFFSET) {
-    return c.json({
-      activities: { userId: user.uuid, billing: billingOperations.status, tokenType: resolved.tokenType, limit, items: [], nextCursor: null, page: legacyPage, pagination: { hasMore: false, nextPage: null } },
-    });
-  }
   const activities = await billingOperations.listBalanceActivities({
     userId: user.uuid,
     tokenType: resolved.tokenType,
     cursor,
-    offset,
     limit,
     filter: filter as BillingBalanceActivityFilter | undefined,
     quotaTokenTypes: [...(await quotaParameters()).keys()],
   });
-  const items = (await readLedgerTags(db, activities.items)).map(({ actorUserId: _actor, ...item }) => item);
-  if (!legacyPage) return c.json({ activities: { ...activities, items } });
-  const hasMore = activities.nextCursor !== null && offset + limit < LEGACY_ACTIVITY_MAX_OFFSET;
-  return c.json({
-    activities: { ...activities, items, page: legacyPage, pagination: { hasMore, nextPage: hasMore ? legacyPage + 1 : null } },
-  });
+  const tagged = await readLedgerTags(db, await labelGiftActivities(user.uuid, activities.items));
+  const items = tagged.map(({ actorUserId: _actor, ...item }) => item);
+  return c.json({ activities: { ...activities, items } });
 });
 
 router.post("/checkout-confirmation", async (c) => {
@@ -248,6 +239,40 @@ router.post("/checkout-confirmation", async (c) => {
       checkoutId,
     });
     return c.json({ confirmation });
+  } catch (error) {
+    if (isBillingApiError(error)) return billingApiErrorResponse(c, error);
+    throw error;
+  }
+});
+
+const appleRequest = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("catalog") }),
+  z.strictObject({ action: z.literal("prepare"), productId: z.uuid(), requestId: z.uuid() }),
+  z.strictObject({ action: z.literal("submit"), signedTransaction: z.string().max(100_000).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/) }),
+  z.strictObject({ action: z.literal("receipt"), receiptId: z.uuid() }),
+]);
+
+router.post("/apple", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  const appId = config.talesofaiBillingAppleAppId;
+  if (!appId || !billingOperations.status.configured) return c.json({ message: "App Store billing unavailable" }, 503);
+  const scope = { userId: user.uuid, appId };
+  try {
+    const request = appleRequest.safeParse(await readCheckoutBody(c));
+    if (!request.success) return c.json({ message: "Invalid App Store request" }, 400);
+    const input = request.data;
+    switch (input.action) {
+      case "catalog":
+        return c.json(await billingOperations.getAppleCatalog(scope));
+      case "prepare":
+        return c.json(await billingOperations.prepareApplePurchase({ ...scope, productId: input.productId, requestId: input.requestId }));
+      case "submit":
+        return c.json(await billingOperations.submitApplePurchase({ ...scope, signedTransaction: input.signedTransaction }), 202);
+      case "receipt":
+        return c.json(await billingOperations.getAppleReceipt({ ...scope, receiptId: input.receiptId }));
+    }
   } catch (error) {
     if (isBillingApiError(error)) return billingApiErrorResponse(c, error);
     throw error;

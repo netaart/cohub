@@ -67,14 +67,15 @@ An App is a published web surface built from a single HTML file, a `.board` file
 A Channel connects an external messaging platform to a Space so incoming messages map to Chats and Agent replies route back to the platform.
 
 - **Supported external platforms:** **Discord**, **Feishu / Lark**, **WeChat**, and **QQ**.
-- **Constraint:** Telegram is not supported. Channels are created under Account Settings → **Channels** (`/settings/channels`) and bound to a Space under Space Settings → **Channels**.
-- See [Channels](/docs/collaborate/channels) for binding and routing behavior.
+- **Constraint:** Telegram is not supported. A bot is connected once under **Library → Connections** and then added to a Space under Space Settings → **Channels**; one connection can serve several Spaces when each names the chats it answers.
+- **CLI:** `cohub connections` and `cohub spaces channels`.
+- See [Channels](/docs/collaborate/channels) for setup and routing behavior.
 
 ## Label
 
 Labels organize Chats, Saves, and files inside a Space.
 
-- **System labels** record attribution automatically, including Chat source (`session-source:*` such as `web`, `desktop`, `mobile`, `cli`, `feishu`, `wechat`, `discord`, `qq`, `scheduled_task`, and `space_hook`) and initiator (`session-initiator:*` for `human`, `agent`, or `automation`).
+- **System labels** record attribution automatically, including Chat source (`session-source:*` such as `web`, `desktop`, `mobile`, `cli`, `feishu`, `wechat`, `discord`, `qq`, `scheduled_task`, and `space_hook`) and initiator (`session-initiator:*` for `human`, `agent`, or `automation`). A Chat an Agent or an Automation started moves to `human` once a person writes in it, and stays there.
 - **User labels** provide custom grouping and sidebar filtering.
 - See [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals) for managing personal and Space labels.
 
@@ -126,7 +127,7 @@ Space Settings → **Access** also configures default access for signed-in users
 ## Boundaries and common misconceptions
 
 - **Save ≠ in-place rollback:** A Save only lets you inspect files, compare diffs, and fork a new Space. It never rewinds the current Space.
-- **Channel platform list:** Only Discord, Feishu/Lark, WeChat, and QQ are supported. Telegram is not supported. CLI channel management is not currently publicly documented; configure channels in the web UI.
+- **Channel platform list:** Only Discord, Feishu/Lark, WeChat, and QQ are supported. Telegram is not supported. Channels are no longer separate accounts: the bot is a connection in **Library → Connections**, and only its owner can add it to a Space.
 - **Role escalation limits:** Anonymous visitors cannot be granted `builder` access; `builder` members cannot modify Space Settings sections owned by `host` (Profile, Members/Access policy, Mods, Channels, Sandbox, Commerce).
 - **No split payments on Space Wallet:** Charges never split across a Space Wallet and a personal balance.
 

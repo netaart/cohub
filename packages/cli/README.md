@@ -221,6 +221,47 @@ local process and remote component status. `down` retains all data and requires 
 when executions remain unconfirmed. `logs --level warn --follow` shows sensitive events;
 foreground startup prints these automatically. Runtime commands never fall back to Home.
 
+## Machines
+
+Pair a computer once, then serve its folders as local Spaces: Cohub and the Harnesses installed there
+(Claude Code, Codex, Pi…) work in them, and the web opens their files. The computer accepts no inbound
+connection. Spaces of people you share it with use Cohub only.
+
+```bash
+cohub machine up                 # pair this computer (signed in); serves in the background, also after a restart
+cohub machine serve ./project    # serve a folder as a new local Space; -s <space> for an existing one
+cohub machine                    # machines, their Spaces, and machines shared with you
+cohub machine ls                # names and availability, including for authorized Chat agents
+cohub machine logs --follow     # on the computer: what Cohub logged while serving; --level warn, --json
+cohub machine service status    # automatic startup, set up by `up`; install / uninstall
+cohub machine cp ./scene.blend gpu:~/projects/   # one file into an allowed folder, no overwrite
+cohub machine cp gpu:~/projects/result.mp4 ./
+cohub machine allow-port 5173 -m gpu   # here without -m; disallow-port to revoke
+cohub machine ports gpu         # public addresses of its allowed ports (HTTP and WebSocket)
+cohub machine display disable   # on the computer: stop screen access, on since pairing; enable to allow it again
+cohub machine display snapshot gpu ./screen.jpg
+cohub machine display click gpu 0.5 0.5
+cohub machine display text gpu 'hello'
+cohub machine pair               # a one-time code for a computer that is not signed in
+cohub machine up --pair <code>   # run there to pair it
+cohub machine allow ~/projects   # let people you share it with serve a folder; -m <machine> from elsewhere; disallow to revoke
+cohub machine folders -m <machine> [path]  # the folders a machine allows, or the subfolders of one; --all for any of your own
+cohub machine share <name> @user   # let a user serve their Spaces from it and run commands on it, as <you>/<name>
+cohub machine unshare <name> @user | leave <owner>/<name>
+cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
+cohub run -m <machine> -- make render     # run it on the machine and stream its output; --async returns its taskRunId
+```
+
+The computer serves only folders allowed on it; `serve` allows the folder it serves. Commands the agent
+runs are not confined to those folders: they run as your user, with your user's access. Pairing asks
+first for that reason; `--yes` skips the question. It also lets you view and control the screen from Cohub;
+`up --no-display` leaves that off.
+
+`run -m` runs in your home folder on the machine and keeps running after Ctrl-C or a dropped
+connection; `cohub tasks get` / `stop` take its taskRunId.
+
+See [Machines](../../docs/machines.md).
+
 ## Chats and prompts
 
 Use `spaces prompt` for immediate sends, delayed sends, one-time schedules, recurring schedules, new Chats, and existing Chats.
@@ -276,6 +317,8 @@ cohub -s <spaceId> spaces sessions files <sessionId> --json
 cohub -s <spaceId> spaces sessions rename <sessionId> "<new title>"
 cohub -s <spaceId> spaces sessions archive <sessionId...>
 cohub -s <spaceId> spaces sessions unarchive <sessionId...>
+cohub spaces sessions pin <sessionId...>           # only for you; unpin to remove
+cohub me sessions --pinned
 cohub -s <spaceId> spaces sessions ls --archived   # --all includes archived Chats
 ```
 
@@ -283,6 +326,44 @@ Use `spaces prompt --session <sessionId>` to send to a Chat.
 
 Archiving hides a Chat for every member and frees its runtime files after a
 short grace period. Sending a message to an archived Chat restores it.
+
+Decide what a local Harness waits on in a Chat, as the composer's approval card
+does. Deciding needs full access to the Chat:
+
+```bash
+cohub -s <spaceId> spaces sessions approvals ls <sessionId>
+cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept|accept_for_session|decline
+```
+
+## Ask a person
+
+Ask the person whose credentials you use a question in a Chat. Questions take the
+`cohub decision` shape (`noul`, `choice`, `score`); every question can also be
+answered in their own words.
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+cohub ask --input request.json --wait
+cohub ask ls --all
+cohub ask get <askId> --wait
+cohub ask answer <askId> go=cheaper --text go="draft quality is fine"
+cohub ask answer <askId> --answers answers.json
+cohub ask retry <askId>
+cohub ask cancel <askId>
+```
+
+`--session` picks the Chat (default `$COHUB_SESSION_ID`). Inside an agent's Turn,
+`cohub ask` returns at once; the agent ends its Turn or does independent work, and
+the answer arrives as a follow-up message that wakes it. `--wait` waits instead
+(default 60 seconds, `--timeout-ms` up to 30 minutes inside a Turn); if that Turn
+then completes, the answer is not delivered again. An answer that could not
+continue (lost access, a hook blocked the held message) stays listed until
+`cohub ask retry` or `cohub ask cancel`. Questions stay open 24 hours unless `--expires` (up to `7d`)
+says otherwise; a Chat holds up to 20 open. Only the person asked can answer, never
+an agent or App. A Turn started by a channel message cannot ask. `cohub spaces ask`
+is the same command. When a prompt hook asks before sending, `prompt` prints the
+`cohub ask answer` command that sends the held message.
 
 Read a reply aloud with the configured voice (see
 [speech](../../docs/speech.md)). The command waits for the audio and prints one
@@ -349,7 +430,7 @@ cohub -s <spaceId> spaces wallet public-funding on
 cohub -s <spaceId> spaces wallet activity --json
 ```
 
-`transfer` moves purchased personal balance (whole USD) into the wallet;
+`transfer` moves paid personal balance (whole USD) into the wallet;
 `recharge` prints a payment URL for a funding tier. Request IDs are generated
 automatically; when a result is uncertain the CLI prints a retry command with
 `--request-id` that continues the same transfer or order. Viewers of the Space
@@ -475,6 +556,8 @@ cohub generate -m meshy --param operation=animation --param action_id=92 \
 cohub generate "a calm lake" \
   --model <model> \
   --async
+
+cohub generate "a calm lake" --model seedance-2-0 --param duration=10 --estimate
 
 cohub tasks get <taskRunId> --json
 ```
@@ -602,14 +685,20 @@ cohub desktop open app://alice/studio/launch
 cohub desktop open <app-or-file> --call selection.get
 cohub desktop open <app> --call board.focus --data '{"nodeId":"n1"}'
 cohub desktop open <app> --call report.build --input payload.json --json
+cohub desktop open <app> --call picker.choose --reply
+cohub desktop get <commandId> --wait
 ```
 
-`ui preview` accepts `file://` Space-relative paths, `app://` App references, and
-legacy bare targets. A bare target checks the current Space for a file first, then
+`desktop open` accepts `file://` Space-relative paths, `app://` App references, and
+bare targets. A bare target checks the current Space for a file first, then
 falls back to the same App references as `apps get`. Showing a preview is
 idempotent: repeating it re-activates the same tab and refreshes any launch state
 carried by the reference. With `--call`, the command waits for the App to announce readiness, invokes the method,
 and waits for the App to complete the same UI command with `client.desktop.reportResult()`.
+With `--reply`, an agent's Turn does not wait: the command returns at once, and the
+outcome, or a timeout after `--timeout-ms`, arrives in the chat as a follow-up
+message. Use it when the App waits on a person. `desktop get` reads a command and its
+outcome; `--wait` waits for it to settle.
 
 App authors decide what is callable by registering handlers inside the App:
 

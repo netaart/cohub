@@ -4,7 +4,6 @@ import type { GatewayConversationCreateEvent, GatewayInboundEvent } from "@cohub
 import { buildTraceHeaders } from "@cohub/infra/tracing";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { gatewayConfig } from "./config.js";
-import { touchChannelInbound } from "./channel-health.js";
 
 export { initOutboundConsumerGroup, listenOutboundCommands, getOutboundStreamForNode } from "./outbound-consumer.js";
 
@@ -15,7 +14,7 @@ const DEDUP_MAX_ENTRIES = 10000;
 
 const buildInboundDedupKey = (event: GatewayInboundEvent) => {
   const provider = event.provider?.trim();
-  const chatId = event.externalChatId?.trim();
+  const chatId = event.conversation?.id?.trim() || event.externalChatId?.trim();
   const messageId = event.externalMessageId?.trim();
   if (provider && chatId && messageId) return `${provider}:${chatId}:${messageId}`;
   return event.eventId;
@@ -50,19 +49,16 @@ export const publishInboundEvent = async (event: GatewayInboundEvent) => {
     throw new Error(`Gateway inbound submit failed ${response.status}: ${text}`);
   }
   inboundDedup.set(dedupKey, Date.now());
-  if (event.channelId) void touchChannelInbound(event.channelId).catch(() => undefined);
   logger.info(`[Bus] Inbound submitted: ${event.eventId.slice(0, 8)}`);
 };
 
-export const publishConversationCreateEvent = async (
+export const conversationCreateEvent = (
   input: Omit<GatewayConversationCreateEvent, "eventId" | "timestamp" | "eventType" | "content" | "sender" | "command"> & { sender?: GatewayConversationCreateEvent["sender"] }
-) => {
-  await publishInboundEvent({
-    eventId: randomUUID(),
-    timestamp: Date.now(),
-    eventType: "conversation_create",
-    sender: input.sender ?? { id: "system", name: "system" },
-    content: [],
-    ...input,
-  });
-};
+): GatewayConversationCreateEvent => ({
+  eventId: randomUUID(),
+  timestamp: Date.now(),
+  eventType: "conversation_create",
+  sender: input.sender ?? { id: "system", name: "system" },
+  content: [],
+  ...input,
+});

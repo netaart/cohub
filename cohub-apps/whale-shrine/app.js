@@ -10,7 +10,7 @@
 
 const CONFIG = {
   SDK_URL: "https://esm.sh/@neta-art/cohub?bundle&target=es2022",
-  /** Space-root-relative path for files.read() and the App Action write. */
+  /** Space-root-relative path for files.get() and the App Action write. */
   DATA_PATH: "cohub-apps/whale-shrine/data/shouts.jsonl",
   /** App-root-relative path for standalone preview fetch(). */
   PREVIEW_DATA_PATH: "data/shouts.jsonl",
@@ -126,8 +126,8 @@ async function initRuntime() {
 async function loadShouts() {
   try {
     if (state.isApp) {
-      const file = await state.space.files.read(CONFIG.DATA_PATH);
-      if ("content" in file) state.shouts = parseShouts(file.content);
+      const file = await state.space.files.get(CONFIG.DATA_PATH);
+      state.shouts = file ? parseShouts(await file.text()) : [];
     } else {
       const res = await fetch(CONFIG.PREVIEW_DATA_PATH, { cache: "no-store" });
       if (res.ok) state.shouts = parseShouts(await res.text());

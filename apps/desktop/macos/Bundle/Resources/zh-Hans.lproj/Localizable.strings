@@ -89,3 +89,8 @@
 "Open source under Apache-2.0" = "基于 Apache-2.0 开源";
 "Couldn't complete sign-in. Please try again." = "未能完成登录，请重试。";
 "An embedded page" = "嵌入的网页";
+"You’re offline" = "网络未连接";
+"Cohub reconnects when your network is back." = "网络恢复后，Cohub 会自动重新连接。";
+"Can’t reach Cohub" = "无法连接 Cohub";
+"Check your network or proxy. Cohub keeps trying." = "请检查网络或代理设置，Cohub 会继续尝试。";
+"Try Again" = "重试";

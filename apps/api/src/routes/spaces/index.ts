@@ -30,6 +30,7 @@ import decisionsRouter from "./decisions.route.js";
 import publicFilesRouter from "./public-files.route.js";
 import webhooksRouter from "./webhooks.route.js";
 import displaysRouter from "./displays.route.js";
+import asksRouter from "./asks.route.js";
 
 const router = new Hono();
 
@@ -80,6 +81,7 @@ router.route("/", startupRouter);
 router.route("/", commerceRouter);
 router.route("/", webhooksRouter);
 router.route("/", displaysRouter);
+router.route("/", asksRouter);
 
 export { meSpacesRouter };
 export default router;

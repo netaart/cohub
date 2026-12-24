@@ -1,5 +1,16 @@
 import type { Command } from "commander";
-import { authSource, loginWithDeviceFlow, readAuthSession, refreshAccessToken, requestDeviceCode, requireAccessToken, revokeAndClearAuthSession, verifyDeviceCode } from "../auth.js";
+import {
+  type AuthSession,
+  authRequiredError,
+  authSource,
+  loginWithDeviceFlow,
+  readAuthSession,
+  refreshAccessToken,
+  requestDeviceCode,
+  requireAccessToken,
+  revokeAndClearAuthSession,
+  verifyDeviceCode,
+} from "../auth.js";
 import { clearHomeSpaceCache } from "../space.js";
 import { createClient } from "../client.js";
 import { table, json as outJson, jsonRequested, ok, error, spinner, handleHttp } from "../output.js";
@@ -34,18 +45,18 @@ export function registerAuth(program: Command): void {
         }
 
         if (opts.verifyCode) {
-          await verifyDeviceCode();
-          return showSignedIn(asJson);
+          const session = await verifyDeviceCode();
+          return showSignedIn(asJson, session);
         }
 
         const sp = spinner();
         sp.start("Starting login");
-        await loginWithDeviceFlow((code) => {
+        const session = await loginWithDeviceFlow((code) => {
           sp.stop("Login started");
           printDeviceCode(code);
           process.stderr.write("  Waiting for authorization...\n");
         });
-        return showSignedIn(asJson);
+        return showSignedIn(asJson, session);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -100,27 +111,38 @@ export function registerAuth(program: Command): void {
     });
 }
 
-async function showSignedIn(asJson?: boolean): Promise<void> {
-  const source = authSource();
-  if (!source) return error("Not authenticated", "Run `cohub auth login`.");
+const storedLoginShadowed = (session = readAuthSession()) =>
+  Boolean(session && process.env.COHUB_EXECUTION_TOKEN?.trim());
 
-  const client = createClient();
+function printShadowNote(shadowed: boolean): void {
+  if (shadowed) console.log("  Note: COHUB_EXECUTION_TOKEN takes precedence over the stored login until it is unset.");
+}
+
+async function showSignedIn(asJson?: boolean, loggedInSession?: AuthSession): Promise<void> {
+  const source = loggedInSession ? "logto" : authSource();
+  if (!source) return handleHttp(authRequiredError());
+
+  const client = createClient(loggedInSession ? { ignoreExecutionToken: true } : undefined);
   const sp = asJson ? null : spinner();
   sp?.start("Fetching user info");
 
   try {
     const user = await client.user.getMe();
     sp?.stop("Done");
-    const session = readAuthSession();
+    const session = loggedInSession ?? readAuthSession();
+    const shadowed = storedLoginShadowed(session);
     const payload = {
       source,
       refreshable: source === "logto" && Boolean(session?.refreshToken),
+      ...(shadowed ? { storedLoginShadowed: true } : {}),
       user,
     };
     if (asJson) return outJson(payload);
     const u = flattenMeForTable(user as Record<string, unknown>);
     console.log(`  Auth source: ${source}`);
-    console.log(`  Token: ${payload.refreshable ? "refreshable" : "ephemeral"}\n`);
+    console.log(`  Token: ${payload.refreshable ? "refreshable" : "ephemeral"}`);
+    printShadowNote(shadowed);
+    console.log();
     table([u], [
       { key: "uuid", label: "UUID" },
       { key: "username", label: "Username" },
@@ -133,7 +155,8 @@ async function showSignedIn(asJson?: boolean): Promise<void> {
       return showExecutionTokenFallback(asJson);
     }
     sp?.stop("Failed");
-    handleHttp(e);
+    const loginRejected = loggedInSession && (e as { status?: number }).status === 401;
+    handleHttp(e, loginRejected ? "run `cohub auth login` to sign in again" : undefined);
   }
 }
 
@@ -169,9 +192,11 @@ function showExecutionTokenFallback(asJson?: boolean): void {
     source: typeof payload?.source === "string" ? payload.source : null,
     expiresAt: typeof payload?.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null,
   };
+  const shadowed = storedLoginShadowed();
   const result = {
     source: "execution-token" as const,
     refreshable: false,
+    ...(shadowed ? { storedLoginShadowed: true } : {}),
     user: execution.actorUserId ? { uuid: execution.actorUserId } : null,
     execution,
   };
@@ -181,7 +206,9 @@ function showExecutionTokenFallback(asJson?: boolean): void {
   }
 
   console.log("  Auth source: execution-token");
-  console.log("  Token: ephemeral\n");
+  console.log("  Token: ephemeral");
+  printShadowNote(shadowed);
+  console.log();
   table([execution], [
     { key: "actorUserId", label: "Actor" },
     { key: "spaceId", label: "Space" },

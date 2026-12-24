@@ -14,9 +14,10 @@ import { listByokRuntimeProviders } from "@cohub/core/byok";
 import { loadSpaceModModelLayers } from "@cohub/core/space-mods";
 import { withByokProviders } from "@cohub/model-runtime/byok";
 import { createLogger } from "@cohub/infra/logging";
-import type { ChannelConfig } from "@cohub/protocol/gateway";
+import { discordCommandsSchema, type ChannelConfig } from "@cohub/protocol/gateway";
 import type { InferSelectModel } from "drizzle-orm";
 import { eq } from "drizzle-orm";
+import * as z from "zod";
 import { spaces } from "@cohub/db";
 import type { db as dbClient } from "../db/index.js";
 import { config } from "../config.js";
@@ -152,13 +153,23 @@ export function parseChannelConfigPatch(value: unknown): ChannelConfig | null {
     }
     next.model = normalizeChannelModelConfig(config.model);
   }
+  if ("commands" in config) {
+    const commands = discordCommandsSchema.safeParse(config.commands);
+    if (!commands.success) throw new Error(`commands are invalid:\n${z.prettifyError(commands.error)}`);
+    next.commands = commands.data;
+  }
   return next as ChannelConfig;
 }
 
+/** `model` is one choice and is replaced; `inbound` and `outbound` hold independent options, so their keys merge. */
 export function mergeChannelConfig(current: unknown, patch: ChannelConfig | null): ChannelConfig | null {
   const base = getRecord(current) ?? {};
   if (!patch) return null;
-  const next = { ...base, ...patch };
+  const next: Record<string, unknown> = { ...base, ...patch };
+  for (const group of ["inbound", "outbound"] as const) {
+    const [was, now] = [getRecord(base[group]), getRecord(patch[group])];
+    if (was && now) next[group] = { ...was, ...now };
+  }
   if ("model" in patch && patch.model == null) delete next.model;
   return Object.keys(next).length > 0 ? next as ChannelConfig : null;
 }

@@ -37,6 +37,7 @@ import { createRgJsonGrepCollector, formatRgJsonGrepResult } from "../runtime/to
 
 import { encodeGenerationPolicy, GENERATION_POLICY_ENV_KEY } from "@cohub/protocol/generation";
 import type { TaskPayload } from "@cohub/protocol/task";
+import { isOutsideSource } from "@cohub/protocol";
 import { RUN_COMMAND_TASK_TYPE } from "@cohub/core/commands";
 import { enqueueTaskRun } from "@cohub/core/tasks";
 import { COHUB_TASKS_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
@@ -80,6 +81,8 @@ import { registerActiveAbortHandle } from "../active-turns.js";
 import { db } from "../db.js";
 import { dispatchTaskCreated } from "../realtime-events.js";
 import { env as agentEnv } from "../env.js";
+import { withAskSuspension } from "../ask-suspension.js";
+import { createSecretRedactor, type RedactionStream } from "../runtime/secret-redactor.js";
 
 const taskQueue = createBullmqQueue(COHUB_TASKS_QUEUE, {
   redisUrl: agentEnv.BULLMQ_REDIS_URL,
@@ -111,6 +114,7 @@ type ToolTraceContext = {
 };
 
 type TracedRpcOptions = {
+  signal?: AbortSignal;
   onEvent?: (event: import("@cohub/protocol/sandbox").RpcEventPayload) => void;
   context?: ToolRpcContext;
 };
@@ -316,6 +320,7 @@ export async function tracedRpc<M extends RpcMethod>(
       requestId: randomUUID(),
       spaceId,
       sandboxId: connection.sandboxId,
+      signal: options?.signal,
       onEvent: options?.onEvent,
     });
   });
@@ -480,6 +485,12 @@ function createRemoteBashOperations(): BashOperations {
   return {
     exec({ command, cwd, onData, signal, timeout, env }) {
       let outputPreview = "";
+      let outputStreams: Record<"stdout" | "stderr", RedactionStream> | null = null;
+      const emit = (chunk: string) => {
+        if (!chunk) return;
+        outputPreview = `${outputPreview}${chunk}`.slice(-2000);
+        onData(Buffer.from(chunk, "utf8"));
+      };
       return new Promise((resolve, reject) => {
         let processId: string | null = null;
         let settled = false;
@@ -489,6 +500,10 @@ function createRemoteBashOperations(): BashOperations {
         const finish = (fn: () => void) => {
           if (settled) return;
           settled = true;
+          if (outputStreams) {
+            emit(outputStreams.stdout.flush());
+            emit(outputStreams.stderr.flush());
+          }
           fn();
         };
 
@@ -497,7 +512,7 @@ function createRemoteBashOperations(): BashOperations {
             const spaceId = getCurrentSpaceId();
             const toolCtx = getCurrentToolExecutionContext();
             incrementToolCallCount(toolCtx?.metrics);
-            const toolCallId = randomUUID();
+            const toolCallId = toolCtx?.askKey ?? randomUUID();
             await runWithToolExecutionContext({
               spaceId: toolCtx?.spaceId ?? spaceId,
               sessionId: toolCtx?.sessionId ?? "",
@@ -521,7 +536,7 @@ function createRemoteBashOperations(): BashOperations {
               const actorUserId = ctx?.actorUserId ?? sessionExecutionAuth?.actorUserId ?? null;
               const executionToken = ctx?.executionToken ?? sessionExecutionAuth?.executionToken ?? null;
               const injectedEnv: Record<string, string> = {
-                ...(ctx?.spaceEnv ?? {}),
+                ...(ctx?.spaceEnv?.values ?? {}),
                 ...(env ?? {}),
                 ...(ctx?.env ?? {}),
                 ...(ctx?.generationPolicy ? { [GENERATION_POLICY_ENV_KEY]: encodeGenerationPolicy(ctx.generationPolicy) } : {}),
@@ -533,11 +548,13 @@ function createRemoteBashOperations(): BashOperations {
                 ...(ctx?.spaceId ? { COHUB_SPACE_ID: ctx.spaceId } : {}),
                 ...(ctx?.sessionId ? { COHUB_SESSION_ID: ctx.sessionId } : {}),
                 ...(ctx?.turnId ? { COHUB_TURN_ID: ctx.turnId } : {}),
-                ...(ctx?.toolCallId ? { COHUB_TOOL_CALL_ID: ctx.toolCallId } : {}),
+                ...(toolCtx?.detached ? {} : { COHUB_TOOL_CALL_ID: toolCallId }),
                 ...(ctx?.sourceClientId ? { COHUB_SOURCE_CLIENT_ID: ctx.sourceClientId } : {}),
                 ...(actorUserId ? { COHUB_USER_UUID: actorUserId } : {}),
                 ...(executionToken ? { COHUB_EXECUTION_TOKEN: executionToken } : {}),
               };
+              const redactor = createSecretRedactor({ secrets: ctx?.spaceEnv?.secrets, token: executionToken });
+              outputStreams = { stdout: redactor.stream(), stderr: redactor.stream() };
               logger.debug(`[Tool:bash] exec summary="${cmdSummary}" cwd=${sandboxCwd}`);
 
               const rpcContext = captureToolRpcContext({ toolCallId });
@@ -599,13 +616,7 @@ function createRemoteBashOperations(): BashOperations {
                       }
 
                       if (event.type === "stdout" || event.type === "stderr") {
-                        const rawChunk = typeof event.chunk === "string" ? event.chunk : "";
-                        if (!rawChunk) return;
-                        const chunk = executionToken
-                          ? rawChunk.split(executionToken).join("[REDACTED_TOKEN]")
-                          : rawChunk;
-                        outputPreview = `${outputPreview}${chunk}`.slice(-2000);
-                        onData(Buffer.from(chunk, "utf8"));
+                        if (typeof event.chunk === "string" && event.chunk) emit(outputStreams?.[event.type].push(event.chunk) ?? "");
                         return;
                       }
 
@@ -658,6 +669,7 @@ function createRemoteBashOperations(): BashOperations {
         throw new Error("Background bash execution requires space, session, turn, and user context.");
       }
 
+      const outsideSource = ctx.executionSource && isOutsideSource(ctx.executionSource) ? ctx.executionSource : null;
       const payload: TaskPayload = {
         type: RUN_COMMAND_TASK_TYPE,
         spaceId: ctx.spaceId,
@@ -669,6 +681,7 @@ function createRemoteBashOperations(): BashOperations {
           cwd,
           ...(timeout !== undefined ? { timeout } : {}),
           ...(ctx.sourceClientId ? { sourceClientId: ctx.sourceClientId } : {}),
+          ...(outsideSource ? { source: outsideSource } : {}),
           ...(ctx.model ? { model: ctx.model } : {}),
           ...(ctx.generationPolicy ? { generationPolicy: ctx.generationPolicy } : {}),
           ...(ctx.env ? { env: ctx.env } : {}),
@@ -684,7 +697,7 @@ function createRemoteBashOperations(): BashOperations {
           notify: {
             kind: "session_prompt",
             sessionId: ctx.sessionId,
-            source: "background_bash_task",
+            source: outsideSource ?? "background_bash_task",
           },
         },
       };
@@ -1361,7 +1374,7 @@ export function createSandboxCodingTools() {
       checkAccess: assertCurrentActorCanViewSpaceFiles,
       resolveSandboxProvider,
     })),
-    withSandboxFailureResult(createBashTool(toolCwd, { operations: createRemoteBashOperations() })),
+    withAskSuspension(withSandboxFailureResult(createBashTool(toolCwd, { operations: createRemoteBashOperations() }))),
     withSandboxFailureResult(createEditTool(toolCwd, { operations: createRemoteEditOperations() })),
     withSandboxFailureResult(createWriteTool(toolCwd, { operations: createRemoteWriteOperations() })),
     withSandboxFailureResult(createSpaceAwareLsTool({

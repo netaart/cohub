@@ -8,6 +8,7 @@ import { resolveWebsocketUrl, type LocalHarness, type RuntimeCapabilities } from
 import { AuthRequiredError, resolveAccessToken } from "../auth.js";
 import { createClient } from "../client.js";
 import { currentIdentityKey } from "../space.js";
+import { machineRuntimeAccess } from "../machine/runtime-access.js";
 import { CLI_VERSION } from "../version.js";
 import { ensureSandboxdBinary } from "../commands/sandboxd-binary.js";
 import type { CatalogCache } from "./model-catalog.js";
@@ -43,6 +44,8 @@ export type RuntimeLaunch = {
   display?: string;
   resume?: { runtimeId: string; takeOver?: boolean };
   skipUpdate?: string;
+  /** Started by this machine for a Space it serves: signs in as the machine, whose sandboxd has the files. */
+  machine?: boolean;
 };
 
 export function sandboxOutputLevel(value: unknown, stream: "stdout" | "stderr"): RuntimeDiagnosticLevel {
@@ -76,7 +79,8 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
   const stop = () => controller.abort();
   process.once("SIGINT", stop); process.once("SIGTERM", stop);
   appendCliToPath();
-  const client = createClient();
+  const access = config.machine ? machineRuntimeAccess(config.spaceId) : null;
+  const client = access?.client ?? createClient();
   const space = client.space(config.spaceId);
   const stateRoot = runtimeStateRoot(config.spaceId);
   const archives = new RuntimeArchiveStore(join(stateRoot, "archives"), space);
@@ -134,7 +138,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
   const quiet = () => !executions.size && !native.status().running && !native.status().background && !bridgeProcesses.size;
   const idle = async () => status.state === "ready" && !yielding && !status.displayOnRequest && quiet()
     && native.status().import.state !== "running" && !await native.executor.results.unconfirmed();
-  const updater = config.background ? createRuntimeUpdater({
+  const updater = config.background && !config.machine ? createRuntimeUpdater({
     spaceId: config.spaceId, root: config.root, identity: config.identity, runtimeId: status.runtimeId,
     harnesses: config.harnesses, executables: config.executables,
     auto: process.env.COHUB_CLI_AUTO_UPDATE !== "0", skip: config.skipUpdate,
@@ -199,6 +203,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
     return summary();
   };
   const token = (forceRefresh = false) => {
+    if (access) return access.token(forceRefresh);
     tokenInFlight ??= (async () => {
       if (currentIdentityKey() !== config.identity) throw new AuthRequiredError("Runtime account changed; sign in to the original account");
       const value = await resolveAccessToken({ forceRefresh });
@@ -210,7 +215,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
   };
   const cache = config.catalogCache ?? {};
   const prepare = () => Promise.all([
-    ensureSandboxdBinary({ onStatus: (message) => diagnostics.log("info", "sandboxd.download", { message }) }),
+    config.machine ? "" : ensureSandboxdBinary({ onStatus: (message) => diagnostics.log("info", "sandboxd.download", { message }) }),
     config.capabilities ?? discoverHarnesses(config.harnesses, config.executables, config.root, undefined, cache),
   ]);
   let prepared: ReturnType<typeof prepare> | undefined;
@@ -416,7 +421,8 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
         await delay(backoff / 2 + Math.random() * backoff / 2, undefined, { signal }).catch(() => undefined);
       }
     };
-    bridgeTask = runBridge();
+    if (config.machine) update({ workspaceConnected: true });
+    else bridgeTask = runBridge();
     const activity = setInterval(() => {
       if (executions.size || native.status().running || native.status().background) bridgeControl?.send({ type: "activity" });
     }, ACTIVITY_MS);
@@ -434,6 +440,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
       onNativeStop: (stop) => { native.stop(stop.sessionId, stop.turnId); },
       onNativeTaskStop: ({ harness, nativeSessionId, taskId }) => { native.tasks.stop({ harness, nativeSessionId, taskId }); },
       onApprovalDecision: (decision) => { native.executor.approvals.decide(decision); },
+      onAskSettled: (settled) => { native.executor.asks.settle(settled); },
       onNativeChannel: (send, features) => {
         native.connect(send, features);
         if (!importRequested) return;

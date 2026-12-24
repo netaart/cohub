@@ -24,6 +24,14 @@
       "types": "./dist/security/execution-grants.d.ts",
       "default": "./dist/security/execution-grants.js"
     },
+    "./asks": {
+      "types": "./dist/asks/index.d.ts",
+      "default": "./dist/asks/index.js"
+    },
+    "./desktop-commands": {
+      "types": "./dist/desktop-commands/index.d.ts",
+      "default": "./dist/desktop-commands/index.js"
+    },
     "./sessions": {
       "types": "./dist/sessions/index.d.ts",
       "default": "./dist/sessions/index.js"
@@ -39,6 +47,10 @@
     "./sessions/service": {
       "types": "./dist/sessions/service.d.ts",
       "default": "./dist/sessions/service.js"
+    },
+    "./gifts": {
+      "types": "./dist/gifts/index.d.ts",
+      "default": "./dist/gifts/index.js"
     },
     "./space-wallet": {
       "types": "./dist/space-wallet/index.d.ts",
@@ -116,6 +128,14 @@
       "types": "./dist/byok/index.d.ts",
       "default": "./dist/byok/index.js"
     },
+    "./space-env": {
+      "types": "./dist/space-env/index.d.ts",
+      "default": "./dist/space-env/index.js"
+    },
+    "./connections": {
+      "types": "./dist/connections/index.d.ts",
+      "default": "./dist/connections/index.js"
+    },
     "./notifications": {
       "types": "./dist/notifications/index.d.ts",
       "default": "./dist/notifications/index.js"
@@ -163,7 +183,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts' src/sessions/stats.integration.mjs",
+    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts' src/sessions/stats.integration.mjs src/sessions/generation-turn.integration.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -176,7 +196,8 @@
     "drizzle-orm": "^0.45.4",
     "ignore": "^7.0.16",
     "picomatch": "^4.0.7",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "catalog:",

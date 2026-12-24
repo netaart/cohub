@@ -144,6 +144,9 @@ export const normalizeWebsocketUrl = (input: string) => normalizeWebsocketPath(i
 export const normalizeVoiceInputWebsocketUrl = (input: string) =>
   normalizeWebsocketPath(input, "/asr/ws", ["/ws"]);
 
+export const normalizeVoiceCallWebsocketUrl = (input: string) =>
+  normalizeWebsocketPath(input, "/voice-call/ws", ["/asr/ws", "/ws"]);
+
 export const resolveApiBaseUrl = (options: {
   baseUrl?: string;
   env?: CohubEnvironment;
@@ -177,3 +180,6 @@ export const resolveVoiceInputWebsocketUrl = (options: {
   if (url) return normalizeVoiceInputWebsocketUrl(url);
   return COHUB_ENVIRONMENTS[resolveCohubEnvironment(options.env)].voiceInputWebsocketUrl;
 };
+
+export const resolveVoiceCallWebsocketUrl = (options: { url?: string; env?: CohubEnvironment } = {}) =>
+  normalizeVoiceCallWebsocketUrl(resolveVoiceInputWebsocketUrl(options));

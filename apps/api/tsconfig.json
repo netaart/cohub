@@ -108,6 +108,9 @@
       "@cohub/core/byok": [
         "../../packages/core/src/byok/index.ts"
       ],
+      "@cohub/core/connections": [
+        "../../packages/core/src/connections/index.ts"
+      ],
       "@cohub/infra/config-runtime/prompts": [
         "../../packages/infra/src/config-runtime/prompts.ts"
       ],

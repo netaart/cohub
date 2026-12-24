@@ -2,6 +2,7 @@
 import type { Snippet } from "svelte";
 import { onDestroy } from "svelte";
 import { floatNear } from "#lib/actions/portal.ts";
+import { overlay } from "#lib/motion.ts";
 
 const {
 	label,
@@ -29,6 +30,7 @@ let open = $state(false);
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let anchorElement: HTMLDivElement | null = $state(null);
 let pointerInside = $state(false);
+let keyboardOpen = $state(false);
 
 function clearCloseTimer() {
 	if (!closeTimer) return;
@@ -36,9 +38,10 @@ function clearCloseTimer() {
 	closeTimer = null;
 }
 
-function openFlyout() {
+function openFlyout(event: MouseEvent | FocusEvent) {
 	if (disabled) return;
-	pointerInside = true;
+	if (event.type === "mouseenter") pointerInside = true;
+	if (!open) keyboardOpen = !pointerInside;
 	clearCloseTimer();
 	open = true;
 }
@@ -110,6 +113,7 @@ onDestroy(clearCloseTimer);
 			tabindex="-1"
 			aria-label={label}
 			class="sidebar-flyout-panel flex w-[304px] max-w-[calc(100vw-72px)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-bg-primary shadow-xl shadow-bg-primary/20"
+			transition:overlay={{ kind: "pop", instant: keyboardOpen }}
 			use:floatNear={{
 				getAnchor: () => anchorElement,
 				placement: "right-start",
@@ -145,29 +149,9 @@ onDestroy(clearCloseTimer);
 		height: calc(100% + 0.5rem);
 	}
 
-	@media (prefers-reduced-motion: no-preference) {
-		.sidebar-flyout-panel {
-			animation: sidebar-flyout-enter 120ms var(--ease-out);
-			transform-origin: left top;
-		}
-
-		.sidebar-flyout-anchor :global(.sidebar-flyout-item) {
-			transition:
-				background-color 100ms ease,
-				color 100ms ease,
-				padding-right 100ms ease;
-		}
-	}
-
-	@keyframes sidebar-flyout-enter {
-		from {
-			opacity: 0;
-			transform: translate3d(-4px, 0, 0) scale(0.985);
-		}
-
-		to {
-			opacity: 1;
-			transform: translate3d(0, 0, 0) scale(1);
-		}
+	.sidebar-flyout-panel :global(.sidebar-flyout-item) {
+		transition:
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 	}
 </style>

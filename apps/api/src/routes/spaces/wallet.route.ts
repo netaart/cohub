@@ -21,6 +21,7 @@ import { hasPermission } from "../../permissions.js";
 import { dispatchSpaceWalletUpdated, spaceWalletTransfers } from "../../space-wallet-billing.js";
 import { getProfilesByUuids } from "../../user-profiles.js";
 import { spaceAttributionView, readLedgerTags } from "../../usage-attributions.js";
+import { getAppById } from "../app-content.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
@@ -28,14 +29,18 @@ type WalletSpace = { id: string; name: string; avatarUrl: string | null; descrip
 type WalletEnv = { Variables: { walletSpace: WalletSpace } };
 type WalletContext = Context<WalletEnv>;
 const router = new Hono<WalletEnv>();
+/** The client names the App: an invalid one is dropped so it never blocks the payment. */
+const fundingAppIdSchema = z.uuid().optional().catch(undefined);
 const orderSchema = z.object({
   id: z.uuid(),
   productKey: z.string().min(1).max(256),
   returnPath: z.string().max(1024).regex(/^\/(?![/\\])/).optional(),
+  appId: fundingAppIdSchema,
 });
 const transferSchema = z.object({
   id: z.uuid(),
   amountUsd: z.number().int().min(SPACE_WALLET_TRANSFER_MIN_USD).max(SPACE_WALLET_TRANSFER_MAX_USD),
+  appId: fundingAppIdSchema,
 });
 
 router.use("*", async (c, next) => {
@@ -67,6 +72,12 @@ async function requireFunder(c: WalletContext) {
   if (user instanceof Response) return user;
   if (!(await fundAccess(c))) return authzDenied(c);
   return user;
+}
+
+async function fundingApp(spaceId: string, appId: string | undefined) {
+  const app = appId ? await getAppById(appId) : null;
+  if (app?.status !== "published" || app.spaceId !== spaceId) return undefined;
+  return { id: app.id, versionId: app.currentVersionId ?? undefined };
 }
 
 function rechargeProducts(products: BillingCatalogProduct[]) {
@@ -148,7 +159,7 @@ router.get("/activities", async (c) => {
   const items: SpaceWalletActivity[] = [];
   for (const item of await readLedgerTags(db, activities.items, view)) {
     const previous = items.at(-1);
-    if (previous && item.kind === "grant" && previous.kind === "grant" && item.sourceId?.startsWith("cohub:swt:") && previous.sourceId === item.sourceId) {
+    if (previous && item.kind === "grant" && previous.kind === "grant" && item.sourceId?.startsWith("cohub:swt:") && previous.sourceId === item.sourceId && previous.attribution?.id === item.attribution?.id) {
       previous.amountUsd += item.amountUsd;
       continue;
     }
@@ -187,7 +198,7 @@ router.post("/orders", async (c) => {
     returnUrl = url.toString();
   }
   const checkout = await spaceWalletBillingOperations.purchaseAddon({ userId, productKey, returnUrl,
-    walletCheckout: { id, actorUserId: user.uuid, spaceId },
+    walletCheckout: { id, actorUserId: user.uuid, spaceId, app: await fundingApp(spaceId, parsed.data.appId) },
   });
   return c.json({ checkout, orderId: id });
 });
@@ -216,7 +227,8 @@ router.post("/transfers", async (c) => {
   const parsed = transferSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ message: `Amount must be a whole number of USD between ${SPACE_WALLET_TRANSFER_MIN_USD} and ${SPACE_WALLET_TRANSFER_MAX_USD}`, code: "transfer_amount_invalid" }, 400);
   const space = c.get("walletSpace");
-  const profile = (await getProfilesByUuids([user.uuid])).get(user.uuid);
+  const [profiles, app] = await Promise.all([getProfilesByUuids([user.uuid]), fundingApp(space.id, parsed.data.appId)]);
+  const profile = profiles.get(user.uuid);
   try {
     return c.json(await spaceWalletTransfers.start({
       id: parsed.data.id,
@@ -225,6 +237,7 @@ router.post("/transfers", async (c) => {
       spaceName: space.name,
       userId: user.uuid,
       actorName: profile?.username ? `@${profile.username}` : profile?.displayName ?? "a contributor",
+      attribution: app && { kind: "app", ...app },
     }));
   } catch (error) {
     if (error instanceof SpaceWalletTransferError) return transferError(c, error);

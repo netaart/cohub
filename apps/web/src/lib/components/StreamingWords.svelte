@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onDestroy, untrack } from "svelte";
+import { prefersReducedMotion } from "svelte/motion";
 import { splitStreamingText } from "#lib/streaming-text.ts";
 
 type Props = {
@@ -17,8 +18,12 @@ let tailKey = $state(0);
 let frame = 0;
 
 function show() {
-	const next = splitStreamingText(previousText, text, active);
-	if (next.tailText && next.tailText !== tailText) tailKey += 1;
+	const next = splitStreamingText(
+		previousText,
+		text,
+		active && !prefersReducedMotion.current,
+	);
+	if (next.tailText) tailKey += 1;
 	stableText = next.stableText;
 	tailText = next.tailText;
 	previousText = text;

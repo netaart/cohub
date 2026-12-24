@@ -103,7 +103,7 @@ test("new sandboxes auto-page legacy API calls and forward explicit pagination",
   assert.equal(page.truncated, false);
 });
 
-test("checkpoint pagination reads uncapped trees and reuses the versioned full-tree cache", async () => {
+test("checkpoint pagination reads uncapped trees and pins pages to the checkpoint", async () => {
   const repo = join(root, "space", "repo");
   await populateDirectory(repo, 1001);
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -114,7 +114,6 @@ test("checkpoint pagination reads uncapped trees and reuses the versioned full-t
   const input = { spaceId: "space", checkpointId: checkpoint.id, visibility: "full" as const };
   const tree = await listCheckpointDirectory(input);
   assert.equal(tree.entries.length, 1001);
-  assert.ok([...cache.keys()].some((key) => key.startsWith("checkpoint-fs:tree:v2:")));
   const first = await listCheckpointDirectory({ ...input, pagination: { pagination: true, limit: 1000 } }) as SpaceFsTreePage;
   assert.equal(first.entries.length, 1000);
   assert.ok(first.nextCursor);

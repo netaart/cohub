@@ -21,6 +21,8 @@ import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
 import { assertRequiredConfig, config } from "../config.js";
 import { getRegisteredSystemJobs, getSystemJobHandler } from "../system/registry.js";
 import { SANDBOX_IDLE_REAPER_JOB } from "../system/jobs/sandbox-idle-reaper/types.js";
+import { SPACE_SUSPENSION_JOB } from "../system/space-suspensions.js";
+import { ASK_SYSTEM_JOBS } from "@cohub/protocol";
 import { startSystemReferralRewardRetryLoop } from "../system/referral-reward-retry.js";
 import { startWorkspaceUsage } from "../system/jobs/workspace-usage/index.js";
 import {
@@ -35,6 +37,7 @@ import {
 
 import { APP_RTC_LIVENESS_INTERVAL_MS, APP_RTC_SWEEP_JOB, APP_RTC_SWEEP_SCHEDULER_ID } from "@cohub/core/app-rtc";
 import { BYOK_REFRESH_INTERVAL_MS, BYOK_REFRESH_JOB, BYOK_REFRESH_SCHEDULER_ID } from "@cohub/core/byok";
+import { CONNECTIONS_RENEW_INTERVAL_MS, CONNECTIONS_RENEW_JOB, CONNECTIONS_RENEW_SCHEDULER_ID } from "@cohub/core/connections";
 
 import "../system/jobs/index.js";
 
@@ -108,6 +111,12 @@ const systemWorker = new Worker(COHUB_SYSTEM_QUEUE, processor, {
 });
 
 const systemQueue = new Queue(COHUB_SYSTEM_QUEUE, { connection });
+await systemQueue.upsertJobScheduler(SPACE_SUSPENSION_JOB, { every: 5_000 }, {
+  name: SPACE_SUSPENSION_JOB, data: {}, opts: { ...defaultJobRetention, removeOnComplete: true },
+});
+await systemQueue.upsertJobScheduler(ASK_SYSTEM_JOBS.sweep, { every: 30_000 }, {
+  name: ASK_SYSTEM_JOBS.sweep, data: {}, opts: { ...defaultJobRetention, removeOnComplete: true },
+});
 
 attachWorkerEventLogger(systemWorker, {
   serviceName: "SystemWorker",
@@ -212,6 +221,23 @@ try {
   logger.info("[SystemWorker] Ensured BYOK refresh schedule", { schedulerId: BYOK_REFRESH_SCHEDULER_ID });
 } catch (error) {
   logger.error("[SystemWorker] Failed to ensure BYOK refresh schedule", {
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+try {
+  await systemQueue.upsertJobScheduler(
+    CONNECTIONS_RENEW_SCHEDULER_ID,
+    { every: CONNECTIONS_RENEW_INTERVAL_MS },
+    {
+      name: CONNECTIONS_RENEW_JOB,
+      data: {},
+      opts: { attempts: 1, ...defaultJobRetention },
+    },
+  );
+  logger.info("[SystemWorker] Ensured connections renewal schedule", { schedulerId: CONNECTIONS_RENEW_SCHEDULER_ID });
+} catch (error) {
+  logger.error("[SystemWorker] Failed to ensure connections renewal schedule", {
     error: error instanceof Error ? error.message : String(error),
   });
 }

@@ -42,7 +42,7 @@ export type GatewayAttachmentPlanResponse = {
   files: { uploadId: string | null; entries: GatewayFileAttachmentPlan[] };
 };
 
-export type InboundMediaSource = "qq" | "discord" | "wechat" | "feishu";
+export type InboundMediaSource = "qq" | "discord" | "wechat" | "feishu" | "telegram" | "dingtalk" | "slack";
 
 export type InboundDownloadedImage = {
   id: string;

@@ -1,0 +1,38 @@
+[data-theme="riot"] {
+	& .status-glyph[data-tone="activity"][data-shape="dot"] > span:first-child {
+		clip-path: polygon(43% 0, 63% 28%, 100% 10%, 80% 51%, 100% 72%, 59% 75%, 38% 100%, 32% 68%, 0 70%, 23% 38%, 13% 10%);
+		scale: 1.55;
+		animation: none;
+	}
+	& .status-glyph[data-tone="activity"][data-shape="dots"] > span {
+		animation: none;
+		transform: skew(-18deg);
+	}
+	& .toast-surface.restore-feedback {
+		background: var(--riot-paper);
+		color: var(--riot-ink);
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		& :is(.primary-key, .secondary-key, .danger-key):not(:disabled, [aria-disabled="true"]) {
+			&::after { transition: transform var(--motion-touch) var(--ease-out); }
+			&:active::after { transform: translate(1px, 2px); }
+		}
+		& [data-copied] > svg { animation: riot-pull 160ms var(--ease-out); }
+		& .status-glyph[data-tone="activity"][data-shape="dot"][data-motion="active"] > span:first-child {
+			animation: riot-ignite 180ms var(--ease-out);
+		}
+		& .restore-feedback { animation: riot-rewind 240ms var(--ease-out); }
+	}
+}
+
+@keyframes riot-pull {
+	from { transform: translate(-4px, 3px) rotate(-15deg); opacity: 0.45; }
+}
+@keyframes riot-ignite {
+	from { transform: scale(1.55) rotate(-45deg); opacity: 0.5; }
+}
+@keyframes riot-rewind {
+	from { transform: translateX(12px) rotate(3deg); opacity: 0.55; }
+	65% { transform: translateX(-3px) rotate(-1deg); }
+}

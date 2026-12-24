@@ -35,9 +35,13 @@ const write = (message: unknown) => process.stdout.write(`${JSON.stringify(messa
 
 export async function serveHost(entry = packagePath("bin", "cohub.js")) {
   const emit: HostEmit = (name, payload) => write({ type: "event", name, ...(payload === undefined ? {} : { payload }) });
-  let environment: Promise<NodeJS.ProcessEnv> | null = null;
-  const env = () => (environment ??= loginShellEnv());
-  const about = async () => describeCli(await env(), currentIdentityKey());
+  let shell: Promise<NodeJS.ProcessEnv | null> | null = null;
+  const loginEnv = () => (shell ??= loginShellEnv());
+  const env = async () => (await loginEnv()) ?? process.env;
+  const about = async () => {
+    const login = await loginEnv();
+    return describeCli(login ?? process.env, currentIdentityKey(), login !== null);
+  };
   const runtime = new DeviceRuntimeHost(emit, {
     cli: entry,
     env,

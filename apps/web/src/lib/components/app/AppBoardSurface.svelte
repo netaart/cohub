@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { AppRuntimeShellContext, WorkContent } from "@neta-art/cohub";
+import type { AppContent, AppRuntimeShellContext } from "@neta-art/cohub";
 import type {
 	BoardDocument,
 	BoardLaunch,
@@ -35,7 +35,7 @@ const {
 	onNavigationOpen,
 	onReady,
 }: {
-	content: Extract<WorkContent, { kind: "board" }>;
+	content: Extract<AppContent, { kind: "board" }>;
 	appId: string;
 	playable?: boolean;
 	isMobile?: boolean;
@@ -62,7 +62,12 @@ let undoTimer: ReturnType<typeof setTimeout> | null = null;
 const current = $derived(loaded?.url === content.url ? loaded : null);
 const scope = $derived<BoardScope | null>(
 	current
-		? { kind: "app", appId, assetSource: current.board.assetSource }
+		? {
+				kind: "app",
+				appId,
+				assetSource: current.board.assetSource,
+				boardApps: current.board.boardApps,
+			}
 		: null,
 );
 

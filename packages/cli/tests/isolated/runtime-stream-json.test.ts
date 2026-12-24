@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ApprovalDecision, LocalHarness, RuntimeApproval, RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
+import type { ApprovalDecision, LocalHarness, RuntimeApproval, RuntimeAskSettled, RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
 import { resolveRuntimeThinkingLevel } from "@cohub/protocol";
 import { RuntimeArchiveStore } from "../../src/runtime/archive-store.js";
 import { RuntimeDiagnostics } from "../../src/runtime/diagnostics.js";
@@ -81,6 +81,14 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.deepEqual(second.event.message.content, [{ type: "text", text: "history retained plan tools:Read,Glob,Grep no-mcp" }]);
     await native.executor.archives.flush(new AbortController().signal);
 
+    const configDir = harness === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEBUDDY_CONFIG_DIR";
+    process.env[configDir] = join(root, "switched");
+    await native.executor.results.record(second.session, secondInput, null, [second.event]);
+    await native.executor.results.acknowledge(sessionId, secondInput.turnId);
+    const moved = await executeTurn(native.executor, turn(secondInput.turnId, { archive: second.event.archive }), () => {}, new AbortController().signal, null);
+    assert.equal(moved.event.resume, "restored");
+    process.env[configDir] = join(root, "config");
+
     // A cold Runtime restores the archive beside the original file, which stays untouched.
     const original = await readFile(second.session.path);
     assert(second.event.archive);
@@ -133,6 +141,27 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.deepEqual(await reply("approve:WebFetch"), [{ type: "text", text: "deny stdio null" }]);
     assert.deepEqual(await reply("approve:Bash", { access: "read_only" }), [{ type: "text", text: "deny null plan" }]);
     assert.deepEqual(cards.map((card) => [card.kind, card.command, card.reason, card.decisions]), Array(2).fill(["command", "make clean", "Clean the build", ["accept", "accept_for_session", "decline"]]));
+
+    // AskUserQuestion asks the person who sent the Turn; answers return keyed by question text, a dismissal as words the model reads.
+    const asked: Array<{ toolCallId: string; questions: unknown }> = [];
+    type Outcome = Pick<RuntimeAskSettled, "status" | "cancelReason" | "answers">;
+    const outcomes: Outcome[] = [
+      { status: "answered", cancelReason: null, answers: { q1: { type: "choice", choice: "2" }, q2: { type: "choices", choices: ["1", "2"], text: "both" } } },
+      { status: "cancelled", cancelReason: "dismissed", answers: null },
+    ];
+    cold.executor.asks.connect(async (event) => {
+      if (event.type !== "ask") return null;
+      asked.push({ toolCallId: event.toolCallId, questions: event.ask.questions });
+      const askId = randomUUID();
+      setTimeout(() => cold.executor.asks.settle({ askId, sessionId: event.sessionId, turnId: event.turnId, ...(outcomes.shift() as Outcome) }), 10);
+      return { ask: { id: askId, status: "pending", cancelReason: null, answers: null, expiresAt: new Date(Date.now() + 60_000).toISOString() } };
+    });
+    assert.deepEqual(await reply("approve:AskUserQuestion"), [{ type: "text", text: 'allow stdio null answers:{"Which format?":"Detailed","Which sections?":"Intro, Outro, both"}' }]);
+    assert.deepEqual(await reply("approve:AskUserQuestion"), [{ type: "text", text: "deny stdio null: The person dismissed the question without answering." }]);
+    assert.deepEqual(asked[0], { toolCallId: "toolu-AskUserQuestion", questions: {
+      q1: { type: "choice", instructions: "Which format?", criteria: { 1: "Summary", 2: "Detailed" }, details: { 1: "Brief", 2: "Full" } },
+      q2: { type: "choice", instructions: "Which sections?", criteria: { 1: "Intro", 2: "Outro" }, multiple: true },
+    } });
     assert.deepEqual(await reply("continue", { approvalMode: "full_access" }), [{ type: "text", text: "no history bypassPermissions" }]);
     assert.deepEqual(await reply("continue", { approvalMode: "inherit" }), [{ type: "text", text: "no history null" }]);
 
@@ -162,6 +191,15 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.equal(await spawned(), tunes ? 2 : 3, "a stopped Turn's process is not kept");
     await next({ model: "opus" });
     assert.equal(await spawned(), tunes ? 3 : 4);
+
+    cold.executor.approvals.connect(async (event) => {
+      if (event.type === "approval") cold.executor.approvals.decide({ sessionId: event.sessionId, turnId: event.turnId, approvalId: event.approval.id, decision: "accept_for_session" });
+    }, true);
+    assert.deepEqual((await next({ model: "opus", prompt: "approve:Bash" })).event.message.content, [{ type: "text", text: "allow stdio null remembered" }]);
+    await next({ model: "opus", prompt: "wait" });
+    assert.equal(await spawned(), 3, "a grant keeps the process");
+    assert.deepEqual((await next({ model: "opus", prompt: "approve:Bash" })).event.message.content, [{ type: "text", text: "allow stdio null allowed:Bash(make *)" }]);
+    assert.equal(await spawned(), 4);
     delete process.env.STREAM_JSON_FIXTURE_SPAWNS;
   } finally {
     for (const { native, diagnostics } of runtimes) { await native.close(AbortSignal.timeout(2_000)); await diagnostics.close(); }
@@ -234,7 +272,7 @@ test("a Claude Code process holding background work is kept, and its own reply i
     const launch = turn("background");
     const launched = await run(launch);
     assert.deepEqual(launched.event.message.content, [{ type: "text", text: "started" }]);
-    assert.equal(launched.event.message.usage?.cost?.total, 0.5);
+    assert.equal(launched.event.message.usage?.cost, undefined, "Cohub prices tokens on the server");
     const nativeSessionId = launched.session.nativeSessionId;
     const activity = native.executor.warm.activity("claude", nativeSessionId);
     assert.equal(activity?.holding, true, "the process holds its task past the Turn");
@@ -268,7 +306,6 @@ test("a Claude Code process holding background work is kept, and its own reply i
     const racing = turn("continue", relaunch.turnId);
     const raced = await run(racing);
     assert(!JSON.stringify(raced.event.message.content).includes("finished"), "the Cohub Turn answers only its own prompt");
-    assert.equal(raced.event.message.usage?.cost, undefined, "nor is it charged the reply before it");
     const rewoken = nativeTurnId(spaceId, "claude", nativeSessionId, `nb-${relaunch.turnId}`);
     await settled(rewoken);
     const after = await run(turn("continue", rewoken));
@@ -387,7 +424,7 @@ test("discovery checks the CLI, lists models with a default and skips unusable h
   }
 });
 
-test("Claude Code attributes token counts to calls and charges the turn once", async () => {
+test("Claude Code attributes token counts to calls", async () => {
   // Usage-bearing events from the Claude Code 2.1.281 edit capture in dartdavros/skaro.
   const trace = await readFile(new URL("../fixtures/claude-call-usage.jsonl", import.meta.url), "utf8");
   const usages = [];
@@ -399,7 +436,7 @@ test("Claude Code attributes token counts to calls and charges the turn once", a
   assert.deepEqual(usages, [
     { input: 2, cacheRead: 23421, cacheWrite: 6918, output: 93, totalTokens: 30434 },
     { input: 2, cacheRead: 30339, cacheWrite: 2129, output: 293, totalTokens: 32763 },
-    { input: 2, cacheRead: 32468, cacheWrite: 519, output: 133, totalTokens: 33122, contextTokens: 32989, cost: { total: 0.1041776 } },
+    { input: 2, cacheRead: 32468, cacheWrite: 519, output: 133, totalTokens: 33122, contextTokens: 32989 },
   ]);
 });
 

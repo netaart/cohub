@@ -58,6 +58,14 @@ const {
 		}
 	}
 
+	:global(html[data-short-viewport]) .column-header {
+		height: 2.125rem;
+	}
+
+	:global(html[data-ultra-short-viewport]) .column-header {
+		height: 2rem;
+	}
+
 	.column-header--bordered {
 		border-bottom: 1px solid var(--border-subtle);
 	}

@@ -13,7 +13,7 @@ drill down from a row through its Session and hour.
 | `bucket_start_at` | UTC hour |
 | `user_id` | Who was billed (the actor); empty when unknown |
 | `space_id`, `session_id` | Where it ran; the zero UUID without a Session |
-| `operation` | `agent_turn`, `compaction`, `image_to_text`, `session_title`, `completion`, `decision`, `generation`, `speech`; `unknown` only for history that could not be rebuilt |
+| `operation` | `agent_turn`, `compaction`, `image_to_text`, `session_title`, `completion`, `decision`, `generation`, `speech`, `voice_call`; `unknown` only for history that could not be rebuilt |
 | `model_category` | The model's declared category at call time: `llm`, `image`, `video`, `audio`, `3d`, `uncategorized` |
 | `harness`, `credential`, `provider`, `host`, `model` | How it ran; `harness` is set for Agent Turns only, `provider` is the adapter type for generations |
 | `attribution_kind`, `attribution_id`, `attribution_version_id` | See below; `none` with empty id for direct use |
@@ -29,11 +29,17 @@ follows from the category and operation and keeps its existing values, which pri
 
 In a `models.json` model entry with `api: "anthropic-messages"`, `cacheRetention` accepts `"none"`, `"short"` (5 minutes), `"long"` (1 hour), or `{ "longFromTokens": 100000 }`. Use `200000` for a 200k threshold. Omit the field to keep Pi's default (`PI_CACHE_RETENTION=long` selects long; otherwise short). An explicit request option, including `none` during compaction, takes precedence. Platform model policies belong to the platform catalog.
 
-The threshold is inclusive and applies only to requests with a session ID. Pi estimates the normalized request (including prompt and tools), using applicable historical usage plus new messages when available. A one-off completion stays short under a threshold policy. Configure `compat.supportsLongCacheRetention: false` for providers without 1h support. No additional token-count API request is made.
+The threshold is inclusive and applies only to requests with a session ID. Pi estimates the normalized request (including prompt and tools), using applicable historical usage plus new messages when available. Requests without a session ID stay short under a threshold policy. Raw completions have a cache session ID even without an explicit `promptCacheKey`. Configure `compat.supportsLongCacheRetention: false` for providers without 1h support. No additional token-count API request is made.
 
 Pi places the breakpoints on the system prompt, the last eligible tool, and the end of the eligible conversation. Text-only user messages keep their block representation when the conversation advances. A changed tool list, system text (including a new calendar date), compacted history or removed historical image can invalidate the following prefix. Changing TTL also changes the cache parameters; the transition can require a new write. A stable request cannot guarantee that a proxy selects the same upstream account.
 
 Official cost uses the upstream token split. For `W` total written tokens, `L` reported `cache_creation.ephemeral_1h_input_tokens`, input price `I` and configured short-write price `S` (USD per million), write cost is `((W - L) × S + L × 2 × I) / 1,000,000`. Cache reads are priced separately. Pi treats an absent 1h count as zero: a proxy must forward the TTL split for the estimate to match its bill. Apply the formula per model and effective tariff, then sum. Under standard Anthropic pricing the premium on **remaining** writes is 60% of their 5m cost; net savings are avoided rewrites minus that premium and any transition cost.
+
+## Cost and charges
+
+`cost_*_usd` is what the call costs at official prices; `charged_*_usd` is what Cohub took from a
+balance. They differ for discounted, free and `user`-credential calls. Local Harness usage is never
+charged; its cost is an estimate at platform prices (see [model credentials](model-credentials.md)).
 
 ## Attribution
 
@@ -45,7 +51,8 @@ Official cost uses the upstream token split. For `W` total written tokens, `L` r
 | `hook` | `<spaceId>:<path>` of the hook file | Hook prompts and `run:` commands |
 | `channel` | Space channel id | Channel messages |
 
-Attribution is derived on the server from verified identity only, never from request headers.
+Attribution is derived on the server from verified identity only, never from request headers. Space wallet
+funding reuses the ledger tag for an App the client declares; see [funding source](space-wallet.md#funding-source).
 It is stored on the Turn (`meta.attribution`), generation task data and run-command task data, and
 rides in a dedicated execution-grant claim, so everything a Turn or command does — `cohub
 generate`, prompts to other Sessions, background commands, completions, decisions — inherits it.
@@ -53,9 +60,11 @@ Replies inherit the caller Turn's. The nearest subject wins: a context that star
 schedule, hook or channel) replaces what its caller carried. The claim never grants permissions.
 
 Billing has no metadata on usage, so charges tag the ledger `reason` as
-`actor_user_id=…; attribution=<kind>:<id>[@<version>]; ` (URI-encoded, within 1,024 characters).
-The API strips the tags from activity descriptions and returns `actorUserId` and a named
-`attribution` per row. Reasons are not part of billing idempotency, so retries are unaffected.
+`actor_user_id=…; attribution=<kind>:<id>[@<version>]; ` (URI-encoded). Billing rejects reasons over
+1,024 characters, so an attribution that does not fit is left out of the ledger row; usage stats keep it.
+`packages/core/src/model-usage/reason.ts` reads everything a money charge's reason carries, so a
+change to the wording at a charge's call site must be matched there. The API strips the tags from activity descriptions and returns
+`actorUserId`, a named `attribution`, `model`, `pricing` and `counterparty` per row. Reasons are not part of billing idempotency, so retries are unaffected.
 
 ## Where it shows
 
@@ -90,3 +99,39 @@ twice. A Session's hour is rebuilt from its messages, per legacy row — gaining
 attribution (including App, schedule and hook context recorded on old Turns) — only when that
 reproduces the legacy totals exactly and the live writer has not counted that Session-hour; otherwise its legacy rows are copied
 as `unknown`. Generation history is copied with its category. Nothing is inferred.
+
+### Turn generations
+
+A generation a Turn starts (`cohub generate`, a tool, read-aloud) is recorded on that Turn when it settles, in
+`meta.metrics.generations` keyed by task: model, category, status, official cost and when it was requested
+and finished. Turn and Chat stats count each task once, from its Turn when one counts it and from the task
+otherwise. Tasks that settled before this was recorded show in Chat totals but not under their reply; after
+the rollout, run:
+
+```bash
+pnpm --filter @cohub/api exec tsx scripts/backfill-turn-generations.ts            # dry run
+pnpm --filter @cohub/api exec tsx scripts/backfill-turn-generations.ts --write
+```
+
+It also links tasks a terminal Pi or shared Codex started, whose Turn only reached the request source.
+A rerun finds nothing to change, and Chat stats re-derive the affected Turns on their next refresh.
+
+### Local Harness cost
+
+Local Harness messages recorded before the server priced them carry what the harness reported, which
+could repeat a whole Session's cost on every resumed Turn. After the server that prices them is live, run:
+
+```bash
+pnpm --filter @cohub/api exec tsx scripts/reprice-local-usage.ts            # dry run
+pnpm --filter @cohub/api exec tsx scripts/reprice-local-usage.ts --write    # [--from ISO] [--to ISO]
+```
+
+The dry run lists each model with its message count, how many the platform catalog cannot price
+(they keep tokens only), and their cost before and after; check it before writing.
+Each settled Turn is repriced in one transaction: its messages, request receipts, Turn usage, and the
+cost its counted messages added to hourly rows. Tokens, counts and charges never change. Expanded
+intermediate steps keep the usage they were stored with. The Turn's stats are cleared with it and
+Chat stats re-derived afterwards, so a run stopped before refreshing a Chat heals on the next one (a
+fork refreshes its inherited stats when next viewed). A rerun finds nothing to change. A Turn whose usage is still being counted
+is skipped until the next run, and cost whose hourly row no longer exists (history copied as
+`unknown`) is reported rather than guessed.

@@ -16,6 +16,7 @@ export type SpaceListRow = {
   description: string | null;
   created_at: Date | string;
   updated_at: Date | string;
+  suspended_at: Date | string | null;
   last_activity_at: Date | string | null;
   avatar_url: string | null;
   owner_display_name: string | null;
@@ -44,6 +45,10 @@ const hasUserLabel = (userUuid: string, systemKey: string, spaceId: SQL) => sql`
   where l.scope_type = 'user' and l.scope_id = ${userUuid} and l.system_key = ${systemKey}
 )`;
 
+export const spaceViewerFlagsSql = (userUuid: string, spaceId: SQL) => sql`
+  ${hasUserLabel(userUuid, PINNED, spaceId)} AS "isPinned",
+  ${hasUserLabel(userUuid, ARCHIVED, spaceId)} AS "isArchived"`;
+
 export function parseSpaceVisits(ids: string[], ats: string[], fallbackAt?: Date): SpaceVisit[] {
   const latest = new Map<string, number>();
   ids.forEach((raw, index) => {
@@ -58,6 +63,14 @@ export function parseSpaceVisits(ids: string[], ats: string[], fallbackAt?: Date
     .map(([spaceId, at]) => ({ spaceId, at: new Date(at) }));
 }
 
+// Matches v2_idx_space_sessions_shared_participant_user_uuids; nulls last keeps the planner off a backward scan.
+export function sharedSessionActivity(userUuid: string) {
+  return sql`select space_id, last_message_at from v2.space_sessions
+    where (meta -> 'participants' -> 'userUuids') ? ${userUuid} and last_message_at is not null
+      and (((meta -> 'participants' -> 'userUuids') -> 1) is not null or ((meta -> 'participants' -> 'userUuids') ->> 0) <> coalesce(user_uuid, ''))
+    order by last_message_at desc nulls last limit ${RECENT_SESSION_WINDOW}`;
+}
+
 function recentPage(userUuid: string, visits: SpaceVisit[], limit: number) {
   const visitRows = visits.length
     ? sql`union all select * from (values ${sql.join(visits.map((visit) => sql`(${visit.spaceId}::uuid, ${visit.at.toISOString()}::timestamptz)`), sql`, `)}) visit(space_id, at)`
@@ -68,12 +81,7 @@ function recentPage(userUuid: string, visits: SpaceVisit[], limit: number) {
         where user_uuid = ${userUuid} and last_message_at is not null
         order by last_message_at desc nulls last, id desc limit ${RECENT_SESSION_WINDOW})
       union all
-      (select space_id, last_message_at from v2.space_sessions
-        where (meta -> 'participants' -> 'userUuids') ? ${userUuid} and last_message_at is not null
-          -- Shared sessions only: the creator's own are the segment above. Matches v2_idx_space_sessions_shared_participant_user_uuids;
-          -- nulls last keeps the planner off a backward last_message_at scan.
-          and (((meta -> 'participants' -> 'userUuids') -> 1) is not null or ((meta -> 'participants' -> 'userUuids') ->> 0) <> coalesce(user_uuid, ''))
-        order by last_message_at desc nulls last limit ${RECENT_SESSION_WINDOW})
+      (${sharedSessionActivity(userUuid)})
       union all
       (select space_id, created_at from v2.space_members
         where user_id = ${userUuid}
@@ -121,7 +129,7 @@ function membershipPage(input: {
       ${filter === "mine" ? sql`and s.user_uuid = ${userUuid}` : sql``}
       ${exactName ? sql`and s.name = ${exactName}` : sql``}
       ${query
-        ? sql`and (s.name ilike ${pattern} or s.description ilike ${pattern} or s.slug ilike ${pattern} or o.display_name ilike ${pattern} or o.username ilike ${pattern})`
+        ? sql`and (s.name ilike ${pattern} or (s.suspended_at is null and s.description ilike ${pattern}) or s.slug ilike ${pattern} or o.display_name ilike ${pattern} or o.username ilike ${pattern})`
         : sql``}
       ${cursor ? sql`and (sm.created_at, sm.space_id) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : sql``}
     order by sm.created_at desc nulls last, sm.space_id desc nulls last
@@ -132,10 +140,10 @@ function membershipPage(input: {
 function hydrateQuery(userUuid: string, page: SQL) {
   return sql`
     with page as (${page})
-    select s.id, s.user_uuid, s.name, s.slug,
-      nullif(left(regexp_replace(coalesce(s.description, ''), '\\s+', ' ', 'g'), 220), '') description,
+    select s.id, s.user_uuid, s.name, s.slug, s.suspended_at,
+      case when s.suspended_at is null then nullif(left(regexp_replace(coalesce(s.description, ''), '\\s+', ' ', 'g'), 220), '') end description,
       s.created_at, s.updated_at, s.last_activity_at,
-      nullif(trim(coalesce(s.meta #>> '{publicProfile,avatarUrl}', '')), '') avatar_url,
+      case when s.suspended_at is null then nullif(trim(coalesce(s.meta #>> '{publicProfile,avatarUrl}', '')), '') end avatar_url,
       up.display_name owner_display_name, up.username owner_username, up.avatar_url owner_avatar_url,
       ${hasUserLabel(userUuid, PINNED, sql`s.id`)} is_pinned,
       ${hasUserLabel(userUuid, ARCHIVED, sql`s.id`)} is_archived,

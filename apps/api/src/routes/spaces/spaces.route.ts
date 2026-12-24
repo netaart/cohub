@@ -1,7 +1,7 @@
 import { DEFAULT_SANDBOX_SPEC_ID, getSandboxSpecRank } from "@cohub/sandbox-controller";
 import { createLogger } from "@cohub/infra/logging";
 import { Hono, type Context } from "hono";
-import { getDefaultSpaceModsForEnv } from "@cohub/protocol";
+import { CONNECTION_ERROR_CODES, getDefaultSpaceModsForEnv } from "@cohub/protocol";
 import {
   HOME_SPACE_SLUG,
   parseSpaceSlug,
@@ -9,10 +9,12 @@ import {
 } from "@cohub/protocol/public-identifiers";
 import { db } from "../../db/index.js";
 import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "../../db/postgres-error.js";
-import { spaces, spaceChannels, spaceSandboxes, userChannels, checkpoints } from "@cohub/db";
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { spaces, spaceSandboxes, checkpoints } from "@cohub/db";
+import { eq, and, inArray, isNull, sql } from "drizzle-orm";
+import { spaceSuspended } from "../../space-suspension.js";
 import { isSpaceLikeStickerUrl } from "../../public-asset-storage.js";
-import { useAuth, getOptionalAuth, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
+import { mayUseConnections } from "../../lib/connection-authority.js";
+import { useAuth, getExecutionPrincipal, getOptionalAuth, getPrincipal, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
 import { getAllowedSandboxSpecId } from "../../space-sandbox-preferences.js";
 import { config } from "../../config.js";
 import {
@@ -20,15 +22,18 @@ import {
   provisionCreatedSpace,
   type ProvisionCreatedSpaceResult,
   type SpaceBootstrapSource,
+  type SpaceChannelBindingInsert,
 } from "../../space-create.js";
 import { normalizeSpaceBootstrapSource } from "../../space-bootstrap-source.js";
-import { normalizeSpaceEnv } from "../../space-sessions.js";
-import { syncSpaceChannelConfigCache, bindSpaceChannelsToGateway } from "../../channels.js";
+import { normalizeSpaceEnv } from "@cohub/core/space-env";
+import { parseChannelActions, parseChannelScope, SpaceChannelError, channelsChanged, type SpaceChannelRow } from "../../space-channels.js";
 import { asAccountIdentity, hasPermission } from "../../permissions.js";
 import { LogtoUserRequiredError } from "../../user-profiles.js";
 import { publicSpacePath, recordSpaceSlugChange, redirectTarget, resolvePublicSpace } from "../../slug-history.js";
 import type { AuthUser } from "../../lib/middleware.js";
 import { dispatchSpaceListChanged } from "../../space-list-events.js";
+import { servableRoot } from "../../machine-settings.js";
+import { controlMachine, findMachine, machineAudience, MachineRequestError, publishMachinesChanged } from "../../machines.js";
 import { decodeSpaceListCursor, isSpaceListFilter, listLegacySpaces, listMemberSpaces, listRecentSpaces, parseSpaceVisits, type SpaceListRow } from "../../space-list.js";
 import { prepareSpaceModInserts, spaceModErrorResponse, type CreateSpaceModInput } from "../../space-mods.js";
 import { parseChannelConfigPatch } from "../../lib/channel-model-config.js";
@@ -76,11 +81,11 @@ async function findOwnedHomeSpace(userUuid: string): Promise<SpaceRow | null> {
 
 async function findLandingSpace(userUuid: string): Promise<SpaceRow | null> {
   const home = await findOwnedHomeSpace(userUuid);
-  if (home) return home;
+  if (home && !home.suspendedAt) return home;
   const [recent] = await db
     .select()
     .from(spaces)
-    .where(eq(spaces.userUuid, userUuid))
+    .where(and(eq(spaces.userUuid, userUuid), isNull(spaces.suspendedAt)))
     .orderBy(sql`${spaces.lastActivityAt} desc nulls last`, sql`${spaces.createdAt} desc nulls last`)
     .limit(1);
   return recent ?? null;
@@ -223,6 +228,7 @@ async function ensureHomeSpace(
     if (error instanceof LogtoUserRequiredError) return c.json({ message: error.message }, 403);
     throw error;
   }
+  if (ensured?.space.suspendedAt) return spaceSuspended(c);
   return ensured ?? c.json({
     code: "home_space_name_taken",
     message: `Another Space is named ${HOME_SPACE_NAME}. Set its slug to ${HOME_SPACE_SLUG} to make it your Home Space.`,
@@ -239,7 +245,8 @@ async function toSpaceListItems(rows: SpaceListRow[], viewerUuid: string, option
     lastActivityAt: row.last_activity_at ? new Date(row.last_activity_at).toISOString() : null,
     publicProfile: { avatarUrl: normalizePublicAvatarUrl(row.avatar_url) },
     ownerProfile: { userUuid: row.user_uuid, username: row.owner_username, displayName: row.owner_display_name, avatarUrl: normalizePublicAvatarUrl(row.owner_avatar_url) },
-    sandboxStatus: sandboxBySpace.get(row.id) ?? null, isPinned: row.is_pinned, isArchived: row.is_archived,
+    suspendedAt: row.suspended_at,
+    sandboxStatus: row.suspended_at ? null : sandboxBySpace.get(row.id) ?? null, isPinned: row.is_pinned, isArchived: row.is_archived,
     relation: row.user_uuid === viewerUuid ? "owner" : "member",
     joinedAt: new Date(row.joined_at).toISOString(),
     ...(options.personalActivity ? { personalActivityAt: new Date(row.sort_at).toISOString() } : {}),
@@ -308,8 +315,8 @@ router.post("/", async (c) => {
       cwd?: string;
       protocol?: "pi" | "acp" | "internal";
       meta?: Record<string, unknown>;
-      extraEnv?: Array<{ name: string; value: string }>;
-      channelBindings?: Array<{ channelId: string; config?: Record<string, unknown> | null }>;
+      extraEnv?: Array<{ name: string; value: string; secret?: boolean }>;
+      channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null; actions?: string[] }>;
       mods?: CreateSpaceModInput[];
       bootstrapSource?:
         | { type: "blank" }
@@ -325,8 +332,8 @@ router.post("/", async (c) => {
     cwd?: string;
     protocol?: "pi" | "acp" | "internal";
     meta?: Record<string, unknown>;
-    extraEnv?: Array<{ name: string; value: string }>;
-    channelBindings?: Array<{ channelId: string; config?: Record<string, unknown> | null }>;
+    extraEnv?: Array<{ name: string; value: string; secret?: boolean }>;
+    channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null; actions?: string[] }>;
     mods?: CreateSpaceModInput[];
     bootstrapSource?:
       | { type: "blank" }
@@ -334,6 +341,7 @@ router.post("/", async (c) => {
       | { type: "checkpoint"; checkpointId?: string };
     gitHubToken?: string;
     config?: SpaceConfigInput;
+    machine?: { name?: unknown; root?: unknown };
   };
 
   const name = body.name?.trim();
@@ -352,6 +360,9 @@ router.post("/", async (c) => {
     .limit(1);
   if (existingSpace.length > 0) return c.json({ message: "space already exists" }, 409);
 
+  if (Array.isArray(body.extraEnv) && body.extraEnv.some((item) => item?.secret !== undefined && typeof item.secret !== "boolean")) {
+    return c.json({ message: "secret must be a boolean" }, 400);
+  }
   const normalizedExtraEnv = normalizeSpaceEnv(body.extraEnv);
   const envValidationError = validateSpaceEnvForResponse(normalizedExtraEnv);
   if (envValidationError) return c.json(envValidationError, 400);
@@ -368,34 +379,25 @@ router.post("/", async (c) => {
     return createSandboxSpecRequiredResponse(c, requestedSpec);
   }
 
-  let normalizedChannelBindings: Array<{ channelId: string; config: ReturnType<typeof parseChannelConfigPatch> }> = [];
+  let channelBindings: SpaceChannelBindingInsert[] = [];
   try {
-    normalizedChannelBindings = Array.isArray(body.channelBindings)
+    channelBindings = Array.isArray(body.channelBindings)
       ? body.channelBindings
-          .filter((binding) => binding?.channelId && requireValidId(binding.channelId))
-          .map((binding) => ({ channelId: binding.channelId, config: parseChannelConfigPatch(binding.config ?? null) }))
+          .filter((binding) => binding?.connectionId && requireValidId(binding.connectionId))
+          .map((binding) => ({
+            connectionId: binding.connectionId,
+            config: parseChannelConfigPatch(binding.config ?? null),
+            scope: parseChannelScope(binding.scope),
+            ...(binding.actions !== undefined ? { actions: parseChannelActions(binding.actions) } : {}),
+          }))
       : [];
   } catch (error) {
     return c.json({ message: error instanceof Error ? error.message : "invalid channel config" }, 400);
   }
 
-  if (normalizedChannelBindings.length > 0) {
-    const ids = normalizedChannelBindings.map((binding) => binding.channelId);
-    const channels = await db
-      .select({ id: userChannels.id })
-      .from(userChannels)
-      .where(and(eq(userChannels.userUuid, user.uuid), inArray(userChannels.id, ids)));
-    if (channels.length !== ids.length) return c.json({ message: "one or more channels are invalid" }, 400);
-  }
-
-  const occupiedChannels = normalizedChannelBindings.length
-    ? await db
-        .select({ channelId: spaceChannels.channelId })
-        .from(spaceChannels)
-        .where(inArray(spaceChannels.channelId, normalizedChannelBindings.map((binding) => binding.channelId)))
-    : [];
-  if (occupiedChannels.length > 0) {
-    return c.json({ message: "channel binding already exists for this channel" }, 409);
+  const execution = getExecutionPrincipal(c);
+  if (channelBindings.length > 0 && execution && !mayUseConnections(execution)) {
+    return c.json({ message: "This credential cannot manage channels", code: CONNECTION_ERROR_CODES.accessDenied }, 403);
   }
 
   let normalizedBootstrapSource: SpaceBootstrapSource;
@@ -432,8 +434,26 @@ router.post("/", async (c) => {
   const sandboxProvider = normalizedConfig.sandbox?.provider ?? "cloud";
   const sandboxAutoDestroy = normalizedConfig.sandbox?.autoDestroy ?? DEFAULT_SPACE_SANDBOX_AUTO_DESTROY;
 
+  let machineBinding: { machine: Awaited<ReturnType<typeof findMachine>>["machine"]; owned: boolean; name: string; root: string } | undefined;
+  if (body.machine !== undefined) {
+    // Managing machines is the user's own act, like sharing; an agent acting for them may not bind folders.
+    if (getPrincipal(c)?.type !== "user") return c.json({ message: "This credential cannot serve Spaces from a machine" }, 403);
+    if (sandboxProvider !== "local") return c.json({ message: "Only a local Space can be served from a machine" }, 400);
+    if (normalizedBootstrapSource.type !== "blank") return c.json({ message: "A Space served from a machine starts from its folder" }, 400);
+    const machineName = typeof body.machine?.name === "string" ? body.machine.name.trim() : "";
+    if (!machineName) return c.json({ message: "machine.name is required" }, 400);
+    try {
+      const { machine, owned } = await findMachine(user.uuid, machineName);
+      const root = await servableRoot(user.uuid, machineName, body.machine?.root);
+      machineBinding = { machine, owned, name: machineName, root };
+    } catch (error) {
+      if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+      throw error;
+    }
+  }
+
   let space: typeof spaces.$inferSelect | undefined;
-  let insertedChannels: Array<typeof spaceChannels.$inferSelect> = [];
+  let insertedChannels: SpaceChannelRow[] = [];
   try {
     const result = await createOwnedSpace({
       user,
@@ -450,10 +470,8 @@ router.post("/", async (c) => {
       extraEnv: normalizedExtraEnv,
       mods: preparedModValues,
       meta: applyRequestSourceToMeta(c, body.meta ?? {}) ?? {},
-      channelBindings: normalizedChannelBindings.map((binding) => ({
-        channelId: binding.channelId,
-        config: (binding.config as Record<string, unknown> | null) ?? null,
-      })),
+      channelBindings,
+      ...(machineBinding ? { machine: machineBinding } : {}),
     });
     space = result.space;
     insertedChannels = result.insertedChannels;
@@ -463,8 +481,11 @@ router.post("/", async (c) => {
     }
     const constraint = uniqueViolationConstraint(error);
     if (constraint?.includes("user_slug")) return c.json({ message: "space slug already exists" }, 409);
+    if (constraint?.includes("machine_root") && machineBinding) return c.json({ message: `Another Space is already served from ${machineBinding.root} on ${machineBinding.name}` }, 409);
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     const modResponse = spaceModErrorResponse(error);
     if (modResponse) return c.json({ message: modResponse.message }, modResponse.status);
+    if (error instanceof SpaceChannelError) return c.json(error.body, error.status);
     if (error instanceof Error && error.message === "model not found") return c.json({ message: "model not found" }, 400);
     throw error;
   }
@@ -472,18 +493,7 @@ router.post("/", async (c) => {
   if (!space) return c.json({ message: "failed to create space" }, 500);
   await dispatchSpaceListChanged(space.id);
 
-  if (insertedChannels.length > 0) {
-    await Promise.all(
-      insertedChannels.map((channel) =>
-        syncSpaceChannelConfigCache({
-          spaceChannelId: channel.id,
-          config: (channel.config as Record<string, unknown> | null) ?? null,
-        }),
-      ),
-    );
-    // Push channel config to gateway so it starts long-polling
-    void bindSpaceChannelsToGateway(space.id).catch((error) => logger.error("[SpaceChannels] failed to bind channels after space creation", { spaceId: space.id, error }));
-  }
+  channelsChanged([space.id], insertedChannels.map((channel) => channel.connectionId));
 
   let provisioned: ProvisionCreatedSpaceResult;
   try {
@@ -498,6 +508,7 @@ router.post("/", async (c) => {
       },
       gitToken,
       onBootstrapFailure: "throw",
+      machineBound: Boolean(machineBinding),
     });
   } catch (error) {
     const message =
@@ -509,8 +520,15 @@ router.post("/", async (c) => {
     return c.json({ message, space: { id: space.id, name: space.name } }, 500);
   }
 
-  if (!provisioned.taskRunId) {
+  if (!provisioned.taskRunId && !machineBinding) {
     return c.json({ message: "failed to create bootstrap job", space: { id: space.id, name: space.name } }, 500);
+  }
+
+  if (machineBinding) {
+    await Promise.all([
+      controlMachine(machineBinding.machine.id, "sync"),
+      publishMachinesChanged(await machineAudience(machineBinding.machine.id, machineBinding.machine.userId)),
+    ]);
   }
 
   return c.json({
@@ -546,6 +564,7 @@ router.get("/by-slug/:username/:slug", async (c) => {
   const resolved = await resolvePublicSpace(username, slug);
   if (!resolved) return c.json({ message: "space not found" }, 404);
   const { space } = resolved;
+  if (space.suspendedAt) return spaceSuspended(c, space.id);
   const redirect = resolved.redirected
     ? { redirectTo: redirectTarget(c.req.url, publicSpacePath(resolved.owner.username, space.slug)) }
     : {};
@@ -575,6 +594,7 @@ meSpacesRouter.get("/spaces/by-slug/:slug", async (c) => {
     .where(and(eq(spaces.userUuid, identity.uuid), eq(spaces.slug, slug)))
     .limit(1);
   if (!space) return c.json({ message: "space not found" }, 404);
+  if (space.suspendedAt) return spaceSuspended(c);
   return c.json(await buildSpaceResponse(c, space, user));
 });
 
@@ -586,6 +606,7 @@ meSpacesRouter.post("/spaces/home", async (c) => {
   if (!identity) return authzDenied(c);
 
   const home = await findOwnedHomeSpace(identity.uuid);
+  if (home?.suspendedAt) return spaceSuspended(c);
   if (home) return c.json(await buildSpaceResponse(c, home, user));
 
   const body = await c.req.json<{ appId?: unknown }>().catch(() => null);
@@ -663,6 +684,7 @@ router.patch("/:id", async (c) => {
   } catch (error) {
     const constraint = uniqueViolationConstraint(error);
     if (constraint?.includes("user_slug")) return c.json({ message: "space slug already exists" }, 409);
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     throw error;
   }
 });

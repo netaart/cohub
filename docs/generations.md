@@ -7,7 +7,10 @@ Cohub generations provide a small task-based multimodal generation API. Model de
 ```http
 GET  /api/models?modelType=multimodal
 POST /api/generations
+POST /api/generations/estimate
 ```
+
+The model list needs no token; without one it returns the platform declarations that are not hidden.
 
 `POST /api/generations` accepts:
 
@@ -55,6 +58,19 @@ type GenerationTaskResult = {
 `requestId` and `cost` are observed provider fields captured via `generateResult()`. Older completed tasks may omit them.
 
 `meta` is model-owned input and is validated against the model declaration. Cohub request provenance and task context are stored separately and are never forwarded to generation providers.
+
+### Estimates
+
+`POST /api/generations/estimate` takes the same `spaceId`, `model`, `content`, `parameters`, `meta`, and `count` as a submission and prices it without drawing quota, holding balance, or using a confirmation:
+
+```ts
+type EstimateGenerationResponse = {
+  amountUsd: number | null;     // every run, after the caller's discounts and remaining quota
+  listAmountUsd: number | null; // the same runs at list price
+};
+```
+
+The per-run price comes from `estimateCost` of `@neta-art/generation`, the gateway's public price that settlement later reports as `cost`. Pricing reads the request's shape, not its media, so media blocks may omit `source` before upload, inline data is never forwarded, and a missing prompt is filled in. Both amounts are null when the model has no estimate or the gateway does not answer within 3 seconds. The web composer shows the amount on the generation trigger and settings panel, `client.generations.estimate()` returns it, and `cohub generate --estimate` prints it.
 
 ## Billing
 
@@ -173,17 +189,22 @@ task is enqueued. A hold is a submission-time defense, not a charge: the task is
 still charged once after success through the regular path, so the actual cost
 is what the user pays. Only models listed in the platform config are affected.
 
+The reserve is the request's [estimate](#estimates) at the payer's discount, so a
+long or high-resolution video holds what it will cost. `reserveUsd` is the
+fallback when the estimate is unavailable (no estimate method, gateway error, or
+timeout), so set it to the model's worst case; `[GenerationReserve] reserve priced`
+logs which one each submission used.
+Generation hooks receive the same amount as `quoteUsd`.
+
 Config path: `<platformConfigRoot>/platform/.cohub/billing/generation-reserves.yaml`
 
 ```yaml
 schema: cohub.generation.billing.v1
 models:
   seedance-2-0:
-    reserveUsd: 5.70   # $0.38/s × 15s
-  seedance-2-0-fast:
-    reserveUsd: 1.95   # $0.13/s × 15s
-  seedance-2-5:
-    reserveUsd: 17.10  # $0.57/s × 30s
+    reserveUsd: 5.70   # fallback: $0.38/s × 15s, the worst case
+  inworld-voice-clone:
+    reserveUsd: 0.10   # no estimate method, so this is always the reserve
 ```
 
 See [`docs/examples/generation-billing-reserves.yaml`](./examples/generation-billing-reserves.yaml).

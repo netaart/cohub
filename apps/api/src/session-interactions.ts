@@ -1,5 +1,6 @@
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { HarnessKind } from "@cohub/protocol/runtime";
+import type { ChannelMessageContext } from "@cohub/protocol";
 import type { GatewayInboundEvent } from "@cohub/protocol/gateway";
 import { getOrCreateRequestId } from "@cohub/infra/tracing";
 import { createProviderMessageRef } from "./channels.js";
@@ -15,6 +16,7 @@ export type SessionInteractionInboundRef = {
   externalAuthorName?: string | null;
   meta?: Record<string, unknown> | null;
   providerEvent?: unknown;
+  channel?: ChannelMessageContext | null;
 };
 
 export type ResolvedInboundInteraction = {
@@ -49,6 +51,7 @@ export const executeSessionInteraction = async (input: ResolvedInboundInteractio
         externalConversationId: input.inboundRef.externalConversationId,
         externalMessageId: input.inboundRef.externalMessageId,
         providerContext: input.inboundRef.meta ?? null,
+        channel: input.inboundRef.channel ?? null,
       }
     : null;
 

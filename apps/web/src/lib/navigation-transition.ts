@@ -8,6 +8,8 @@ import { isSpaceIdSegment } from "./library-routes.ts";
  */
 export type MobileSessionNavTransition = "session-forward" | "session-back";
 
+let activeNavigation: object | null = null;
+
 const NAV_TRANSITION_ATTR = "data-nav-transition";
 
 type ViewTransitionDocument = Document & {
@@ -103,22 +105,29 @@ export function beginMobileSessionViewTransition(
 ): Promise<void> | void {
 	if (typeof document === "undefined") return;
 	const doc = document as ViewTransitionDocument;
-	if (!doc.startViewTransition) return;
+	if (!doc.startViewTransition || document.hidden) return;
 
 	const root = document.documentElement;
+	const token = {};
+	activeNavigation = token;
 	root.setAttribute(NAV_TRANSITION_ATTR, kind);
 
 	return new Promise<void>((resolve) => {
-		const transition = doc.startViewTransition(async () => {
+		function finish() {
 			resolve();
-			await navigation.complete;
-		});
-		void transition.finished
-			.finally(() => {
-				if (root.getAttribute(NAV_TRANSITION_ATTR) === kind) {
-					root.removeAttribute(NAV_TRANSITION_ATTR);
-				}
-			})
-			.catch(() => undefined);
+			if (activeNavigation !== token) return;
+			activeNavigation = null;
+			root.removeAttribute(NAV_TRANSITION_ATTR);
+		}
+		try {
+			const transition = doc.startViewTransition(async () => {
+				resolve();
+				await navigation.complete;
+			});
+			void transition.ready.catch(() => undefined);
+			void transition.finished.then(finish, finish);
+		} catch {
+			finish();
+		}
 	});
 }

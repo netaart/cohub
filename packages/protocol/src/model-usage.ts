@@ -1,7 +1,7 @@
 import { isUuidLike } from "./identifiers.js";
 import { stripControlChars } from "./provenance.js";
 
-/** Derived on the server from verified identity only; never read from request input. */
+/** Usage derives it from verified identity only; wallet funding declares its App (docs/space-wallet.md). */
 export const USAGE_ATTRIBUTION_KINDS = ["app", "app_action", "schedule", "hook", "channel"] as const;
 export type UsageAttributionKind = (typeof USAGE_ATTRIBUTION_KINDS)[number];
 
@@ -52,6 +52,7 @@ export const MODEL_USAGE_OPERATIONS = [
   "decision",
   "generation",
   "speech",
+  "voice_call",
   "unknown",
 ] as const;
 export type ModelUsageOperation = (typeof MODEL_USAGE_OPERATIONS)[number];
@@ -87,6 +88,15 @@ export type AppModelUsageStats = {
 export type UsageAttributionSubject = UsageAttribution & {
   name: string | null;
   spaceId: string | null;
+};
+
+export type UsageChargeModel = { provider: string | null; id: string };
+
+export type UsageChargePricing = {
+  /** Null for usage a quota fully covered: no money moved and the list price is not recorded. */
+  listUsd: number | null;
+  multiplier: number | null;
+  quota: { covered: number; requested: number } | null;
 };
 
 export type UsageAttributionRanking = ModelUsageTotals & {

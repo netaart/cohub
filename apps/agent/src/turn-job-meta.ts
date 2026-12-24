@@ -29,6 +29,9 @@ function resolveContextHookEnv(ownerMeta: Record<string, unknown>) {
   const context = ownerMeta.context && typeof ownerMeta.context === "object" && !Array.isArray(ownerMeta.context)
     ? ownerMeta.context as Record<string, unknown>
     : null;
+  if (context?.kind === "channel" && context.channel && typeof context.channel === "object") {
+    return { COHUB_CHANNEL: JSON.stringify(context.channel) };
+  }
   if (context?.kind !== "space_hook") return null;
   const env = context.env;
   if (!env || typeof env !== "object" || Array.isArray(env)) return null;
@@ -60,7 +63,7 @@ export async function createTurnExecutionToken(input: {
   spaceId: string;
   sessionId: string;
   turnId: string;
-  source: unknown;
+  source: string | null;
   promptAuth?: unknown;
   attribution?: UsageAttribution | null;
 }) {
@@ -70,7 +73,7 @@ export async function createTurnExecutionToken(input: {
     spaceId: input.spaceId,
     sessionId: input.sessionId,
     turnId: input.turnId,
-    source: typeof input.source === "string" && input.source.trim() ? input.source.trim() : "agent_turn",
+    source: input.source ?? "agent_turn",
     scopes: getPromptAuthScopes(input.promptAuth, input.spaceId),
     attribution: input.attribution,
   });

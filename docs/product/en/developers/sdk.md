@@ -106,7 +106,7 @@ Every module below is a property on the `CohubClient` object built in `packages/
 | --- | --- |
 | `spaces` | List, create, read, `ensureHome()` |
 | `space(id)` | One Space: files, sessions, checkpoints, members, boards, displays and more |
-| `channels` | Connected messaging channels |
+| `connections` | Third-party accounts and bots you connected, and their actions (a Space's channels are under `space(id).channels`) |
 | `user` | The signed-in user: profile, sessions, apps, cron jobs |
 | `users` | Other users by UUID or username |
 | `billing` | Credits, quotas, balance activity, catalog, subscriptions |

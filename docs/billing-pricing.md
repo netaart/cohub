@@ -56,8 +56,8 @@ The business `period_timezone` decides when a day starts and when unused units e
 
 ## Where it shows
 
-- `GET /api/models` adds `offer: { multiplier, ruleKey, endsAt, announce }` to each model for the caller's personal price, and `quota: { tokenType, parameter }` to generation models a quota covers. Clients hide an offer at `endsAt` without refetching.
+- `GET /api/models` adds `offer: { multiplier, ruleKey, endsAt, announce }` to each model for the caller's personal price (without a token, the price open to everyone), and `quota: { tokenType, parameter }` to generation models a quota covers. Clients hide an offer at `endsAt` without refetching.
 - `GET /api/billing/quotas` returns the caller's quota balances and grants in raw units.
-- Charges append their pricing to the ledger reason, e.g. `Generation some-model [list=5;x=0.5;quota=6/10]`; list-price charges keep the plain reason.
+- Charges append their pricing to the ledger reason, e.g. `Generation some-model [list=5;x=0.5;quota=6/10]`; list-price charges keep the plain reason. The API reads it back as `pricing: { listUsd, multiplier, quota }` and `model: { provider, id }` on each balance activity; clients never parse the reason.
 - A generation the quota fully covered has no money row; the balance activity feed lists it from the quota draw with `amountUsd: 0` and `quota: { tokenType, units }`. Refunded and partially covered draws are not listed separately.
 - `cohub models ls` shows an Offer column; `cohub generate` reports quota coverage.

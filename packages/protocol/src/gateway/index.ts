@@ -1,57 +1,28 @@
 import * as z from "zod";
 import type { ContentBlock } from "../core/content.js";
 import type { MessageRecord } from "../model/session.js";
+import type { ChannelChatKind, ChannelMessageContext, ChannelSenderRole } from "../space-hooks.js";
 export type {
   ChannelConfig,
   DiscordChannelConfig,
+  DiscordCommand,
+  DiscordCommandOption,
+  DiscordCommandOptionType,
   FeishuChannelConfig,
   WeChatChannelConfig,
   QQChannelConfig,
+  TelegramChannelConfig,
+  SlackChannelConfig,
   ChannelRuntimeState,
   ChannelHealthReasonCode,
   ChannelHealth,
 } from "./types.js";
+import { GATEWAY_CHANNEL_COMMAND_NAMES, type GatewayChannelCommand } from "./commands.js";
+export * from "./commands.js";
+export * from "./discord-commands.js";
 
-export type ChannelProvider = "web" | "discord" | "feishu" | "wechat" | "qq" | "telegram" | "slack";
-export const GATEWAY_CHANNEL_COMMAND_SPECS = [
-  {
-    name: "help",
-    slash: "/help",
-    description: "Show available commands and usage info.",
-  },
-  {
-    name: "new",
-    slash: "/new",
-    description: "Start a new Cohub session for this conversation.",
-  },
-  {
-    name: "status",
-    slash: "/status",
-    description: "Show the current Cohub session status.",
-  },
-  {
-    name: "model",
-    slash: "/model",
-    description: "Show or change the model for this conversation.",
-  },
-  {
-    name: "models",
-    slash: "/models",
-    description: "List all available models.",
-  },
-] as const;
-
-export type GatewayChannelCommandName = typeof GATEWAY_CHANNEL_COMMAND_SPECS[number]["name"];
-const GATEWAY_CHANNEL_COMMAND_NAMES = GATEWAY_CHANNEL_COMMAND_SPECS.map((spec) => spec.name) as [
-  GatewayChannelCommandName,
-  ...GatewayChannelCommandName[],
-];
-
-export interface GatewayChannelCommand {
-  name: GatewayChannelCommandName;
-  rawText?: string;
-  args?: string;
-}
+export const CHANNEL_PROVIDERS = ["web", "discord", "feishu", "wechat", "qq", "telegram", "slack", "dingtalk"] as const;
+export type ChannelProvider = (typeof CHANNEL_PROVIDERS)[number];
 
 export type GatewayInboundBinding = {
   key: string;
@@ -110,7 +81,7 @@ export const gatewayChannelCommandSchema = z.object({
   args: z.string().optional(),
 });
 
-const channelProviderSchema = z.enum(["web", "discord", "feishu", "wechat", "qq", "telegram", "slack"]);
+const channelProviderSchema = z.enum(CHANNEL_PROVIDERS);
 const gatewayInboundBindingSchema = z.object({
   key: z.string().min(1),
   parentKey: z.string().min(1).nullable().optional(),
@@ -118,6 +89,7 @@ const gatewayInboundBindingSchema = z.object({
 const gatewayInboundConversationSchema = z.object({
   id: z.string(),
   parentId: z.string().nullable().optional(),
+  kind: z.enum(["direct", "group", "thread"]).optional(),
   meta: recordSchema.nullable().optional(),
 });
 const gatewayInboundMessageSchema = z.object({
@@ -127,6 +99,7 @@ const gatewayInboundMessageSchema = z.object({
 const gatewayInboundSenderSchema = z.object({
   id: z.string(),
   name: z.string().optional(),
+  role: z.enum(["owner", "admin", "member"]).optional(),
 });
 
 const gatewayInboundEventBaseSchema = z.object({
@@ -181,6 +154,7 @@ export interface GatewayInboundEventBase {
   conversation: {
     id: string;
     parentId?: string | null;
+    kind?: ChannelChatKind;
     meta?: Record<string, unknown> | null;
   };
   message?: {
@@ -191,10 +165,23 @@ export interface GatewayInboundEventBase {
   sender: {
     id: string;
     name?: string;
+    role?: ChannelSenderRole;
   };
   content: ContentBlock[];
   meta?: Record<string, unknown> | null;
   providerEvent?: unknown;
+}
+
+export function channelMessageContextOf(connection: { id: string; connector: string }, event: GatewayInboundEventBase): ChannelMessageContext {
+  return {
+    spaceChannelId: event.channelId,
+    connectionId: connection.id,
+    connector: connection.connector,
+    chatId: event.externalChatId,
+    chatKind: event.conversation.kind ?? null,
+    messageId: event.externalMessageId,
+    sender: { id: event.sender.id, name: event.sender.name ?? null, role: event.sender.role ?? null },
+  };
 }
 
 export interface GatewayMessageCreateEvent extends GatewayInboundEventBase {
@@ -263,6 +250,9 @@ export interface GatewayOutboundCommand {
   commandId: string;
   timestamp: number;
 
+  /** The connection whose listener delivers it. */
+  connectionId: string;
+  /** The Space channel it answers for. */
   channelId: string;
   provider: ChannelProvider;
   externalChatId: string;
@@ -306,3 +296,4 @@ export interface GatewayLogEvent {
 }
 
 export * from "./delivery-plan.js";
+export * from "./listeners.js";

@@ -11,8 +11,9 @@ import { enqueueReferences } from "../reference-index-queue.js";
 import { registerTask } from "./registry.js";
 import { db } from "../db.js";
 import { config } from "../config.js";
-import { publishUserConfigFromWorkspace, publishConfigFromWorkspace } from "../config-publish.js";
+import { InvalidPlatformConfigError, publishUserConfigFromWorkspace, publishConfigFromWorkspace } from "../config-publish.js";
 import { getGenerationsDir, publishGenerationsCacheFromDir } from "../generations-cache.js";
+import { publishPrewarmTargets } from "../sandbox-prewarm-targets.js";
 import { publishModelsCacheFromFile } from "../models-cache.js";
 import { publishModelTasksCacheFromFile } from "../model-tasks-cache.js";
 import { publishDecisionsCacheFromFile } from "../decisions-cache.js";
@@ -61,7 +62,7 @@ type SaveCheckpointTimings = Record<string, number>;
 
 type ConfigPublishWarning = {
   scope: "platform" | "user";
-  target: "config_files" | "models_cache" | "model_tasks_cache" | "decisions_cache" | "generations_cache" | "prompts_cache" | "skills_cache";
+  target: "config_files" | "sandbox_prewarm_targets" | "models_cache" | "model_tasks_cache" | "decisions_cache" | "generations_cache" | "prompts_cache" | "skills_cache";
   message: string;
 };
 
@@ -424,7 +425,14 @@ const finishCheckpoint = async (ctx: SaveContext & {
 
   let publishedPlatformConfig: { targetDir: string; copiedPaths: string[]; meta: Record<string, unknown> } | null = null;
   if (!latestError && config.platformSpaceId && spaceId === config.platformSpaceId) {
-    publishedPlatformConfig = await timeIt(timings, "publishPlatformConfig", () => publishConfigFromWorkspace({ workspaceDir: dirs.latestDir, checkpointId: checkpoint.id, targetDir: "/configs/platform", whitelist: ["AGENTS.md", "CLAUDE.md", ".agents", ".cohub"], sourceLabel: "platform" }));
+    publishedPlatformConfig = await timeIt(timings, "publishPlatformConfig", () => publishConfigFromWorkspace({ workspaceDir: dirs.latestDir, checkpointId: checkpoint.id, targetDir: "/configs/platform", whitelist: ["AGENTS.md", "CLAUDE.md", ".agents", ".cohub"], sourceLabel: "platform" })).catch(async (error) => {
+      if (!(error instanceof InvalidPlatformConfigError)) throw error;
+      await recordPublishWarning({ scope: "platform", target: "config_files", message: error.message }, error);
+      return null;
+    });
+  }
+  if (publishedPlatformConfig) {
+    await publishPrewarmTargets().catch((error) => recordPublishWarning({ scope: "platform", target: "sandbox_prewarm_targets", message: formatErrorMessage(error) }, error));
     await publishModelsCacheFromFile({ modelsPath: join(publishedPlatformConfig.targetDir, ".cohub", "models.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "models_cache", message: formatErrorMessage(error) }, error));
     await publishModelTasksCacheFromFile({ configPath: join(publishedPlatformConfig.targetDir, ".cohub", "model-tasks.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "model_tasks_cache", message: formatErrorMessage(error) }, error));
     await publishDecisionsCacheFromFile({ configPath: join(publishedPlatformConfig.targetDir, ".cohub", "decisions.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "decisions_cache", message: formatErrorMessage(error) }, error));

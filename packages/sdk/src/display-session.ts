@@ -38,6 +38,7 @@ export type ConnectDisplayOptions = {
 const DEFAULT_GATHER_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 20_000;
 const INPUT_BACKLOG_BYTES = 64 * 1024;
+const LOST_AFTER_PINGS = 2;
 
 export class DisplayConnection {
   readonly stream = new MediaStream();
@@ -53,6 +54,7 @@ export class DisplayConnection {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingId = 0;
   private lastPingAt = 0;
+  private unanswered = 0;
   private rtt: number | null = null;
   private counters: DisplayStatsCounters | null = null;
   private isPaused = false;
@@ -82,7 +84,8 @@ export class DisplayConnection {
       if (this.isPaused) this.sendControl({ type: "pause" });
       this.startPings();
     };
-    this.controlChannel.onclose = () => this.close(this.reason ?? "closed");
+    // Closing on purpose, from either side, sets the reason first; a bare close means the link died.
+    this.controlChannel.onclose = () => this.close(this.reason ?? "lost");
     this.inputChannel = control ? pc.createDataChannel(DISPLAY_INPUT_CHANNEL) : null;
   }
 
@@ -220,13 +223,17 @@ export class DisplayConnection {
   }
 
   private startPings() {
-    const ping = () => {
-      this.pingId += 1;
-      this.lastPingAt = performance.now();
-      this.sendControl({ type: "ping", id: this.pingId });
-    };
-    ping();
-    this.pingTimer = setInterval(ping, DISPLAY_PING_INTERVAL_MS);
+    this.ping();
+    this.pingTimer = setInterval(() => this.ping(), DISPLAY_PING_INTERVAL_MS);
+  }
+
+  private ping() {
+    if (this.controlChannel.readyState !== "open") return;
+    if (this.unanswered >= LOST_AFTER_PINGS) return this.close("lost");
+    this.unanswered += 1;
+    this.pingId += 1;
+    this.lastPingAt = performance.now();
+    this.sendControl({ type: "ping", id: this.pingId });
   }
 
   private sendControl(message: DisplayViewerMessage) {
@@ -258,6 +265,7 @@ export class DisplayConnection {
         this.emit("cursors", message.cursors ?? []);
         break;
       case "pong":
+        this.unanswered = 0;
         if (message.id === this.pingId) this.rtt = Math.round(performance.now() - this.lastPingAt);
         break;
       case "error":

@@ -4,22 +4,23 @@ import {
 	buildAppNavigationOpenMessage,
 } from "@cohub/protocol/app-navigation";
 import type { AppRuntimeShellContext } from "@neta-art/cohub";
-import { HttpError, isSpaceFsSymlink } from "@neta-art/cohub";
+import { HttpError } from "@neta-art/cohub";
 import { parseBoardLaunch } from "@neta-art/cohub/board";
 import type { BoardReplica } from "@neta-art/cohub/board/replica";
 import type { AppNavigationHandler } from "#lib/board/board-app.ts";
-import { readBoardManifestId } from "#lib/board/board-manifest-text.ts";
 import { cohubPixiRuntime } from "#lib/board/runtime/board-runtime.ts";
 import { loadedCacheUserKey } from "#lib/cache/keys.ts";
 import {
 	readBoardManifestCache,
 	writeBoardManifestCache,
 } from "#lib/cache/repositories/board-repo.ts";
+import { buildSpaceFileWindowRoute } from "#lib/features/space/modules/window-route.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { subscribeSpaceBoardFileChanged } from "#lib/space-config.ts";
+import { goto } from "$app/navigation";
 
 type Props = {
 	spaceId: string;
@@ -30,7 +31,6 @@ type Props = {
 
 const { spaceId, path, launch, onNavigationOpen }: Props = $props();
 
-const MAX_PREPARING_RETRIES = 5;
 const locale = $derived(getLocale());
 const runtime = cohubPixiRuntime.load();
 const isMobile = $derived(useCompactShell());
@@ -53,20 +53,6 @@ const key = $derived(`${spaceId}:${path}`);
 const boardId = $derived(resolved?.key === key ? resolved.boardId : undefined);
 const shown = $derived(boardId && board?.boardId === boardId ? board : null);
 
-async function readManifest(live: () => boolean, attempt = 0): Promise<string> {
-	const file = await sdk.space(spaceId).files.read(path);
-	if (
-		"content" in file ||
-		isSpaceFsSymlink(file) ||
-		attempt >= MAX_PREPARING_RETRIES ||
-		!live()
-	)
-		return readBoardManifestId(file);
-	const wait = Math.min(2000, Math.max(250, file.retryAfterMs));
-	await new Promise((resolve) => setTimeout(resolve, wait));
-	return readManifest(live, attempt + 1);
-}
-
 let fileVersion = $state(0);
 $effect(() =>
 	subscribeSpaceBoardFileChanged((changed) => {
@@ -87,24 +73,27 @@ $effect(() => {
 			if (cached && live && resolved?.key !== current) settle(cached);
 		})
 		.catch(() => undefined);
-	readManifest(() => live).then(
-		(id) => {
-			if (!live) return;
-			settle(id);
-			void writeBoardManifestCache({ ...manifest, boardId: id }).catch(
-				() => undefined,
-			);
-		},
-		(cause) => {
-			if (!live) return;
-			if (cause instanceof HttpError && cause.status === 404) {
-				void writeBoardManifestCache({ ...manifest, boardId: null }).catch(
+	sdk
+		.space(spaceId)
+		.boards.resolveId(path)
+		.then(
+			(id) => {
+				if (!live) return;
+				settle(id);
+				void writeBoardManifestCache({ ...manifest, boardId: id }).catch(
 					() => undefined,
 				);
-				settle(null);
-			} else if (resolved?.key !== current) settle(null);
-		},
-	);
+			},
+			(cause) => {
+				if (!live) return;
+				if (cause instanceof HttpError && cause.status === 404) {
+					void writeBoardManifestCache({ ...manifest, boardId: null }).catch(
+						() => undefined,
+					);
+					settle(null);
+				} else if (resolved?.key !== current) settle(null);
+			},
+		);
 	return () => {
 		live = false;
 	};
@@ -126,6 +115,11 @@ $effect(() => {
 		release();
 	};
 });
+
+function openFile(home: string, file: string) {
+	if (home === spaceId) navigate({ kind: "file", spaceId: home, path: file });
+	else void goto(buildSpaceFileWindowRoute(home, file));
+}
 
 function navigate(target: AppNavigationTarget) {
 	void onNavigationOpen?.(
@@ -156,7 +150,7 @@ function navigate(target: AppNavigationTarget) {
 				onCommit={(patch) => replica.apply(patch)}
 				onPlayback={(command) => sdk.boards.byId(id).control(command)}
 				onRetrySync={() => replica.retry()}
-				onOpenFile={(file) => navigate({ kind: "file", spaceId: home, path: file })}
+				onOpenFile={(file) => openFile(home, file)}
 				onOpenTask={(taskRunId, taskSpaceId) => navigate({ kind: "task", spaceId: taskSpaceId ?? home, taskRunId })}
 				onOpenSession={(sessionId, sessionSpaceId) => navigate({ kind: "session", spaceId: sessionSpaceId, sessionId })}
 				onOpenApp={(app) => navigate({ kind: "app", ref: app.appId })}

@@ -1,7 +1,7 @@
 import { resolveWalletMessageEligibility } from "@cohub/core/space-wallet";
 import { createLogger } from "@cohub/infra/logging";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { Usage } from "@cohub/protocol/core";
+import type { ContentBlock, Usage } from "@cohub/protocol/core";
 import { sanitizeSessionRecordStats, type SessionArchiveFilter } from "@cohub/protocol/model";
 import type { PersistMessageInput, RegisterSessionInput, SessionTurnRecord, UpdateSessionInfoInput } from "@cohub/protocol/model";
 import { isModelThinkingLevel, type ModelThinkingLevel } from "@cohub/protocol";
@@ -35,11 +35,13 @@ import {
   spaces,
 } from "@cohub/db";
 import { getSpaceSandboxBySpaceId, updateSpaceSandbox } from "./space-sandboxes.js";
-import { readPendingApprovals } from "./runtime-approvals.js";
+import { cancelTurnAsks, readAwaitingInput } from "@cohub/core/asks";
+import { redisBestEffortCommandClient } from "./redis.js";
 import { buildSessionOutputsForPersistedMessage, dispatchSessionOutputs, dispatchTurnFinalized, dispatchTurnUpdated } from "./session-output.js";
 import { dispatchLabelAssignmentsUpdated, dispatchSessionCreated, dispatchSessionUpdated, dispatchTurnCreated, messageRecordFromRow } from "./realtime-events.js";
 import { finalizeSessionTurnFromMessage, getSessionTurnById, hydrateTurnAuthorProfiles } from "./session-turns.js";
-import { enqueueAgentSessionForkJob } from "./agent-turn-queue.js";
+import { enqueueAgentSessionForkJob, enqueueAgentTurnJob } from "./agent-turn-queue.js";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
 import { requestAgentTurnAbort } from "./agent-turn-abort.js";
 import { countToolCallsInContent, deriveMessagePreviewText } from "./session-content.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "./user-profiles.js";
@@ -72,13 +74,6 @@ export class SandboxNotReadyError extends Error {
   constructor(message = "space sandbox is not ready") {
     super(message);
     this.name = "SandboxNotReadyError";
-  }
-}
-
-export class SpaceEnvValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SpaceEnvValidationError";
   }
 }
 
@@ -146,28 +141,6 @@ const durationBetweenMs = (startedAt: Date | null, completedAt: Date | null) => 
 const normalizeDurationMs = (value: unknown, fallback: number | null) =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 
-export const normalizeSpaceEnv = (input: unknown): Array<{ name: string; value: string }> => {
-  if (!Array.isArray(input)) return [];
-  return input
-    .filter((item): item is { name?: unknown; value?: unknown } => Boolean(item) && typeof item === "object")
-    .map((item) => ({ name: String(item.name ?? "").trim(), value: String(item.value ?? "") }))
-    .filter((item) => item.name.length > 0);
-};
-
-export const validateSpaceEnv = (envs: Array<{ name: string; value: string }>) => {
-  if (envs.length > 50) throw new SpaceEnvValidationError("extraEnv cannot exceed 50 entries");
-  const seen = new Set<string>();
-  for (const env of envs) {
-    if (env.name.length > 128) throw new SpaceEnvValidationError("env name too long");
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env.name)) {
-      throw new SpaceEnvValidationError("env name must start with a letter or underscore and contain only letters, numbers, and underscores");
-    }
-    if (env.value.length > 4000) throw new SpaceEnvValidationError("env value too long");
-    if (seen.has(env.name)) throw new SpaceEnvValidationError(`duplicate env name: ${env.name}`);
-    seen.add(env.name);
-  }
-};
-
 export const setSpaceEnv = async (spaceId: string, envs: Array<{ name: string; value: string }>) => {
   const key = SPACE_ENV_REDIS_KEY(spaceId);
   const { redisCommandClient } = await import("./redis.js");
@@ -178,6 +151,12 @@ export const setSpaceEnv = async (spaceId: string, envs: Array<{ name: string; v
     // until the next successful env update or refresh after Redis recovers
     logger.warn(`[SpaceEnv] Failed to write env cache for ${spaceId}: ${err instanceof Error ? err.message : String(err)}`);
   }
+};
+
+export const deleteSpaceEnvCache = async (spaceIds: string[]) => {
+  if (spaceIds.length === 0) return;
+  const { redisCommandClient } = await import("./redis.js");
+  await redisCommandClient.del(...spaceIds.map(SPACE_ENV_REDIS_KEY));
 };
 
 export const getSpaceById = async (spaceId: string) => {
@@ -376,25 +355,17 @@ const sessionListOrderBy = [
 
 export async function attachActiveTurns<T extends { id: string; spaceId: string; meta?: unknown }>(sessions: T[]) {
   const states = await readSessionActiveTurns(db, sessions.map((session) => session.id));
-  const running = sessions.flatMap((session) => {
-    const turn = states.get(session.id)?.activeTurn;
-    return turn && turn.status !== "queued" ? [{ id: session.id, spaceId: session.spaceId, turnId: turn.id }] : [];
-  });
-  const pendingApprovalReadAt = new Date().toISOString();
-  const approvals = await readPendingApprovals(running).catch((error) => {
-    logger.warn("[Sessions] failed to read pending approvals", { error });
+  const awaiting = await readAwaitingInput(
+    { db, redis: redisBestEffortCommandClient },
+    sessions.map((session) => ({ id: session.id, spaceId: session.spaceId, activeTurn: states.get(session.id)?.activeTurn ?? null })),
+  ).catch((error) => {
+    logger.warn("[Sessions] failed to read awaiting input", { error });
     return null;
   });
-  const runningIds = new Set(running.map((session) => session.id));
-  const approvalOf = (id: string) => {
-    if (!runningIds.has(id)) return { pendingApproval: null, pendingApprovalReadAt };
-    const pendingApproval = approvals?.get(id);
-    return pendingApproval === undefined ? {} : { pendingApproval, pendingApprovalReadAt };
-  };
   return sessions.map((session) => ({
     ...sanitizeSessionRecordStats(session),
     ...(states.get(session.id) ?? { activeTurn: null, lastTurnIssue: null }),
-    ...approvalOf(session.id),
+    ...awaiting?.get(session.id),
   }));
 }
 
@@ -424,6 +395,13 @@ export const listSpaceSessionsByIds = async (spaceId: string, ids: string[]) => 
     .where(and(eq(spaceSessions.spaceId, spaceId), inArray(spaceSessions.id, ids)))
     .orderBy(...sessionListOrderBy);
   return attachActiveTurns(rows);
+};
+
+export const listSessionsByIds = async (ids: string[]) => {
+  if (ids.length === 0) return [];
+  const rows = await db.select().from(spaceSessions).where(inArray(spaceSessions.id, ids));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return attachActiveTurns(ids.flatMap((id) => byId.get(id) ?? []));
 };
 
 export type UserSessionSpaceSummary = {
@@ -541,6 +519,38 @@ const updateSessionAfterAppend = async (session: Pick<typeof spaceSessions.$infe
       logger.warn("[Realtime] failed to dispatch session.updated after message append", error);
     });
   }
+};
+
+export const appendGenerationResultPlaceholders = async (input: {
+  sessionId: string;
+  turnId: string;
+  userId: string;
+  messages: Array<{ idempotencyKey: string; content: ContentBlock[]; text: string | null; model: string; meta: Record<string, unknown> }>;
+}) => {
+  if (input.messages.length === 0) return;
+  const createdAt = new Date();
+  await withNextSessionMessageSequence(db, input.sessionId, (sequence) => db.insert(sessionMessages).values(input.messages.map((message, index) => ({
+    sessionId: input.sessionId,
+    turnId: input.turnId,
+    role: "assistant",
+    content: sanitizeContentBlocksForPostgresJson(message.content),
+    text: message.text,
+    model: message.model,
+    meta: sanitizePostgresJsonValue({
+      ...message.meta,
+      turnId: input.turnId,
+      messageKind: "generation_result",
+      anchorUserMessageId: null,
+      actorUserId: input.userId,
+      walletBillingEligible: resolveWalletMessageEligibility(),
+      providerResponseId: null,
+    }),
+    idempotencyKey: message.idempotencyKey,
+    sequence: sequence + index,
+    startedAt: createdAt,
+    completedAt: createdAt,
+    durationMs: 0,
+  }))));
 };
 
 const findMessageByIdempotencyKey = async (sessionId: string, idempotencyKey: string) =>
@@ -865,33 +875,42 @@ export const enqueueSessionAbort = async (input: { sessionId: string; actorUserI
   const session = await getSpaceSessionById(input.sessionId);
   if (!session) return;
   const explicitTurnId = input.turnId?.trim() || null;
-  const turnId = explicitTurnId ?? ((await db.select({ id: sessionTurns.id })
+  const [target] = await db.select({ id: sessionTurns.id, status: sessionTurns.status })
     .from(sessionTurns)
     .where(and(
       eq(sessionTurns.sessionId, input.sessionId),
       eq(sessionTurns.executionKind, "agent"),
-      inArray(sessionTurns.status, ["running", "abort_requested"]),
+      explicitTurnId ? eq(sessionTurns.id, explicitTurnId) : inArray(sessionTurns.status, ["running", "abort_requested", "suspended"]),
     ))
     .orderBy(desc(sessionTurns.sequence))
-    .limit(1))[0]?.id ?? null);
-
+    .limit(1);
+  const turnId = target?.id ?? explicitTurnId;
   if (!turnId) return;
 
+  const suspended = sql`${sessionTurns.status} = 'suspended'`;
   const [updated] = await db.update(sessionTurns).set({
-    status: "abort_requested",
-    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({
-      abortRequestedAt: new Date().toISOString(),
-      abortActorUserId: input.actorUserId ?? null,
-    })}::jsonb`,
+    status: sql`case when ${suspended} then ${sessionTurns.status} else 'abort_requested' end`,
+    meta: sql`case when ${suspended}
+      then jsonb_set(${sessionTurns.meta}, '{suspension,stopRequested}', 'true'::jsonb)
+      else coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({
+        abortRequestedAt: new Date().toISOString(),
+        abortActorUserId: input.actorUserId ?? null,
+      })}::jsonb end`,
     updatedAt: new Date(),
   }).where(and(
     eq(sessionTurns.id, turnId),
     eq(sessionTurns.sessionId, input.sessionId),
     eq(sessionTurns.executionKind, "agent"),
-    inArray(sessionTurns.status, ["running", "abort_requested"]),
-  )).returning({ id: sessionTurns.id });
+    inArray(sessionTurns.status, ["running", "abort_requested", "suspended"]),
+  )).returning({ id: sessionTurns.id, status: sessionTurns.status });
 
   if (!updated) return;
+  if (updated.status === "suspended") {
+    await cancelTurnAsks(db, { turnId, reason: "stopped", by: input.actorUserId ?? null });
+    await publishSessionAwaitingInput(input.sessionId).catch((error) => logger.warn("[Ask] failed to publish stopped ask", error));
+    await enqueueAgentTurnJob({ spaceId: session.spaceId, sessionId: input.sessionId, reason: "ask" });
+    return;
+  }
   await getSessionTurnById(input.sessionId, updated.id)
     .then(async (turn) => {
       if (!turn) return;

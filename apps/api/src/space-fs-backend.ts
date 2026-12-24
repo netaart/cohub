@@ -141,19 +141,25 @@ export async function listSpaceDirectory(spaceId: string, path?: string, options
 export function readSpaceFile(
   spaceId: string,
   path: string,
-  options: Visibility & { describeSymlink: true },
+  options: Visibility & { describeSymlink: true; waitMs?: number; stream?: boolean },
 ): Promise<Awaited<ReturnType<typeof direct.readSpaceFile>> | SpaceFsSymlink>;
 export function readSpaceFile(
   spaceId: string,
   path: string,
   options?: Visibility,
 ): ReturnType<typeof direct.readSpaceFile>;
-export async function readSpaceFile(spaceId: string, path: string, options?: Visibility & { describeSymlink?: boolean }) {
+export async function readSpaceFile(spaceId: string, path: string, options?: Visibility & { describeSymlink?: boolean; waitMs?: number; stream?: boolean }) {
   if (await isLocalSpace(spaceId)) return remote.readSpaceFile(spaceId, path, options);
-  const visibility = options?.visibility;
+  const { visibility, waitMs } = options ?? {};
   return options?.describeSymlink
-    ? direct.readSpaceFile(spaceId, path, { visibility, describeSymlink: true })
-    : direct.readSpaceFile(spaceId, path, { visibility });
+    ? direct.readSpaceFile(spaceId, path, { visibility, waitMs, describeSymlink: true })
+    : direct.readSpaceFile(spaceId, path, { visibility, waitMs });
+}
+
+export async function statSpaceEntry(spaceId: string, path: string, options?: Visibility) {
+  return (await isLocalSpace(spaceId))
+    ? remote.statSpaceEntry(spaceId, path, options)
+    : direct.statSpaceEntry(spaceId, path, options);
 }
 
 export async function statSpaceFileVersion(spaceId: string, path: string) {
@@ -162,7 +168,7 @@ export async function statSpaceFileVersion(spaceId: string, path: string) {
     : direct.statSpaceFileVersion(spaceId, path);
 }
 
-export async function readSpaceFiles(spaceId: string, paths: string[], options?: Visibility) {
+export async function readSpaceFiles(spaceId: string, paths: string[], options?: Visibility & { stream?: boolean }) {
   return (await isLocalSpace(spaceId))
     ? remote.readSpaceFiles(spaceId, paths, options)
     : direct.readSpaceFiles(spaceId, paths, options);
@@ -247,21 +253,21 @@ export async function uploadSpaceFiles(spaceId: string, files: File[], targetDir
     : direct.uploadSpaceFiles(spaceId, files, targetDir).finally(() => markWorkspaceChanged(spaceId));
 }
 
-/**
- * Download source for a file. Cloud spaces may serve via CDN or a local PVC
- * path; local spaces return an in-memory buffer read over RPC. The route
- * renders each variant accordingly.
- */
 export type SpaceFileDownload =
-  | { kind: "cloud"; spaceId: string; path: string; options?: Visibility }
-  | { kind: "buffer"; name: string; mimeType: string | null; buffer: Buffer };
+  | { kind: "cloud" }
+  | ({ kind: "local" } & Awaited<ReturnType<typeof remote.downloadSpaceFile>>);
 
-export async function resolveSpaceFileDownload(spaceId: string, path: string, options?: Visibility): Promise<SpaceFileDownload> {
+export async function resolveSpaceFileDownload(spaceId: string, path: string, options?: Visibility & { version?: string }): Promise<SpaceFileDownload> {
   if (await isLocalSpace(spaceId)) {
     const file = await remote.downloadSpaceFile(spaceId, path, options);
-    return { kind: "buffer", ...file };
+    return { kind: "local", ...file };
   }
-  return { kind: "cloud", spaceId, path, options };
+  return { kind: "cloud" };
+}
+
+/** Where to send a download a machine serves itself, or null to serve it here. */
+export async function resolveRelayDownload(spaceId: string, path: string, options?: Visibility): Promise<string | null> {
+  return (await isLocalSpace(spaceId)) ? remote.relayDownloadUrl(spaceId, path, options) : null;
 }
 
 // Re-export provider-independent helpers so callers have a single import site.

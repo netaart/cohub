@@ -9,6 +9,7 @@ import {
   type BillingCheckoutInput,
   type BillingCheckoutConfirmation,
   type BillingCheckoutResult,
+  type BillingCreditGrantStatus,
   type BillingCreditStatus,
   type BillingCreditUnit,
   type BillingFeatureEntitlement,
@@ -231,8 +232,16 @@ export function createDisabledBillingOperations(
     configured: false,
     reason,
   };
+  async function unavailable(): Promise<never> {
+    throw new BillingConfigurationError(reason);
+  }
   return {
     status,
+
+    getAppleCatalog: unavailable,
+    prepareApplePurchase: unavailable,
+    submitApplePurchase: unavailable,
+    getAppleReceipt: unavailable,
 
     async ensureCustomer(input: BillingUserRef): Promise<BillingUserRef> {
       return input;
@@ -260,6 +269,10 @@ export function createDisabledBillingOperations(
 
     async getCreditStatus(): Promise<BillingCreditStatus> {
       return emptyCreditStatus();
+    },
+
+    async listCreditGrants(): Promise<BillingCreditGrantStatus[]> {
+      return [];
     },
 
     async confirmSpaceWalletOrder() {
@@ -363,6 +376,45 @@ export function createDisabledBillingOperations(
         status,
         reason: status.reason ?? "Billing integration is not configured",
       });
+    },
+
+    async hasPaid(): Promise<boolean> {
+      return false;
+    },
+
+    async getGiftCatalog() {
+      return { products: [], payment: { available: false, reason: status.reason ?? "Billing integration is not configured" } };
+    },
+    async createRedemptionCode(): Promise<{ codeId: string; code: string }> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async getRedemptionCode() {
+      return null;
+    },
+    async findRedemptionCodes() {
+      return [];
+    },
+    async updateRedemptionCodeMeta(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async addRedemptionCodeItem(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async activateRedemptionCode(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async revokeRedemptionCode(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async getCodeRedemption() {
+      return null;
+    },
+    async findOrderRedemption() {
+      return null;
+    },
+
+    async getPaymentAmountUsd(): Promise<number> {
+      throw new BillingConfigurationError(status.reason);
     },
 
     async grantReferralReward(): Promise<BillingReferralRewardResult> {

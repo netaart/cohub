@@ -141,6 +141,16 @@ function kindLabel(kind: NotificationKind) {
 				m.notif_kind_turn_finished({}, { locale }),
 				m.notif_kind_turn_finished_hint({}, { locale }),
 			];
+		case "gift":
+			return [
+				m.notif_kind_gift({}, { locale }),
+				m.notif_kind_gift_hint({}, { locale }),
+			];
+		case "input.requested":
+			return [
+				m.notif_kind_input_requested({}, { locale }),
+				m.notif_kind_input_requested_hint({}, { locale }),
+			];
 	}
 }
 

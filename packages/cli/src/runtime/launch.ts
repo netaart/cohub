@@ -1,8 +1,7 @@
-import { execFile, fork, type ForkOptions } from "node:child_process";
+import { fork, type ForkOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isLocalHarness, LOCAL_HARNESS_SPECS, LOCAL_HARNESSES, type LocalHarness } from "@neta-art/cohub";
 import { discoverHarnesses, installedHarnesses, type HarnessExecutables } from "./harnesses/index.js";
@@ -124,17 +123,7 @@ async function updateRunningRuntime(directory: string, existing: RuntimeSummary,
   if (current) printRuntimeSummary(current, json, true);
 }
 
-/** Collaborators execute as this OS user; an elevated Windows token would grant them administrator rights. */
-async function assertNotElevatedOnWindows() {
-  if (process.platform !== "win32") return;
-  if (!process.env.SystemRoot) throw new Error("SystemRoot is not set; cannot check terminal elevation");
-  const { stdout } = await promisify(execFile)(join(process.env.SystemRoot, "System32", "whoami.exe"), ["/groups"], { encoding: "utf8", windowsHide: true });
-  // High (S-1-16-12288) and System (S-1-16-16384) integrity labels mark an elevated token.
-  if (/\bS-1-16-(?:12288|16384)\b/.test(stdout)) throw new Error("Run cohub runtime up from a non-elevated terminal");
-}
-
 export async function runtimeUp(program: Command, dir: string | undefined, options: RuntimeUpOptions) {
-  await assertNotElevatedOnWindows();
   const requestedRoot = resolve(dir ?? process.cwd());
   if (!(await stat(requestedRoot)).isDirectory()) throw new Error("Workspace is not a directory");
   const root = await canonicalRuntimeRoot(requestedRoot);

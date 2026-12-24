@@ -148,12 +148,10 @@ export async function readLedger(input: {
   sources: LedgerSource[];
   cursor: string | null;
   limit: number;
-  offset?: number;
 }): Promise<{ items: BillingBalanceActivity[]; nextCursor: string | null }> {
   const cursor = input.cursor ? decodeLedgerCursor(input.cursor) : null;
   const to = cursor ? new Date(cursor.before + BOUNDARY_MS).toISOString() : undefined;
   const skip = new Set(cursor?.seen.map(([key]) => key));
-  const want = (input.offset ?? 0) + input.limit;
   const batch = Math.min(100, Math.max(20, input.limit * 2));
   const streams = input.sources.map((source) => new Stream(source, to, batch));
   const groups = new Map<string, Group>();
@@ -180,7 +178,7 @@ export async function readLedger(input: {
       stream.shift();
       continue;
     }
-    if (!group && groups.size === want) {
+    if (!group && groups.size === input.limit) {
       boundary = row;
       break;
     }
@@ -214,5 +212,5 @@ export async function readLedger(input: {
   }
 
   const items = [...groups].map(([id, group]) => group.kind === "usage" ? usageActivity(id, group.draft) : group.activity);
-  return { items: items.slice(input.offset ?? 0).filter((item) => item.amountUsd !== 0 || item.quota), nextCursor };
+  return { items: items.filter((item) => item.amountUsd !== 0 || item.quota), nextCursor };
 }

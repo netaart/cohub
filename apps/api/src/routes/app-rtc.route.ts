@@ -66,10 +66,9 @@ export function createAppRtcRouter(deps: AppRtcRouterDeps, hosted = false): Hono
       const caller = await resolveHostedCaller(c);
       if (caller instanceof Response) return caller;
       try {
-        const seat = await requireSeat(roomId, caller);
-        const room = await getAppRoomById(roomId);
-        const app = room ? await deps.loadApp(room.appId) : null;
-        if (!room || app?.status !== "published") return authzDenied(c);
+        const { seat, room } = await requireSeat(roomId, caller);
+        const app = await deps.loadApp(room.appId);
+        if (app?.status !== "published") return authzDenied(c);
         return { caller: { appId: room.appId, userUuid: caller.userUuid, participantId: seat.participantId }, userKey: deriveAppRoomUserKey(roomId, caller.userUuid), spaceId: app.spaceId, roomId };
       } catch (error) {
         if (!(error instanceof HostedRoomError)) throw error;

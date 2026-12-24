@@ -18,9 +18,9 @@ const locale: Locale = $derived(getLocale());
 let referral = $state<PublicReferral | null>(null);
 let loading = $state(true);
 let loadError = $state("");
-let action = $state<"idle" | "claiming" | "self" | "existing" | "error">(
-	"idle",
-);
+let action = $state<
+	"idle" | "claiming" | "self" | "already_paid" | "already_claimed" | "error"
+>("idle");
 let actionError = $state("");
 
 onMount(async () => {
@@ -69,12 +69,11 @@ async function claim() {
 		const referralStatus = httpError.body?.status;
 		if (
 			httpError.status === 409 &&
-			(referralStatus === "existing_user" ||
+			(referralStatus === "self" ||
+				referralStatus === "already_paid" ||
 				referralStatus === "already_claimed")
 		) {
-			action = "existing";
-		} else if (httpError.status === 409 && referralStatus === "self") {
-			action = "self";
+			action = referralStatus;
 		} else {
 			action = "error";
 			actionError =
@@ -103,12 +102,12 @@ async function claim() {
 				</div>
 				<h1 class="mt-6 text-[22px] font-semibold tracking-tight text-text-primary">{m.referral_referred_you({ name: referral.inviter.displayName }, { locale })}</h1>
 				<p class="mt-2 text-[13px] leading-5 text-text-tertiary">{m.referral_tagline({}, { locale })}</p>
-				<div class="mt-6 flex items-center gap-2 border-y border-border-subtle py-4 text-[13px] text-text-secondary"><Gift class="h-4 w-4 text-brand" /><span>{m.referral_get_credits({ amount: `$${referral.reward.inviteeUsd}`, days: referral.reward.paymentWindowDays }, { locale })}</span></div>
+				<div class="mt-6 flex items-center gap-2 border-y border-border-subtle py-4 text-[13px] text-text-secondary"><Gift class="h-4 w-4 text-brand" /><span>{m.referral_get_credits({ amount: `$${referral.reward.inviteeUsd}`, minAmount: `$${referral.reward.minFirstPaymentUsd}`, days: referral.reward.paymentWindowDays }, { locale })}</span></div>
 
 				{#if action === "self"}
 					<div class="mt-6"><p class="text-[13px] text-text-secondary">{m.referral_self({}, { locale })}</p><a href="/settings/referrals" class="primary-key mt-3 h-9 gap-1.5 px-4 text-[12px]">{m.referral_view_referrals({}, { locale })} <ArrowRight class="h-3.5 w-3.5" /></a></div>
-				{:else if action === "existing"}
-					<div class="mt-6"><p class="text-[13px] text-text-secondary">{m.referral_existing({}, { locale })}</p><a href="/" class="primary-key mt-3 h-9 gap-1.5 px-4 text-[12px]">{m.referral_open_cohub({}, { locale })} <ArrowRight class="h-3.5 w-3.5" /></a></div>
+				{:else if action === "already_paid" || action === "already_claimed"}
+					<div class="mt-6"><p class="text-[13px] text-text-secondary">{action === "already_paid" ? m.referral_already_paid({}, { locale }) : m.referral_already_claimed({}, { locale })}</p><a href="/" class="primary-key mt-3 h-9 gap-1.5 px-4 text-[12px]">{m.referral_open_cohub({}, { locale })} <ArrowRight class="h-3.5 w-3.5" /></a></div>
 				{:else}
 					{#if actionError}<p class="mt-5 text-[12px] text-error-soft">{actionError}</p>{/if}
 					<button type="button" disabled={action === "claiming"} class="primary-key mt-6 h-10 gap-2 px-5 text-[13px]" onclick={() => void claim()}>{#if action === "claiming"}<Spinner class="h-4 w-4" />{m.referral_joining({}, { locale })}{:else}{m.referral_join({}, { locale })} <ArrowRight class="h-4 w-4" />{/if}</button>

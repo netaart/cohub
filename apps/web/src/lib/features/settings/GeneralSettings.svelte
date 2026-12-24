@@ -1,5 +1,6 @@
 <script lang="ts">
 import { SPACE_CUSTOM_THEME_CSS_PATH } from "@cohub/protocol";
+import { isUuidOrShortUuid } from "@cohub/protocol/identifiers";
 import { HttpError } from "@neta-art/cohub";
 import {
 	Check,
@@ -14,6 +15,7 @@ import {
 	Sun,
 	Upload,
 	X,
+	Zap,
 } from "lucide-svelte";
 import { onMount } from "svelte";
 import { ensureAuth } from "#lib/auth.ts";
@@ -80,12 +82,20 @@ const usernameLabel = $derived(
 	username ? `@${username}` : m.settings_set_username({}, { locale }),
 );
 const uuidLabel = $derived(formatUuid(userUuid));
+const accountDeletionUrl = $derived.by(() => {
+	const url = new URL("https://cancellation.neta.art/");
+	url.searchParams.set("locale", locale);
+	if (isUuidOrShortUuid(userUuid)) {
+		url.hash = `uuid=${userUuid.replaceAll("-", "").toLowerCase()}`;
+	}
+	return url.href;
+});
 const themeIcon = {
 	dark: Moon,
 	light: Sun,
 	"solarized-dark": Palette,
 	"solarized-light": Palette,
-	"neta-studio": Palette,
+	riot: Zap,
 	"neta-pixel": Palette,
 	"neta-pixel-dark": Palette,
 	system: Monitor,
@@ -329,5 +339,18 @@ onMount(() => {
 			</div>
 			<DeviceSettings />
 		</section>
+
+		{#if !profileLoading}
+			<footer class="border-t border-border-subtle pt-4">
+				<a
+					href={accountDeletionUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="inline-flex min-h-10 items-center rounded-[4px] text-[12px] text-text-tertiary underline underline-offset-2 hover:text-text-primary focus-visible:outline focus-visible:outline-offset-2 sm:min-h-7"
+				>
+					{m.settings_delete_account({}, { locale })}
+				</a>
+			</footer>
+		{/if}
 	</section>
 </div>

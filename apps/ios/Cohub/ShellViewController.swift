@@ -61,6 +61,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         super.viewDidLoad()
         holdCover()
         load(startPath)
+        watchNetwork(true)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             let dark = self.traitCollection.userInterfaceStyle == .dark
             if let stored = ShellState.edge(dark: dark) { self.paint(stored) }
@@ -124,7 +125,6 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private func holdCover() {
         committed = false
         revealDue = false
-        watchNetwork(false)
         present()
         cover.state = .loading
         coverClock?.cancel()
@@ -148,7 +148,6 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     private func lift() {
         coverClock?.cancel()
-        watchNetwork(false)
         guard cover.superview != nil else { return }
         cover.lift { [weak self] in
             self?.cover.removeFromSuperview()
@@ -170,7 +169,6 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         present()
         cover.state = .failed(failure)
         UIAccessibility.post(notification: .screenChanged, argument: cover)
-        watchNetwork(failure == .offline)
     }
 
     private func retry() {
@@ -201,7 +199,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private func networkChanged(_ satisfied: Bool) {
         let changed = networkReported
         networkReported = true
-        if satisfied, changed { retry() }
+        guard changed else { return }
+        emit(HostProtocol.Event.networkChanged)
+        if satisfied, cover.failure == .offline { retry() }
     }
 
     func apply(edge: RGB) {
@@ -226,12 +226,14 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func enteredForeground() {
         foreground = true
+        watchNetwork(true)
         if needsReload { recover() }
         router.emit(HostProtocol.Event.appForeground)
     }
 
     func enteredBackground() {
         foreground = false
+        watchNetwork(false)
         router.emit(HostProtocol.Event.appBackground)
     }
 

@@ -1,7 +1,8 @@
 <script lang="ts">
 import type { SessionRecord, UserSessionListItem } from "@neta-art/cohub";
 import { Plus } from "lucide-svelte";
-import { onDestroy, tick } from "svelte";
+import { onDestroy, tick, untrack } from "svelte";
+import type { CollapsingHead } from "#lib/components/list-page/collapsing-head.svelte.ts";
 import ListRowSkeleton from "#lib/components/list-page/ListRowSkeleton.svelte";
 import {
 	type FixedListRowDensity,
@@ -10,14 +11,13 @@ import {
 } from "#lib/components/list-page/list-row.ts";
 import SessionRow from "#lib/components/SessionRow.svelte";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
+import { chatHref, openChat } from "#lib/features/sessions/chat-navigation.ts";
 import {
 	type ChatsView,
 	chatsInbox,
 } from "#lib/features/sessions/chats-inbox.svelte.ts";
-import { chatsWorkspaceScope } from "#lib/features/sessions/chats-workspace-scope.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
 import { SessionRename } from "#lib/features/sessions/session-rename.svelte.ts";
-import { withSidebarMainWindow } from "#lib/features/space/modules/window-route.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
 import { scrollListToTop } from "#lib/layout/list-scroll-top.ts";
@@ -28,16 +28,11 @@ import {
 	getSessionTreeTitle,
 } from "#lib/session-fork-tree.ts";
 import {
-	buildSpaceSessionRoute,
-	buildUserSessionRoute,
-} from "#lib/space-routes.ts";
-import {
 	type ChatsFilter,
 	chatsFilterScope,
 	DEFAULT_CHATS_FILTER,
 	showsAttribution,
 } from "#lib/stores/chats-filter.ts";
-import { goto } from "$app/navigation";
 
 const {
 	view,
@@ -45,6 +40,7 @@ const {
 	active,
 	variant,
 	activeSessionId = null,
+	head,
 	onNavigate,
 }: {
 	view: ChatsView;
@@ -52,6 +48,7 @@ const {
 	active: boolean;
 	variant: "page" | "sidebar";
 	activeSessionId?: string | null;
+	head?: CollapsingHead;
 	onNavigate?: () => void;
 } = $props();
 
@@ -86,9 +83,18 @@ onDestroy(() => rename.cancelClick());
 $effect(() => {
 	if (!active) rename.cancelClick();
 });
+$effect(() => {
+	if (active && scroller) untrack(adoptHead);
+});
+$effect(() => {
+	if (!active) alignToHead();
+});
 const rowHeight = $derived(LIST_ROW_HEIGHT[density]);
 const windowTop = $derived(
-	Math.min(scrollTop, Math.max(0, rows.length * rowHeight - viewportHeight)),
+	Math.min(
+		Math.max(0, scrollTop - (head?.inset ?? 0)),
+		Math.max(0, rows.length * rowHeight - viewportHeight),
+	),
 );
 const start = $derived(
 	Math.max(0, Math.floor(windowTop / rowHeight) - OVERSCAN_ROWS),
@@ -160,7 +166,7 @@ function listKeyboard(node: HTMLUListElement) {
 		if (event.target !== current.at(event.shiftKey ? 0 : -1)) return;
 		event.preventDefault();
 		const id = rows[next].session.id;
-		scroller.scrollTop = next * rowHeight;
+		scroller.scrollTop = (head?.range ?? 0) + next * rowHeight;
 		scrollTop = scroller.scrollTop;
 		await tick();
 		if (!node.isConnected || document.activeElement !== event.target) return;
@@ -181,10 +187,12 @@ export function scrollToTop() {
 	scrollListToTop(scroller);
 }
 
+export function isAtTop() {
+	return !scroller || scroller.scrollTop <= 0;
+}
+
 function hrefFor(session: UserSessionListItem) {
-	return isPage
-		? buildSpaceSessionRoute(session.spaceId, session.id)
-		: buildUserSessionRoute(session.id);
+	return chatHref(session, variant);
 }
 
 function spaceName(session: UserSessionListItem) {
@@ -210,17 +218,7 @@ function open(event: MouseEvent, session: UserSessionListItem) {
 
 function navigate(session: UserSessionListItem) {
 	onNavigate?.();
-	if (isPage) {
-		void goto(hrefFor(session));
-		return;
-	}
-	const href = hrefFor(session);
-	const sameSpace =
-		chatsWorkspaceScope.spaceAt(new URL(window.location.href)) ===
-		session.spaceId;
-	void goto(sameSpace ? withSidebarMainWindow(href, { isMobile }) : href, {
-		reset: false,
-	});
+	void openChat(session, variant, isMobile);
 }
 
 async function toggleArchive(session: SessionRecord) {
@@ -233,10 +231,29 @@ async function toggleArchive(session: SessionRecord) {
 	}
 }
 
+function alignToHead() {
+	if (!head || !scroller) return;
+	const target = head.aligned(scroller.scrollTop);
+	if (target !== scroller.scrollTop) scroller.scrollTop = target;
+}
+
+function adoptHead() {
+	alignToHead();
+	if (scroller) head?.settle(scroller.scrollTop);
+}
+
+function onRestore(offset: number, saved: boolean) {
+	scrollTop = offset;
+	if (!active) alignToHead();
+	else if (saved) head?.follow(offset);
+	else adoptHead();
+}
+
 function onScroll(event: Event) {
 	const element = event.currentTarget as HTMLElement;
 	scrollTop = element.scrollTop;
 	if (!active) return;
+	head?.follow(element.scrollTop);
 	if (
 		element.scrollHeight - element.scrollTop - element.clientHeight <
 		LOAD_MORE_THRESHOLD_PX
@@ -249,83 +266,87 @@ function onScroll(event: Event) {
 	bind:this={scroller}
 	bind:clientHeight={viewportHeight}
 	class="scrollbar-quiet min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-[var(--list-gutter-x)] py-1.5"
+	style:padding-top={head ? `${head.inset + 6}px` : undefined}
+	style:scroll-padding-top={head ? `${head.cover}px` : undefined}
 	onscroll={onScroll}
-	use:scrollMemory={{ key: `chats:${variant}:${chatsFilterScope(filter)}`, ready: rows.length > 0, onRestore: (offset) => { scrollTop = offset; } }}
+	use:scrollMemory={{ key: `chats:${variant}:${chatsFilterScope(filter)}`, ready: rows.length > 0, onRestore }}
 >
-	{#if archiveFailed}
-		<p role="alert" class="px-2 pb-1.5 text-[12px] text-error-soft">{m.session_archive_failed({}, { locale })}</p>
-	{/if}
-	{#if view.loading && sessions.length === 0}
-		<ListRowSkeleton {density} label={m.common_loading({}, { locale })} />
-	{:else if view.error && sessions.length === 0}
-		<div class="px-3 py-8 text-center">
-			<p class="text-[12px] text-error-soft">{view.error}</p>
-			<button type="button" class="mt-3 text-[12px] text-text-secondary underline underline-offset-2 hover:text-text-primary" onclick={() => void chatsInbox.list.sync(filter)}>
-				{m.common_retry({}, { locale })}
-			</button>
-		</div>
-	{:else if sessions.length === 0}
-		<div class="flex flex-col items-center px-6 py-12 text-center">
-			<p class="text-[13px] font-medium text-text-secondary">
-				{filter.archived ? m.chats_empty_archived({}, { locale }) : isDefaultFilter ? m.sessions_no_chats({}, { locale }) : m.chats_empty_filtered({}, { locale })}
-			</p>
-			<p class="mt-1 max-w-[260px] text-[12px] text-text-tertiary">
-				{filter.archived ? m.chats_empty_archived_hint({}, { locale }) : isDefaultFilter ? m.sessions_no_chats_hint({}, { locale }) : m.chats_empty_filtered_hint({}, { locale })}
-			</p>
-			<div class="mt-4 flex items-center gap-2">
-				{#if !filter.archived}
-					<button
-						type="button"
-						class="primary-key h-8 gap-1.5 bg-brand-muted px-3 text-[12px] text-brand-muted-fg hover:bg-brand-muted-hover"
-						onclick={() => void chatsInbox.newChat()}
-					>
-						<Plus class="h-3.5 w-3.5" />{m.sidebar_new_chat({}, { locale })}
-					</button>
-				{/if}
-				{#if filter.kind || filter.space || filter.archived}
-					<button
-						type="button"
-						class="inline-flex h-8 items-center rounded-[6px] px-3 text-[12px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary"
-						onclick={() => chatsInbox.showAll()}
-					>
-						{m.chats_show_all({}, { locale })}
-					</button>
-				{/if}
-			</div>
-		</div>
-	{:else}
-		<ul {@attach listKeyboard}>
-			{#each visibleIndices as index, slot (rows[index].session.id)}
-				{@const gap = index - (visibleIndices[slot - 1] ?? -1) - 1}
-				{#if gap > 0}<li aria-hidden="true" role="presentation" style:height={`${gap * rowHeight}px`}></li>{/if}
-				{@const row = rows[index]}
-				{@const session = row.session}
-				{@const title = getSessionTreeTitle(row) ?? m.sidebar_new_chat({}, { locale })}
-				<li data-chat-index={index} aria-posinset={index + 1} aria-setsize={rows.length}>
-					<SessionRow
-						{session}
-						{title}
-						href={hrefFor(session)}
-						{density}
-						active={activeSessionId === session.id}
-						isMobile={isPage || isMobile}
-						showSourceBadge={showsAttribution(filter.kind)}
-						tree={row.tree}
-						tooltip={tooltipFor(row)}
-						showInsert={false}
-						{rename}
-						onNavigate={open}
-						onArchive={(target) => void toggleArchive(target)}
-					>
-						{#snippet avatar()}
-							<SpaceAvatar name={spaceName(session)} profile={session.space?.publicProfile ?? null} seed={session.spaceId} size={LIST_ROW_AVATAR[density]} />
-						{/snippet}
-					</SessionRow>
-				</li>
-			{/each}
-		</ul>
-		{#if view.loadingMore}
-			<div class="flex h-10 items-center justify-center text-[12px] text-text-placeholder">{m.common_loading({}, { locale })}</div>
+	<div style:min-height={head ? `calc(100% + ${head.range}px)` : undefined}>
+		{#if archiveFailed}
+			<p role="alert" class="px-2 pb-1.5 text-[12px] text-error-soft">{m.session_archive_failed({}, { locale })}</p>
 		{/if}
-	{/if}
+		{#if view.loading && sessions.length === 0}
+			<ListRowSkeleton {density} label={m.common_loading({}, { locale })} />
+		{:else if view.error && sessions.length === 0}
+			<div class="px-3 py-8 text-center">
+				<p class="text-[12px] text-error-soft">{view.error}</p>
+				<button type="button" class="mt-3 text-[12px] text-text-secondary underline underline-offset-2 hover:text-text-primary" onclick={() => void chatsInbox.list.sync(filter)}>
+					{m.common_retry({}, { locale })}
+				</button>
+			</div>
+		{:else if sessions.length === 0}
+			<div class="flex flex-col items-center px-6 py-12 text-center">
+				<p class="text-[13px] font-medium text-text-secondary">
+					{filter.archived ? m.chats_empty_archived({}, { locale }) : isDefaultFilter ? m.sessions_no_chats({}, { locale }) : m.chats_empty_filtered({}, { locale })}
+				</p>
+				<p class="mt-1 max-w-[260px] text-[12px] text-text-tertiary">
+					{filter.archived ? m.chats_empty_archived_hint({}, { locale }) : isDefaultFilter ? m.sessions_no_chats_hint({}, { locale }) : m.chats_empty_filtered_hint({}, { locale })}
+				</p>
+				<div class="mt-4 flex items-center gap-2">
+					{#if !filter.archived}
+						<button
+							type="button"
+							class="primary-key h-8 gap-1.5 bg-brand-muted px-3 text-[12px] text-brand-muted-fg hover:bg-brand-muted-hover"
+							onclick={() => void chatsInbox.newChat()}
+						>
+							<Plus class="h-3.5 w-3.5" />{m.sidebar_new_chat({}, { locale })}
+						</button>
+					{/if}
+					{#if filter.kind || filter.space || filter.archived}
+						<button
+							type="button"
+							class="inline-flex h-8 items-center rounded-[6px] px-3 text-[12px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary"
+							onclick={() => chatsInbox.showAll()}
+						>
+							{m.chats_show_all({}, { locale })}
+						</button>
+					{/if}
+				</div>
+			</div>
+		{:else}
+			<ul {@attach listKeyboard}>
+				{#each visibleIndices as index, slot (rows[index].session.id)}
+					{@const gap = index - (visibleIndices[slot - 1] ?? -1) - 1}
+					{#if gap > 0}<li aria-hidden="true" role="presentation" style:height={`${gap * rowHeight}px`}></li>{/if}
+					{@const row = rows[index]}
+					{@const session = row.session}
+					{@const title = getSessionTreeTitle(row) ?? m.sidebar_new_chat({}, { locale })}
+					<li data-chat-index={index} aria-posinset={index + 1} aria-setsize={rows.length}>
+						<SessionRow
+							{session}
+							{title}
+							href={hrefFor(session)}
+							{density}
+							active={activeSessionId === session.id}
+							isMobile={isPage || isMobile}
+							showSourceBadge={showsAttribution(filter.kind)}
+							tree={row.tree}
+							tooltip={tooltipFor(row)}
+							showInsert={false}
+							{rename}
+							onNavigate={open}
+							onArchive={(target) => void toggleArchive(target)}
+						>
+							{#snippet avatar()}
+								<SpaceAvatar name={spaceName(session)} profile={session.space?.publicProfile ?? null} seed={session.spaceId} size={LIST_ROW_AVATAR[density]} />
+							{/snippet}
+						</SessionRow>
+					</li>
+				{/each}
+			</ul>
+			{#if view.loadingMore}
+				<div class="flex h-10 items-center justify-center text-[12px] text-text-placeholder">{m.common_loading({}, { locale })}</div>
+			{/if}
+		{/if}
+	</div>
 </div>

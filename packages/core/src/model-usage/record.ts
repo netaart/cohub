@@ -3,7 +3,7 @@ import type { Usage } from "@cohub/protocol/core";
 import type { ModelCategory, ModelUsageOperation, UsageAttribution } from "@cohub/protocol/model-usage";
 import { stripControlChars } from "@cohub/protocol/provenance";
 import type { UsageCredential } from "@cohub/protocol/runtime";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 // biome-ignore lint/suspicious/noExplicitAny: any Postgres driver, including transactions.
@@ -143,4 +143,25 @@ export async function recordModelUsage(
   for (let start = 0; start < rows.length; start += INSERT_BATCH_ROWS) {
     await db.insert(t).values(rows.slice(start, start + INSERT_BATCH_ROWS)).onConflictDoUpdate({ target: [t.bucketStartAt, t.dimsKey], set });
   }
+}
+
+const COST_KEYS = { costInputUsd: "input", costOutputUsd: "output", costCacheReadUsd: "cacheRead", costCacheWriteUsd: "cacheWrite", costTotalUsd: "total" } as const;
+
+/**
+ * Moves a counted record's cost from `before` to `after` within its hourly row; counts and charges stay.
+ * False when no row has the record's dimensions, and then nothing changed.
+ */
+export async function adjustModelUsageCost(db: Executor, record: ModelUsageRecord, before: Usage["cost"], after: Usage["cost"]): Promise<boolean> {
+  const row = toRow(record, true);
+  const t = modelUsageStatsHourly;
+  const shift = (metric: keyof typeof COST_KEYS) => {
+    const key = COST_KEYS[metric];
+    const delta = Number((finite(after?.[key]) - finite(before?.[key])).toFixed(8));
+    return sql`greatest(0, ${t[metric]} + ${String(delta)}::numeric)`;
+  };
+  const updated = await db.update(t)
+    .set({ ...Object.fromEntries(COST_METRICS.map((metric) => [metric, shift(metric)])), updatedAt: sql`now()` })
+    .where(and(...DIMENSIONS.map((key) => eq(t[key], row[key] as never))))
+    .returning({ bucketStartAt: t.bucketStartAt });
+  return updated.length > 0;
 }

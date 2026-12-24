@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { createInflateRaw } from "node:zlib";
 
 /** Pinned, so every machine that downloads draws Boards with the same engine. */
-export const BOARD_CHROME_VERSION = "158.0.8127.88";
+export const BOARD_CHROME_VERSION = "159.0.8154.59";
 
 const PLATFORMS: Record<string, string> = {
   "linux-x64": "linux64",

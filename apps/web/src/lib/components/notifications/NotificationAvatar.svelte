@@ -16,5 +16,5 @@ const space = $derived(
 {#if actor}
 	<UserAvatar name={actor.displayName} avatarUrl={actor.avatarUrl} seed={actor.userUuid} {size} />
 {:else}
-	<SpaceAvatar name={notice.payload.spaceTitle} profile={space?.publicProfile} seed={notice.spaceId} {size} />
+	<SpaceAvatar name={"spaceTitle" in notice.payload ? notice.payload.spaceTitle : null} profile={space?.publicProfile} seed={notice.spaceId} {size} />
 {/if}

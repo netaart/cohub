@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, mock, test } from "node:test";
-import type { Job } from "bullmq";
+import { after, afterEach, mock, test } from "node:test";
+import { DelayedError, type Job } from "bullmq";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
-import type { AgentTurnAbortEvent } from "@cohub/protocol";
+import type { AgentTurnAbortEvent, RuntimeContextMessage } from "@cohub/protocol";
+import { SandboxRpcError } from "@cohub/sandbox-client";
 import type { ClaimedTurnBatch } from "../batch.js";
 
 const root = await mkdtemp(join(tmpdir(), "cohub-agent-identity-"));
@@ -31,13 +32,17 @@ const calls: Call[] = [];
 const claims: ClaimedTurnBatch[] = [];
 const abortEvents = new Map<string, AgentTurnAbortEvent>();
 let beforePrompt: ((turnId: string) => void) | null = null;
+const contextMessages = new Map<string, RuntimeContextMessage[]>();
+const systemPromptLoads: string[] = [];
+let storedSystemPrompt: { text: string; filename?: string | null } | null = null;
 
 function textOf(content: unknown) {
   return Array.isArray(content) ? content.map((block) => (block as { text?: string }).text ?? "").join("") : "";
 }
 
 const unavailable = () => { throw new Error("db unavailable in test"); };
-mock.module("../db.js", { exports: { db: new Proxy({}, { get: () => unavailable }) } });
+const query = { from: () => query, innerJoin: () => query, where: () => query, orderBy: async () => [] };
+mock.module("../db.js", { exports: { db: { select: () => query } } });
 mock.module("../redis.js", { exports: { redis: {}, sendOutput: async () => {}, publishRealtimeEnvelope: async () => {} } });
 mock.module("../api.js", { exports: {
   getSpace: async () => ({ space: { userUuid: null } }),
@@ -53,16 +58,29 @@ mock.module("../persistence.js", { exports: {
   interruptSessionTurn: async (input: { turnId: string; continuedByTurnId: string }) => {
     calls.push({ kind: "interrupt", turnId: input.turnId, continuedByTurnId: input.continuedByTurnId });
   },
-  abortSessionTurn: async (input: { turnId: string }) => { calls.push({ kind: "abort", turnId: input.turnId }); },
+  abortSessionTurn: async (input: { turnId: string; beforeDispatch?: boolean }) => {
+    calls.push({ kind: input.beforeDispatch ? "abort-preparation" : "abort", turnId: input.turnId });
+  },
   failSessionTurn: async (input: { turnId: string; errorMessage: string }) => { calls.push({ kind: "fail", turnId: input.turnId, text: input.errorMessage }); },
   publishSessionTurnsUpdated: async () => {},
+  suspendSessionTurn: unavailable,
+  endDismissedTurn: unavailable,
   persistCompactionEvent: unavailable,
   persistBatchUserMessages: unavailable,
 } });
+let capacityLimit: "space" | "global" | "locked" | null = null;
 mock.module("../session-lock.js", { exports: {
-  acquireSessionLock: async () => ({ signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } }),
+  acquireSessionLock: async (_session: string, turnSpace: string) => {
+    assert.equal(turnSpace, spaceId);
+    if (capacityLimit === "locked") return null;
+    return capacityLimit ?? { signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } };
+  },
 } });
+const nextQueuedTurnId = mock.fn(async () => claims[0]?.ownerTurn.id);
+const hasPendingAgentTurn = mock.fn(async () => claims.length > 0);
 mock.module("../batch.js", { exports: {
+  hasPendingAgentTurn,
+  nextQueuedTurnId,
   claimNextTurnBatch: async () => {
     const batch = claims.shift();
     return batch ? { kind: "claimed", batch } : { kind: "noop" };
@@ -71,29 +89,38 @@ mock.module("../batch.js", { exports: {
     turnId: turn.id, turnSeq: turn.sequence, userMessageId: (turn.meta as { userMessageId: string }).userMessageId, content: turn.userContent, meta: turn.meta,
   })),
   resolveBatchAccessMode: () => "read_only",
-  enqueueNextRunnableTurn: async () => { calls.push({ kind: "drain" }); return null; },
 } });
 mock.module("../logger.js", { exports: { logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } } });
 mock.module("../board-session-sync.js", { exports: { syncSessionBoardsLater: async () => {} } });
-mock.module("../queue.js", { exports: { agentTurnQueue: {}, enqueueAgentTurnJob: async () => {} } });
+mock.module("../queue.js", { exports: {
+  agentTurnQueue: {},
+  enqueueAgentTurnJob: async ({ reason }: { reason: string }) => { calls.push({ kind: reason }); },
+} });
 mock.module("../abort.js", { exports: {
   getAbortEvent: async (turnId: string) => {
     beforePrompt?.(turnId);
     return abortEvents.get(turnId) ?? null;
   },
 } });
-mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => {} } });
-mock.module("../sandbox/tools.js", { exports: { createSandboxCodingTools: () => [readTool], resolveSandboxProvider: async () => "cloud", tracedRpc: unavailable } });
+let connectionId = 0;
+let localRpc: ((connectionId: number, method: string, signal: AbortSignal) => unknown) | null = null;
+afterEach(() => { localRpc = null; connectionId = 0; });
+mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => ({ connectionId: ++connectionId, capabilities: { mounts: true } }) } });
+mock.module("../sandbox/tools.js", { exports: {
+  createSandboxCodingTools: () => [readTool, { ...readTool, name: "write" }], resolveSandboxProvider: async () => localRpc ? "local" : "cloud",
+  tracedRpc: async (connection: { connectionId: number }, method: string, _params: unknown, { signal }: { signal: AbortSignal }) => localRpc?.(connection.connectionId, method, signal),
+} });
 mock.module("../execution-grants.js", { exports: { createAgentExecutionToken: async () => null } });
 mock.module("../runtime/models-loader.js", { exports: { loadRuntimeModelsConfigs: async () => [modelsConfig] } });
 mock.module("../runtime/model-tasks-config.js", { exports: { loadImageToTextConfig: async () => null, loadContextCompactionConfig: async () => null } });
-mock.module("../runtime/env-cache.js", { exports: { loadSpaceEnvSnapshot: async () => ({}) } });
+mock.module("../runtime/space-env.js", { exports: { loadSpaceEnvSnapshot: async () => ({ values: {}, secrets: {} }) } });
 mock.module("../runtime/cross-space-query-access.js", { exports: { resolveSpaceFileVisibility: async () => "full", assertSpaceFileViewAccess: async () => {} } });
 mock.module("../runtime/remote-runtime.js", { exports: { executeRemoteHarnessTurn: unavailable, markRuntimeRecovery: unavailable, RuntimeExecutionUncertainError: class extends Error {} } });
 mock.module("../runtime/context-store.js", { exports: {
-  loadRuntimeContext: async () => ({ complete: true, revision: "r1", throughTurnId: null, messages: [], resolvedTurnIds: [], settledTurnIds: [] }),
+  loadRuntimeContext: async (input: { sessionId: string }) => ({ complete: true, revision: `r${contextMessages.get(input.sessionId)?.length ?? 0}`, throughTurnId: null, messages: contextMessages.get(input.sessionId) ?? [], resolvedTurnIds: [], settledTurnIds: [] }),
   loadRequestedThinkingLevel: async () => null,
   loadRequestedContextWindow: async () => null,
+  loadSystemPrompt: async (turnId: string) => { systemPromptLoads.push(turnId); return storedSystemPrompt; },
 } });
 
 let duringTool: ((signal?: AbortSignal) => Promise<void>) | null = null;
@@ -128,16 +155,17 @@ const toolReply = (id: string) => sse([
   { type: "message_stop" },
 ]);
 
-type UpstreamRequest = { lastUserText: string; signal?: AbortSignal | null };
+type UpstreamBody = { messages: Array<{ role: string; content: unknown }>; system?: unknown; tools?: unknown[]; temperature?: number; max_tokens?: number };
+type UpstreamRequest = { lastUserText: string; body: UpstreamBody; signal?: AbortSignal | null };
 let replies: Array<(request: UpstreamRequest) => string | Promise<string>> = [];
 const upstream: UpstreamRequest[] = [];
 const previousFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
   if (!url.startsWith(BASE_URL)) return previousFetch(input, init);
-  const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: unknown }> };
+  const body = JSON.parse(String(init?.body)) as UpstreamBody;
   const lastUser = body.messages.filter((message) => message.role === "user").at(-1);
-  const request = { lastUserText: typeof lastUser?.content === "string" ? lastUser.content : textOf(lastUser?.content), signal: init?.signal };
+  const request = { lastUserText: typeof lastUser?.content === "string" ? lastUser.content : textOf(lastUser?.content), body, signal: init?.signal };
   upstream.push(request);
   const reply = replies.shift() ?? (() => textReply("ok"));
   return new Response(await reply(request), { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -208,18 +236,30 @@ test("the production timeline keeps every message on its own Turn", async () => 
   await run(sessionId, [t139]);
   beforePrompt = null;
   clearActiveAbortEvent(t139.id);
-  assert.deepEqual(kinds("abort", "interrupt", "user"), [{ kind: "abort", turnId: t139.id }]);
+  assert.deepEqual(kinds("abort-preparation", "interrupt", "user"), [{ kind: "abort-preparation", turnId: t139.id }]);
   assert.equal(upstream.length, 0);
   assert.deepEqual(handleOf(sessionId).pendingUserMessages, []);
 
   for (const turn of [t140, t143]) {
     assert.equal(await run(sessionId, [turn]), null);
+    assert.doesNotMatch(JSON.stringify(upstream[0]?.body.messages), /message 139/);
     assert.deepEqual(upstream.map((request) => request.lastUserText), [turn.userText]);
     assert.deepEqual(kinds("user", "assistant", "interrupt", "fail"), [
       { kind: "user", turnId: turn.id, userMessageId: idOf(turn), text: turn.userText },
       { kind: "assistant", turnId: turn.id, userMessageId: idOf(turn), stopReason: "stop" },
     ]);
   }
+});
+
+test("refreshing durable history on a reused read-only handle preserves its tool selection", async () => {
+  const sessionId = crypto.randomUUID();
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "first")]), null);
+  const original = handleOf(sessionId);
+  contextMessages.set(sessionId, [{ id: "other", turnId: "other", role: "user", content: [{ type: "text", text: "durable note" }] }]);
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "next")]), null);
+  assert.equal(handleOf(sessionId), original);
+  assert.match(JSON.stringify(upstream[0]?.body.messages), /durable note/);
+  assert.deepEqual(upstream[0]?.body.tools?.map((tool) => (tool as { name: string }).name), ["read"]);
 });
 
 test("a stale pending message does not take over the current message", async () => {
@@ -295,6 +335,7 @@ test("an unidentified external message fails the run without persisting under a 
     },
     () => textReply("after stray"),
   ];
+  nextQueuedTurnId.mock.mockImplementationOnce(async () => "followup");
   const error = await run(sessionId, [owner]);
   assert.match(String(error), /without a pending identity/);
   assert.deepEqual(kinds("user", "assistant", "interrupt"), [
@@ -363,6 +404,88 @@ test("a steer lets the running tool finish and continues with the steer Turn", a
   ]);
 });
 
+for (const [scenario, disconnectAgain] of [
+  ["uses the replacement workspace", false],
+  ["discards partial reads after a second disconnect", true],
+] as const) {
+  test(`mount sync reconnects once and ${scenario}`, async () => {
+    const sessionId = crypto.randomUUID();
+    const requests: string[] = [];
+    localRpc = (id, method) => {
+      requests.push(`${id}:${method}`);
+      if (id === 1 || (disconnectAgain && method === "fs.stat")) throw new SandboxRpcError("Sandbox connection lost.", {
+        method, rpcErrorCode: "IO_ERROR", retryable: false, transportReason: "connection closed",
+      });
+      if (method === "mounts.sync") return { mounts: [] };
+      if (method === "fs.ls") return { entries: [] };
+      if (method === "fs.stat") return { path: "/host" };
+      return { content: `Workspace ${id}` };
+    };
+    assert.equal(await run(sessionId, [makeTurn(sessionId, "reconnect")]), null);
+    assert.equal(connectionId, 2);
+    assert.deepEqual(requests.filter((item) => item.startsWith("1:")), ["1:mounts.sync"]);
+    assert.equal(requests[1], "2:mounts.sync");
+    assert.equal(JSON.stringify(upstream[0]?.body.system).includes("Workspace 2"), !disconnectAgain);
+  });
+}
+
+test("an expired mount budget still loads local project skills and instructions", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 30_000 ? deadline.signal : timeout(ms));
+  localRpc = (_id, method, signal) => {
+    if (method === "mounts.sync") {
+      deadline.abort();
+      return new Promise(() => {});
+    }
+    signal.throwIfAborted();
+    if (method === "fs.ls") return { entries: ["project-demo/"] };
+    if (method === "fs.stat") return { path: "/host" };
+    return { content: "Project instructions" };
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "slow mount")]), null);
+  assert.equal(handleOf(sessionId).promptWorkspace, "local:1:unmounted");
+  const prompt = JSON.stringify(upstream[0]?.body.system);
+  assert.match(prompt, /Project instructions/);
+  assert.match(prompt, /project-demo/);
+});
+
+test("a preparation deadline cancels pending reads and does not cache a partial prompt", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 20_000 ? deadline.signal : timeout(ms));
+  const reads: AbortSignal[] = [];
+  localRpc = (_id, method, signal) => {
+    if (method === "mounts.sync") return { mounts: [] };
+    reads.push(signal);
+    if (reads.length === 1) queueMicrotask(() => deadline.abort());
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "offline")]), null);
+  assert.ok(reads.length > 1 && reads.every((signal) => signal.aborted));
+  assert.equal(handleOf(sessionId).promptWorkspace, "local:offline");
+  assert.equal(upstream.length, 1);
+});
+
+test("stopping during mount sync settles the Turn and releases the queue before creating a session", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const owner = makeTurn(sessionId, "stop during preparation");
+  t.after(() => clearActiveAbortEvent(owner.id));
+  let cancelled = false;
+  localRpc = (_id, _method, signal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => { cancelled = true; reject(signal.reason); }, { once: true });
+    requestActiveTurnStop({ spaceId, sessionId, turnId: owner.id, reason: "abort", actorUserId: "owner" } as AgentTurnAbortEvent);
+  });
+  nextQueuedTurnId.mock.mockImplementationOnce(async () => "followup");
+  assert.equal(await run(sessionId, [owner]), null);
+  assert.equal(cancelled, true);
+  assert.equal(findHandle(sessionId), undefined);
+  assert.equal(upstream.length, 0);
+  assert.deepEqual(calls, [{ kind: "abort-preparation", turnId: owner.id }, { kind: "release" }, { kind: "drain" }]);
+});
+
 test("stopping the running Turn reaches its execution", async () => {
   const sessionId = crypto.randomUUID();
   const owner = makeTurn(sessionId, "stop me");
@@ -374,4 +497,67 @@ test("stopping the running Turn reaches its execution", async () => {
   clearActiveAbortEvent(owner.id);
   assert.deepEqual(kinds("abort", "interrupt", "fail"), [{ kind: "abort", turnId: owner.id }]);
   assert.equal(kinds("release").length, 1);
+});
+
+test("a chat Turn runs without tools under the System prompt, and the next agent Turn reads it as context", async () => {
+  const sessionId = crypto.randomUUID();
+  storedSystemPrompt = { text: "Answer like a pirate.", filename: "pirate.md" };
+  contextMessages.set(sessionId, [{ id: "sp", turnId: "sp-turn", role: "system", content: [{ type: "text", text: storedSystemPrompt.text }], meta: { messageKind: "system_prompt", filename: "pirate.md" } }]);
+  const chat = makeTurn(sessionId, "hello");
+  chat.meta = { ...(chat.meta as Record<string, unknown>), mode: "chat", systemPromptTurnId: "sp-turn", temperature: 0.3, maxTokens: 256 };
+  assert.equal(await run(sessionId, [chat]), null);
+  const [chatRequest] = upstream;
+  assert.ok(chatRequest);
+  assert.deepEqual(systemPromptLoads, ["sp-turn"]);
+  assert.equal(chatRequest.body.tools?.length ?? 0, 0);
+  assert.match(JSON.stringify(chatRequest.body.system), /Answer like a pirate\./);
+  assert.equal(chatRequest.body.temperature, 0.3);
+  assert.equal(chatRequest.body.max_tokens, 256);
+  assert.doesNotMatch(JSON.stringify(chatRequest.body.messages), /pirate/);
+
+  const agent = makeTurn(sessionId, "now use tools");
+  assert.equal(await run(sessionId, [agent]), null);
+  storedSystemPrompt = null;
+  const [agentRequest] = upstream;
+  assert.ok(agentRequest);
+  assert.equal(systemPromptLoads.length, 1);
+  assert.ok((agentRequest.body.tools?.length ?? 0) > 0);
+  assert.doesNotMatch(JSON.stringify(agentRequest.body.system ?? ""), /pirate/);
+  assert.match(JSON.stringify(agentRequest.body.messages), /<system_prompt file=\\"pirate.md\\">\\nAnswer like a pirate\./);
+  assert.notEqual(agentRequest.body.temperature, 0.3);
+});
+
+test("a deferred wakeup survives Session lock contention and stops after cancellation", async (t) => {
+  t.after(() => { capacityLimit = null; claims.length = 0; });
+  const sessionId = crypto.randomUUID();
+  const batch = batchOf([makeTurn(sessionId, "queued")]);
+  claims.push(batch);
+  const delayed: number[] = [];
+  const job = {
+    id: "wakeup", token: "worker-token", data: { spaceId, sessionId }, attemptsMade: 0, attemptsStarted: 1,
+    moveToDelayed: async (at: number, token: string) => {
+      assert.equal(token, "worker-token");
+      delayed.push(at);
+    },
+  };
+  for (const scope of ["space", "locked", "global"] as const) {
+    capacityLimit = scope;
+    const start = Date.now();
+    await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
+    const due = delayed.at(-1);
+    assert.ok(due && due > start && due <= Date.now() + 10_000);
+    assert.equal(claims[0], batch);
+    job.attemptsStarted += 1;
+  }
+  capacityLimit = null;
+  await processAgentTurnJob(job as unknown as Job<never>);
+  assert.equal(claims.length, 0);
+  assert.equal(delayed.length, 3);
+  capacityLimit = "global";
+  hasPendingAgentTurn.mock.mockImplementationOnce(async () => true);
+  await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
+  assert.equal(delayed.length, 4, "a running turn without queued prompts still needs a recovery wakeup");
+  const result = await processAgentTurnJob(job as unknown as Job<never>);
+  assert.deepEqual(result, { skipped: "noop" });
+  assert.equal(delayed.length, 4);
 });

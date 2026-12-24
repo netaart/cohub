@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { billingOperations, COHUB_BILLING_FEATURES } from "@cohub/billing";
 import { spaces } from "@cohub/db";
-import { listEnabledSpaceMods } from "@cohub/core/space-mods";
+import { sandboxModMountPlan } from "@cohub/core/space-mods";
 import { createLogger } from "@cohub/infra/logging";
 import { db } from "./db/index.js";
 import { config } from "./config.js";
@@ -79,7 +79,9 @@ export async function resolveSpaceSandboxPreferences(spaceId: string, override?:
   const meta = space.meta as { config?: { sandbox?: { image?: unknown; spec?: unknown; provider?: string } } } | null;
   const saved = meta?.config?.sandbox;
   const applicable = saved?.provider !== "local";
-  const enabledMods = applicable ? await listEnabledSpaceMods(db, spaceId) : [];
+  const { enabledMods, suspendedModIds } = applicable
+    ? await sandboxModMountPlan(db, spaceId)
+    : { enabledMods: [], suspendedModIds: [] };
   const [allowedSpec, modSources, project] = await Promise.all([
     getAllowedSandboxSpecId(space.owner),
     Promise.all(enabledMods.map((mod) => readPreferenceSource(`mod:${mod.modSpaceId}`, () => readModPreferences(mod.modSpaceId)))),
@@ -97,5 +99,5 @@ export async function resolveSpaceSandboxPreferences(spaceId: string, override?:
     images: getSandboxImageCatalog(),
     allowedSpec,
   });
-  return { ...resolved, allowedSpec, enabledMods, applicable, overrides: preferences };
+  return { ...resolved, allowedSpec, enabledMods, suspendedModIds, applicable, overrides: preferences };
 }

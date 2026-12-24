@@ -20,7 +20,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { TaskPayload } from "@cohub/protocol/task";
-import type { ByokProviderKind, ByokProviderStatus, NotificationChannelSettings, NotificationKind, PushTransport, UsageLimits } from "@cohub/protocol";
+import type { ByokProviderKind, ByokProviderStatus, ConnectionStatus, ConnectorId, NotificationChannelSettings, NotificationKind, PushTransport, UsageLimits } from "@cohub/protocol";
 import type {
   SessionTurnExecutionKind,
   SessionTurnIntent,
@@ -36,7 +36,7 @@ export type SpaceRole = "host" | "builder" | "guest";
 export type AccessPolicyRole = "builder" | "guest" | null;
 export type AccessPolicyResourceType = "space" | "session";
 export type ReferralCodeStatus = "active" | "revoked";
-export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "capped";
+export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "ineligible" | "capped";
 
 /** Endpoints of a reference: the kinds of resources that can point or be pointed at. */
 export type ReferenceResourceType =
@@ -65,6 +65,27 @@ export type ReferenceKind =
 
 export const v2 = pgSchema("v2");
 
+export type AccountDeactivationChanges = {
+  accessPolicies: Array<{ resourceType: AccessPolicyResourceType; resourceId: string; signedInUserRole: SpaceRole | null; anonymousUserRole: SpaceRole | null }>;
+  apps: Array<{ id: string; visibility: string }>;
+  cronJobs: string[];
+  connections: Array<{ id: string; status: ConnectionStatus }>;
+  byokProviders: Array<{ id: string; status: ByokProviderStatus; expiresAt: string }>;
+  pushTargets: string[];
+  spaceInvitations: string[];
+  neverSandboxSpaceIds?: string[];
+  spaceEnv?: Array<{ spaceId: string; name: string }>;
+};
+
+export type AccountDeactivationRecord = {
+  reason: string;
+  operator: string;
+  profile: Record<string, unknown>;
+  changes: AccountDeactivationChanges;
+  logtoSuspendedAt: string | null;
+  completedAt: string | null;
+};
+
 export const userProfiles = v2.table(
   "user_profiles",
   {
@@ -77,6 +98,8 @@ export const userProfiles = v2.table(
     locale: varchar("locale", { length: 16 }),
     source: jsonb("source").$type<Record<string, unknown>>().notNull(),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+    deactivation: jsonb("deactivation").$type<AccountDeactivationRecord>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
   },
@@ -115,6 +138,7 @@ export const slugHistory = v2.table(
 );
 
 
+/** Superseded by v2.user_connections; kept for scripts/migrate-channels.ts until the next release drops it. */
 export const userChannels = v2.table(
   "user_channels",
   {
@@ -144,6 +168,7 @@ export const spaces = v2.table(
     storageRepoName: varchar("storage_repo_name", { length: 255 }),
     baseCheckpointId: uuid("base_checkpoint_id"),
     headCheckpointId: uuid("head_checkpoint_id"),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     meta: jsonb("meta"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
@@ -151,6 +176,7 @@ export const spaces = v2.table(
   },
   (table) => ({
     userActivityIdx: index("v2_idx_spaces_user_activity").on(table.userUuid, table.lastActivityAt.desc().nullsLast(), table.createdAt.desc().nullsLast()),
+    suspendedIdx: index("v2_idx_spaces_suspended").on(table.id).where(sql`${table.suspendedAt} is not null`),
     baseCheckpointIdx: index("v2_idx_spaces_base_checkpoint_id").on(table.baseCheckpointId),
     headCheckpointIdx: index("v2_idx_spaces_head_checkpoint_id").on(table.headCheckpointId),
     lastActivityIdx: index("v2_idx_spaces_last_activity_at").on(table.lastActivityAt.desc().nullsLast(), table.createdAt.desc().nullsLast()),
@@ -164,6 +190,23 @@ export const spaces = v2.table(
       "v2_chk_spaces_slug_format",
       sql`${table.slug} is null or (length(${table.slug}) between 1 and 80 and ${table.slug} !~ '[^a-z0-9_-]' and left(${table.slug}, 1) ~ '[a-z0-9]' and right(${table.slug}, 1) ~ '[a-z0-9]')`,
     ),
+  }),
+);
+
+export const spaceEnv = v2.table(
+  "space_env",
+  {
+    spaceId: uuid("space_id").notNull(),
+    name: varchar("name", { length: 128 }).notNull(),
+    sealed: text("sealed").notNull(),
+    secret: boolean("secret").notNull().default(false),
+    size: integer("size").notNull(),
+    updatedBy: varchar("updated_by", { length: 255 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_space_env", columns: [table.spaceId, table.name] }),
   }),
 );
 
@@ -212,11 +255,21 @@ export const spaceSandboxes = v2.table(
     stoppedAt: timestamp("stopped_at", { withTimezone: true }),
     stopReason: varchar("stop_reason", { length: 30 }),
     meta: jsonb("meta"),
+    /** The machine serving this Space through the relay, from `machineRoot` on it. */
+    machineId: uuid("machine_id"),
+    machineRoot: text("machine_root"),
+    /** Changes on every bind, so a serving report from an earlier folder is not taken for this one. */
+    machineBinding: uuid("machine_binding"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
   },
   (table) => ({
     spaceIdx: uniqueIndex("v2_uq_space_sandboxes_space_id").on(table.spaceId),
+    machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null`),
+    machineCheck: check(
+      "v2_chk_space_sandboxes_machine",
+      sql`(${table.machineId} is null and ${table.machineRoot} is null and ${table.machineBinding} is null) or (${table.machineId} is not null and ${table.machineRoot} is not null and ${table.machineBinding} is not null and ${table.provider} = 'local')`,
+    ),
     statusIdx: index("v2_idx_space_sandboxes_status").on(table.status),
     desiredImageIdx: index("v2_idx_space_sandboxes_desired_image").on(table.desiredImage),
     reportedImageVersionIdx: index("v2_idx_space_sandboxes_reported_image_version").on(table.reportedImageVersion),
@@ -673,18 +726,24 @@ export const proposals = v2.table(
   }),
 );
 
+/** A connection a Space uses as a channel. `scope` lists the chats it covers; null covers every chat no other Space claimed. */
 export const spaceChannels = v2.table(
   "space_channels",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     spaceId: uuid("space_id").notNull(),
-    channelId: uuid("channel_id").notNull(),
+    // Column renamed to connection_id once nothing reads v2.user_channels.
+    connectionId: uuid("channel_id").notNull(),
+    scope: jsonb("scope").$type<string[]>(),
+    actions: jsonb("actions").$type<string[]>().notNull().default([]),
     config: jsonb("config"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
   },
   (table) => ({
     spaceIdx: index("v2_idx_space_channels_space").on(table.spaceId),
-    channelIdx: uniqueIndex("v2_uq_space_channels_channel").on(table.channelId),
+    spaceConnectionIdx: uniqueIndex("v2_uq_space_channels_space_connection").on(table.spaceId, table.connectionId),
+    unscopedIdx: uniqueIndex("v2_uq_space_channels_unscoped").on(table.connectionId).where(sql`${table.scope} is null`),
+    connectionIdx: index("v2_idx_space_channels_connection").on(table.connectionId),
   }),
 );
 
@@ -723,6 +782,9 @@ export const spaceSessions = v2.table(
       table.lastMessageAt.desc().nullsLast(),
       table.id.desc(),
     ),
+    userSpaceLastMessageIdx: index("v2_idx_space_sessions_user_space_last_message")
+      .on(table.userUuid, table.spaceId, table.lastMessageAt.desc().nullsLast(), table.id.desc())
+      .where(sql`${table.lastMessageAt} is not null`),
     // Speeds up participant membership: meta.participants.userUuids ? userUuid.
     participantUserUuidsIdx: index("v2_idx_space_sessions_participant_user_uuids").using(
       "gin",
@@ -798,7 +860,7 @@ export const spaceSessionBindings = v2.table(
   (table) => ({
     spaceIdx: index("v2_idx_space_session_bindings_space").on(table.spaceId),
     sessionIdx: index("v2_idx_space_session_bindings_session").on(table.spaceSessionId),
-    channelIdx: index("v2_idx_space_session_bindings_channel").on(table.spaceChannelId),
+    channelRecentIdx: index("v2_idx_space_session_bindings_channel_recent").on(table.spaceChannelId, table.lastMessageAt.desc()),
     bindingKeyIdx: index("v2_idx_space_session_bindings_binding_key").on(table.bindingKey),
     externalChatIdx: index("v2_idx_space_session_bindings_external_chat").on(table.externalChatId),
     uniqueChannelBinding: uniqueIndex("v2_uq_space_session_bindings_channel_binding").on(
@@ -895,6 +957,7 @@ export const sessionTurns = v2.table(
   (table) => ({
     sessionIdx: index("v2_idx_session_turns_session_id").on(table.sessionId),
     activeIdx: index("v2_idx_session_turns_active").on(table.sessionId, table.sequence).where(sessionTurnIsActive(table.status)),
+    suspendedIdx: index("v2_idx_session_turns_suspended").on(table.sessionId).where(sql`${table.status} = 'suspended'`),
     sessionSequenceUniqueIdx: uniqueIndex("v2_uq_session_turns_session_sequence").on(
       table.sessionId,
       table.sequence,
@@ -905,6 +968,7 @@ export const sessionTurns = v2.table(
       table.userUuid,
       sql`(${table.meta}->>'clientMessageId')`,
     ).where(sql`${table.executionKind} = 'direct_generation' and ${table.meta}->>'clientMessageId' is not null`),
+    systemPromptIdx: index("v2_idx_session_turns_system_prompt").on(table.sessionId, table.sequence).where(sql`${table.executionKind} = 'system_prompt'`),
     directGenerationBarrierIdx: index("v2_idx_session_turns_direct_generation_barrier").on(table.sessionId, table.sequence, table.status).where(sql`${table.executionKind} = 'direct_generation'`),
     // Predicates must match createRequestedTurnMetaReader's filter, or the planner falls back to scanning every Turn.
     requestedThinkingLevelIdx: index("v2_idx_session_turns_requested_thinking_level").on(table.sessionId, table.sequence).where(sql`(${table.meta}->>'requestedThinkingLevel') is not null`),
@@ -1602,6 +1666,59 @@ export const inboxItems = v2.table(
   }),
 );
 
+export const sessionAsks = v2.table(
+  "session_asks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    spaceId: uuid("space_id").notNull(),
+    sessionId: uuid("session_id").notNull(),
+    turnId: uuid("turn_id"),
+    toolCallId: varchar("tool_call_id", { length: 255 }),
+    submissionId: varchar("submission_id", { length: 255 }),
+    requestSource: jsonb("request_source").$type<import("@cohub/protocol/provenance").RequestSource | null>(),
+    initiator: varchar("initiator", { length: 20 }).$type<import("@cohub/protocol").SessionInitiator>().notNull(),
+    trigger: jsonb("trigger").$type<{ event: string; path: string; scope: "space" | "platform" } | null>(),
+    requestedBy: varchar("requested_by", { length: 255 }).notNull(),
+    answererId: varchar("answerer_id", { length: 255 }).notNull(),
+    title: text("title"),
+    state: jsonb("state").$type<import("@cohub/protocol").DecisionState | null>(),
+    questions: jsonb("questions").$type<Record<string, import("@cohub/protocol").DecisionQuestion>>().notNull(),
+    status: varchar("status", { length: 20 }).$type<import("@cohub/protocol").AskStatus>().notNull().default("pending"),
+    answers: jsonb("answers").$type<Record<string, import("@cohub/protocol").AskAnswer> | null>(),
+    answeredBy: varchar("answered_by", { length: 255 }),
+    answeredAt: timestamp("answered_at", { withTimezone: true }),
+    cancelledBy: varchar("cancelled_by", { length: 255 }),
+    cancelReason: varchar("cancel_reason", { length: 20 }).$type<import("@cohub/protocol").AskCancelReason | null>(),
+    subject: jsonb("subject").$type<{ kind: "generation"; quoteUsd: number | null } | null>(),
+    subjectDigest: varchar("subject_digest", { length: 64 }),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    consumedBy: varchar("consumed_by", { length: 255 }),
+    continuation: varchar("continuation", { length: 20 }).$type<import("@cohub/protocol").AskContinuation>().notNull(),
+    continuationStatus: varchar("continuation_status", { length: 20 }).$type<import("@cohub/protocol").AskContinuationStatus | null>(),
+    continuationTurnId: uuid("continuation_turn_id"),
+    continuationError: text("continuation_error"),
+    continuationAttempts: integer("continuation_attempts").notNull().default(0),
+    heldKind: varchar("held_kind", { length: 20 }).$type<"prompt" | null>(),
+    heldPayload: jsonb("held_payload").$type<Record<string, unknown> | null>(),
+    heldResume: jsonb("held_resume").$type<Record<string, unknown> | null>(),
+    heldPurgedAt: timestamp("held_purged_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    sessionPendingIdx: index("v2_idx_session_asks_session_pending").on(table.sessionId, table.createdAt).where(sql`${table.status} = 'pending'`),
+    sessionCreatedIdx: index("v2_idx_session_asks_session_created").on(table.sessionId, table.createdAt.desc()),
+    pendingExpiryIdx: index("v2_idx_session_asks_pending_expiry").on(table.expiresAt).where(sql`${table.status} = 'pending' and ${table.expiresAt} is not null`),
+    turnCallIdx: uniqueIndex("v2_uidx_session_asks_turn_call").on(table.turnId, table.toolCallId).where(sql`${table.continuation} in ('suspend', 'live')`),
+    openPermitIdx: index("v2_idx_session_asks_open_permit").on(table.sessionId, table.subjectDigest).where(sql`${table.subjectDigest} is not null and ${table.consumedAt} is null`),
+    continuationPendingIdx: index("v2_idx_session_asks_continuation_pending").on(table.updatedAt).where(sql`${table.continuationStatus} = 'pending'`),
+    stalledIdx: index("v2_idx_session_asks_stalled").on(table.sessionId).where(sql`${table.continuationStatus} in ('blocked', 'failed')`),
+    pendingSubmissionIdx: uniqueIndex("v2_uidx_session_asks_pending_submission").on(table.sessionId, table.submissionId).where(sql`${table.status} = 'pending' and ${table.submissionId} is not null`),
+    heldPurgeIdx: index("v2_idx_session_asks_held_purge").on(table.updatedAt).where(sql`${table.heldPayload} is not null and ${table.status} <> 'pending'`),
+  }),
+);
+
 export const notificationPreferences = v2.table(
   "notification_preferences",
   {
@@ -1685,5 +1802,97 @@ export const byokProviderGrants = v2.table(
   (table) => ({
     pk: primaryKey({ name: "v2_pk_byok_provider_grants", columns: [table.providerId, table.granteeId] }),
     granteeIdx: index("v2_idx_byok_provider_grants_grantee").on(table.granteeId),
+  }),
+);
+
+/** A computer a user paired with Cohub; its sandboxd serves Spaces from its folders through the relay. */
+export const machines = v2.table(
+  "machines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    name: varchar("name", { length: 63 }).notNull(),
+    hostname: varchar("hostname", { length: 255 }).notNull(),
+    os: varchar("os", { length: 32 }).notNull(),
+    arch: varchar("arch", { length: 32 }).notNull(),
+    version: varchar("version", { length: 64 }),
+    /** SHA-256 of the machine's credential; the credential itself stays on the machine. */
+    credentialHash: varchar("credential_hash", { length: 64 }).notNull(),
+    /** The relay connection serving it now; null while offline. */
+    connectionId: varchar("connection_id", { length: 64 }),
+    /** The sandboxd process behind that connection: only it may claim or lose runs. */
+    instanceId: varchar("instance_id", { length: 64 }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userNameUniqueIdx: uniqueIndex("v2_uq_machines_user_name").on(table.userId, table.name),
+    credentialUniqueIdx: uniqueIndex("v2_uq_machines_credential_hash").on(table.credentialHash),
+  }),
+);
+
+/** Users a machine is shared with; they reach it as `<owner username>/<name>`. */
+export const machineGrants = v2.table(
+  "machine_grants",
+  {
+    machineId: uuid("machine_id").notNull(),
+    granteeId: varchar("grantee_id", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_machine_grants", columns: [table.machineId, table.granteeId] }),
+    granteeIdx: index("v2_idx_machine_grants_grantee").on(table.granteeId),
+  }),
+);
+
+/** Commands run on a machine; each is a Task Run, which holds its state. */
+export const machineRuns = v2.table(
+  "machine_runs",
+  {
+    taskRunId: uuid("task_run_id").primaryKey(),
+    machineId: uuid("machine_id").notNull(),
+    /** Set when someone asks to stop it while it runs; the machine stops it when it next syncs. */
+    stopRequestedAt: timestamp("stop_requested_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    machineCreatedIdx: index("v2_idx_machine_runs_machine_created").on(table.machineId, table.createdAt),
+  }),
+);
+
+export const userConnections = v2.table(
+  "user_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    connector: varchar("connector", { length: 32 }).$type<ConnectorId>().notNull(),
+    accountId: varchar("account_id", { length: 255 }).notNull(),
+    label: text("label").notNull(),
+    name: text("name"),
+    avatarUrl: text("avatar_url"),
+    scopes: jsonb("scopes").$type<string[]>().notNull(),
+    settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
+    secret: text("secret").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    refreshExpiresAt: timestamp("refresh_expires_at", { withTimezone: true }),
+    renewAt: timestamp("renew_at", { withTimezone: true }),
+    status: varchar("status", { length: 16 }).$type<ConnectionStatus>().notNull().default("active"),
+    error: text("error"),
+    refreshClaim: varchar("refresh_claim", { length: 64 }),
+    refreshClaimedAt: timestamp("refresh_claimed_at", { withTimezone: true }),
+    exclusiveKey: varchar("exclusive_key", { length: 300 }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    /** Renewals keep it; listeners restart when it changes. */
+    signedInAt: timestamp("signed_in_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userAccountUniqueIdx: uniqueIndex("v2_uq_user_connections_user_account").on(table.userId, table.connector, table.accountId),
+    exclusiveKeyUniqueIdx: uniqueIndex("v2_uq_user_connections_exclusive_key").on(table.exclusiveKey),
+    renewAtIdx: index("v2_idx_user_connections_renew_at").on(table.renewAt).where(sql`${table.status} = 'active' and ${table.renewAt} is not null`),
+    statusCheck: check("v2_chk_user_connections_status", sql`${table.status} in ('active', 'needs_reauth')`),
   }),
 );

@@ -1,7 +1,7 @@
 ---
 title: 计费、Space 钱包与商业化
 description: 查看个人余额与按量计费明细，为共享 Space 钱包充值或开启公开助力，并在 Space 商务中创建一次性产品与权益供已发布 App 售卖。
-seoDescription: 在 Cohub 中查看个人余额、账单活动与用量统计，通过划转已购余额或在线支付为共享 Space 钱包充值并开启公开助力，以及在 Space 商务中创建一次性产品、功能与积分权益并绑定到已发布 App。使用 Web UI 与 CLI 管理计费、钱包与商业化。
+seoDescription: 在 Cohub 中查看个人余额、账单活动与用量统计，通过划转付费余额或在线支付为共享 Space 钱包充值并开启公开助力，以及在 Space 商务中创建一次性产品、功能与积分权益并绑定到已发布 App。使用 Web UI 与 CLI 管理计费、钱包与商业化。
 ---
 
 本页说明如何查看你的个人 Cohub 余额与按量计费明细，如何为共享 Space 钱包充值以统一支付 Space 内的用量，以及如何通过 Space 商务在已发布 App 中售卖一次性产品与权益。
@@ -63,11 +63,11 @@ cohub me activity --from 2026-01-01 --to 2026-02-01
 
 | 方式 | 入口 | 规则与限制 |
 | --- | --- | --- |
-| **划转个人余额（档位或自定义金额）** | **Space 钱包**（`/spaces/<spaceId>/wallet`）、`/spaces/<spaceId>/fund` 或 `cohub spaces wallet transfer` | 将**已购**个人余额划入 Space 钱包，仅支持 **$1 至 $5,000** 的整数美元。自定义金额（**其他金额**）仅支持余额支付。免费额度与订阅额度不可划转（随充值包附赠的额度计入已购额度），划转不可撤回。 |
+| **划转个人余额（档位或自定义金额）** | **Space 钱包**（`/spaces/<spaceId>/wallet`）、`/spaces/<spaceId>/fund` 或 `cohub spaces wallet transfer` | 将**付费**个人余额（购买和订阅获得的额度）划入 Space 钱包，仅支持 **$1 至 $5,000** 的整数美元。自定义金额（**其他金额**）仅支持余额支付。免费额度与活动额度不可划转（随充值包附赠的额度计入已购额度），划转不可撤回。 |
 | **在线支付（目录档位）** | **Space 钱包**、`/spaces/<spaceId>/fund` 或 `cohub spaces wallet recharge` | 通过在线结账购买一次性钱包充值档位（无额外赠送额度）。在网页端选择档位时，若你的可转余额足以覆盖该档位，默认优先余额支付，也可点击 **改为在线支付**。 |
-| **公开助力** | `/spaces/<spaceId>/fund` 或已发布 App 顶栏的 **助力** 按钮 | 当 Space 主持者开启 **公开助力** 后，任何已登录用户都可为该钱包充值；但查看钱包余额与明细仍限于拥有 `space.view` 权限的用户。 |
+| **公开助力** | `/spaces/<spaceId>/fund` 或已发布 App 顶栏的 **助力** 按钮 | 当 Space 主持者开启 **公开助力** 后，任何已登录用户都可为该钱包充值；但查看钱包余额与明细仍限于拥有 `space.view` 权限的用户。通过 App 的 **助力** 按钮划转的余额，会在钱包明细中显示来自哪个 App。 |
 
-你的**可转余额**按 `min(剩余一次性已购额度, 累计已购额度 − 净已划转额度, 净余额)` 计算。余额划转仅允许用户本人登录会话发起，Agent 执行令牌与 App 会话无法调用。
+你的**可转余额**按 `min(剩余付费额度, 累计保留的付费额度 − 净已划转额度, 净余额)` 计算。付费额度指一次性购买和已付费订阅周期发放的额度；已过期的订阅周期只计入其中实际用掉的部分。余额划转仅允许用户本人登录会话发起，Agent 执行令牌与 App 会话无法调用。
 
 若划转中途中断并返回 `processing`，后台恢复任务会自动继续入账，或将未入账部分按原额度类型与有效期退回你的个人余额。
 
@@ -85,7 +85,7 @@ cohub me activity --from 2026-01-01 --to 2026-02-01
 cohub -s <space> spaces wallet balance
 cohub -s <space> spaces wallet funding            # 查看充值档位、公开助力状态与你的可转余额
 cohub -s <space> spaces wallet catalog
-cohub -s <space> spaces wallet transfer 50        # 从已购个人余额划转整数美元（$1-$5,000）
+cohub -s <space> spaces wallet transfer 50        # 从付费个人余额划转整数美元（$1-$5,000）
 cohub -s <space> spaces wallet transfer-status <request-uuid>
 cohub -s <space> spaces wallet recharge <product-key>
 cohub -s <space> spaces wallet confirm <request-uuid>
@@ -94,6 +94,33 @@ cohub -s <space> spaces wallet activity --json
 ```
 
 当 `transfer` 或 `recharge` 遇到网络超时或 5xx 导致结果未知时，CLI 会打印带 `--request-id <uuid>` 的重试命令。复用同一个 UUID 会继续原有划转或订单，不会重复扣款。
+
+## 礼物与礼品卡
+
+在**礼品卡**页面（`/gifts`）把付费余额送给别人，**设置 → 账单 → 礼品卡**和定价页也有入口。选一个金额，可选写一句留言，再选择发送方式：
+
+| 发送方式 | 结果 |
+| --- | --- |
+| **生成链接** | 生成礼品卡链接（`/gifts/<id>#<code>`）。最先打开并登录的人可以把它领进自己的余额。被领取之前，你可以在**设置 → 账单 → 礼品卡**里再次复制链接，或**撤回**：金额按原路退回，保留原有的有效期。礼品卡不会过期。 |
+| **直接给某个用户** | 按用户名把金额直接打进对方的余额，对方会按自己的设置收到收件箱、推送和邮件通知。 |
+
+规则：
+
+- **能送多少：**礼物和 Space 钱包转入共用同一份可转出的付费余额（购买和订阅获得的额度）。余额不够时，页面会提供银行卡支付；付款金额先进入你的余额，再从中生成礼物。
+- **对方得到什么：**领取后是对方账户里的已购余额，任何模型、App 和 Space 都能用。领取礼物不算付款，不会触发邀请奖励。
+- **账单流水：**每份礼物都会在余额流水中显示为**送出礼物**、**收到礼物**或**礼物退回**（你撤回礼物，或礼物没能完成而自动退回时）。
+- **会话要求：**生成和撤回礼物需要用户本人直接登录的会话，与余额转入相同。
+
+```bash
+cohub gifts tiers                              # 可选金额与可送出的余额
+cohub gifts send 20 --message "生日快乐"        # 生成礼品卡链接
+cohub gifts send 20 --to alice                 # 直接送给 @alice
+cohub gifts ls                                 # 你送出的礼物，以及还在等待领取的链接
+cohub gifts claim "https://cohub.live/gifts/<id>#<code>"
+cohub gifts reclaim <id>
+```
+
+如果 `send` 以不确定的错误结束，用输出中的 `--request-id <uuid>` 重试；同一个 ID 不会重复扣款。
 
 ## Space 商务与 App 商业化
 
@@ -110,15 +137,15 @@ cohub -s <space> spaces wallet activity --json
 Space 商务由两类对象组成：
 
 1. **权益（Benefits）**——买家购买后获得的能力：
-   - **功能权益（`feature`）：** 用于控制访问权限，可附带扁平 JSON 元数据（值为字符串、数字或布尔值）。创建后仍可修改名称、描述、状态（`active` / `archived`）与元数据。
+   - **功能权益（`feature`）：** 用于控制访问权限，可附带扁平 JSON 元数据（值为字符串、数字或布尔值）。创建后仍可修改名称、描述、状态（`active` / `archived`，归档后不可恢复）与元数据。
    - **积分权益（`credits`）：** 归属当前 Space 的可消耗整数积分（`amount` ≥ 1），可选过期天数（`expiresInDays` ≥ 1）。创建后类型、积分数量与有效期**不可修改**。
 2. **产品（Products）**——买家在结账页购买的商品：
    - 仅支持美元一次性付费，最低 **$0.50**（最多两位小数）。
    - 可选 **包含 Cohub 余额**（`--cohub-balance-usd`）：整数美元，范围 **$1** 至产品售价，购买后会直接充入买家的平台个人余额。对应的 Cohub 余额权益由平台自动托管，不能手动编辑、绑定或解绑。
    - **不可变字段：** 系统 Key（`productKey`）、售价（`amountUsd`）与包含的 Cohub 余额在**创建后均不可修改**。需要调价或变更附带余额时，请归档旧产品并新建带版本的新产品（如 `pro_pack_v2`）。
-   - **可修改字段：** 名称、描述、状态（`draft`、`active`、`archived`）与可见性（`public`、`private`）。草稿（`draft`）产品对买家不可见，且无法绑定权益。
+   - **可修改字段：** 名称、描述、状态（`draft`、`active`、`archived`）与可见性（`public`、`private`）。草稿（`draft`）产品对买家不可见，可在此状态下配置并绑定或解绑权益；归档（`archived`）产品或权益后不可恢复。
 
-将已启用的权益绑定到已启用的产品后，买家完成支付即可立刻生效。
+将已启用的权益绑定到草稿或已启用的产品，待产品启用后买家完成支付即可立刻生效。
 
 ### 与已发布 App 关联
 
@@ -165,13 +192,13 @@ cohub apps commerce orders get --app-id <app-id> --order-id <order-id>
 | 现象或错误 | 原因与处理方式 |
 | --- | --- |
 | Space 钱包有余额，但仍扣了个人余额 | Space 钱包仅在余额足以覆盖**整笔费用**时支付，且不享受个人订阅折扣；否则由仍为正数的个人余额支付。请先将 Space 钱包余额充至高于整笔费用。 |
-| 个人余额足够，但划转提示可转余额不足 | 仅支持划转一次性**已购**余额（`$1–$5,000` 整数美元）；免费发放额度与订阅额度不可划入 Space 钱包。 |
+| 个人余额足够，但划转提示可转余额不足 | 仅支持划转**付费**余额，即购买和订阅获得的额度（`$1–$5,000` 整数美元）；免费发放额度与活动额度不可划入 Space 钱包。 |
 | 在 Sandbox 或 Agent 中运行 `cohub spaces wallet transfer` 报 `transfer_forbidden` | 余额划转要求直接用户登录会话，不接受 Agent 执行令牌或 App 会话。请在用户终端取消 `COHUB_EXECUTION_TOKEN` 并执行 `cohub auth login` 后重试。 |
 | 划转或钱包结账超时、报 5xx 错误 | 使用 CLI 输出的 `--request-id <uuid>` 重试同一笔请求，或用 `cohub spaces wallet transfer-status <uuid>` / `confirm <uuid>` 查询状态；未入账的划转余额会自动退回个人账户。 |
 | 钱包充值不可用（`wallet_business_unavailable` 或 `wallet_unsupported_credits`） | 当前部署未配置独立的 Space 钱包账单业务，或钱包内存在非已购/全局额度；此时用量会照常走个人账单，需由部署方修正配置。 |
 | **Space 设置 → 商务**提示 **管理商务需要 Max 方案**，或 CLI 报 402/403 | 管理 Space 商务同时需要 Space **Host** 角色（`space.commerce.manage`）与有效的 **Max** 方案（`space.commerce` 权益）。 |
 | 无法修改产品售价、附带 Cohub 余额或积分权益数量 | 售价、附带 Cohub 余额以及积分权益的数量与有效期在创建后均不可修改；请归档旧项并创建新版本。 |
-| 绑定权益到草稿产品失败，或编辑 Cohub 余额权益报 403 | 需先将产品状态改为 `active` 再绑定权益；平台托管的 Cohub 余额权益禁止手动绑定、解绑或修改。 |
+| 在已归档产品上绑定或解绑权益失败，或编辑 Cohub 余额权益报 403 | 已归档的产品与权益为只读终态，存在有效履约承诺的产品也不可解绑权益；平台托管的 Cohub 余额权益禁止手动绑定、解绑或修改。 |
 | `cohub apps commerce` 报 `app not found` 或权限不足 | App 商业化接口仅适用于**已发布**的 App；若 App 可见性为 `space`，调用者还需具备该 Space 的 `space.view` 权限。 |
 
 ## 下一步

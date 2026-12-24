@@ -234,6 +234,24 @@ e.g. dust in the world and a toolbar on screen. When the camera tips or turns, t
 screen layer stays upright on the screen, and an anchored one follows where its item
 shows.
 
+## Shot scenes
+
+Captions, credits, sources and letterboxes belong to the picture, not the screen.
+`shot: true` lays a screen scene out in the animation camera's shot instead, in the
+pixels of its `viewport` (1600×900 by default), so it frames the same on every window
+and in every export:
+
+```js
+ctx.scene({
+  band: { type: "shape", position: { x: 0, y: 780 }, size: { width: 1600, height: 120 }, style: { fill: "#000", fillOpacity: 0.55 } },
+  line: { type: "text", position: { x: 80, y: 812 }, props: { text: "1993 · 二楼第一排", fontSize: 44 }, style: { fill: "#fff" } },
+}, { space: "screen", shot: true });
+```
+
+It shows while the animation camera directs the view, rides the framed shot while
+the timeline is open, and hides once a viewer takes the camera. Camera exports draw it
+without `--screen`; other exports leave it out. A shot scene takes no `anchor`.
+
 Menus, tooltips, controllers and characters are ordinary module code. The platform
 has no menu or action-list protocol. Use native items and hit regions for controls.
 For custom Canvas hotspots:

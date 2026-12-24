@@ -3,16 +3,25 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import type { Command } from "commander";
 import {
+  ASK_WAIT_DEFAULT_MS,
+  ASK_WAITING_EXIT_CODE,
   GenerationPolicyError,
   assertGenerationRequestAllowedByPolicy,
+  formatAskOutcome,
+  formatAskWaiting,
+  isHttpErrorCode,
+  type Ask,
   mimeTypeForPath,
   parseGenerationPolicyFromEnv,
+  type CreateGenerationTaskResponse,
   type GenerationContentBlock,
+  type GenerationTaskResult,
 } from "@neta-art/cohub";
 import { probeMediaInfo, type MediaInfo } from "@neta-art/cohub/media";
 import { createClient } from "../client.js";
 import { resolveSpace } from "../space.js";
-import { json as outJson, jsonRequested, ok, error, handleHttp, spinner } from "../output.js";
+import { uploadOnce } from "../upload-cache.js";
+import { json as outJson, jsonRequested, ok, error, handleHttp, reportError, spinner } from "../output.js";
 
 type GenerationSource =
   | { type: "url"; url: string }
@@ -96,6 +105,11 @@ async function parseMediaInput(type: MediaInputType, rawValue: string): Promise<
   const value = rawValue.slice(separator + 1).trim();
   if (!value) return error("Invalid media input", `--${type} ${role}= requires a path or URL`);
   return { type, value, role };
+}
+
+function formatEstimate(amountUsd: number, listAmountUsd: number | null): string {
+  const usd = (value: number) => `$${value.toFixed(value > 0 && value < 0.01 ? 4 : 2)}`;
+  return listAmountUsd !== null && listAmountUsd > amountUsd ? `≈ ${usd(amountUsd)} (list ${usd(listAmountUsd)})` : `≈ ${usd(amountUsd)}`;
 }
 
 /** Uploads a local input and returns its durable URL; `null` keeps it inline. */
@@ -280,6 +294,29 @@ function formatElapsed(ms: number): string {
   return restSeconds > 0 ? `${minutes}m ${restSeconds}s` : `${minutes}m`;
 }
 
+function parseCount(value?: string): number {
+  if (value === undefined) return 1;
+  const count = /^\d+$/.test(value.trim()) ? Number.parseInt(value, 10) : Number.NaN;
+  if (!Number.isSafeInteger(count) || count < 1) return error("Invalid count", "--count must be a positive integer");
+  return count;
+}
+
+function billingDetails(result: GenerationTaskResult): string {
+  return [
+    result.requestId ? `request ID: ${result.requestId}` : null,
+    result.cost !== undefined ? `official cost: ${result.cost}` : null,
+    result.billing ? `billing: ${result.billing.status}` : null,
+    result.billing ? `effective amount: ${result.billing.amountUsd}` : null,
+    result.billing?.discountMultiplier !== undefined
+      ? `multiplier: ${result.billing.discountMultiplier}`
+      : null,
+    result.billing?.quota?.covered
+      ? `quota: ${result.billing.quota.covered}/${result.billing.quota.requested} ${result.billing.quota.tokenType}`
+      : null,
+    result.billing?.reason ? `billing reason: ${result.billing.reason}` : null,
+  ].filter(Boolean).join(", ");
+}
+
 function parseTimeoutMs(value?: string): number | undefined {
   if (!value) return undefined;
   if (!/^\d+$/.test(value.trim())) return error("Invalid timeout", "--timeout-ms must be a positive integer");
@@ -311,7 +348,7 @@ export function registerGenerations(program: Command): void {
   program
     .command("generate")
     .description("Generate multimodal outputs")
-    .argument("[prompt]", "Prompt text; optional when --text or a media input is given")
+    .argument("[prompt]", "Prompt text, if required by the selected model operation")
     .requiredOption("-m, --model <model>", "Multimodal model ID from `cohub models ls --model-type multimodal`")
     .option(
       "--text <role=text>",
@@ -349,7 +386,9 @@ export function registerGenerations(program: Command): void {
     .option("-o, --output <path>", "Save generated output to a file or directory")
     .option("--inline", "Send local input files inline instead of uploading them to an unlisted public URL")
     .option("--async", "Queue the generation task and return immediately")
-    .option("--timeout-ms <ms>", "Maximum time to wait in synchronous mode")
+    .option("--estimate", "Print the estimated cost without generating or uploading anything")
+    .option("-n, --count <n>", "Run the request as this many independent generations, each billed on its own")
+    .option("--timeout-ms <ms>", "Maximum time to wait in synchronous mode (default: 30 minutes, or the model's own limit when longer)")
     .option("--json", "Output as JSON")
     .addHelpText("after", `
 
@@ -367,7 +406,9 @@ Examples:
   cohub -s <space-id> generate "Lip-sync to the reference take" -m seedance-2-0-fast --image reference_image=https://example.com/portrait.png --audio reference_audio=https://example.com/speech.mp3
   cohub -s <space-id> generate -m meshy --param operation=animation --3d <rigging-output-url> --param action_id=92
   cohub -s <space-id> generate -m song2 --text "prompt=upbeat synthwave" --text "lyrics=[Verse] Neon lights" --param seed=42
+  cohub -s <space-id> generate "A calm lake" -m <model> --count 4 -o lakes/
   cohub -s <space-id> generate "A calm lake" -m <model> --async
+  cohub -s <space-id> generate "A calm lake" -m seedance-2-0 --param duration=10 --estimate
 `)
     .action(async (prompt: string | undefined, opts: {
       model: string;
@@ -381,7 +422,9 @@ Examples:
       meta?: string;
       output?: string;
       async?: boolean;
+      estimate?: boolean;
       inline?: boolean;
+      count?: string;
       timeoutMs?: string;
       json?: boolean;
     }) => {
@@ -393,10 +436,21 @@ Examples:
           ...opts.audio.map((value) => parseMediaInput("audio", value)),
           ...opts["3d"].map((value) => parseMediaInput("3d", value)),
         ]);
-        if (prompt === undefined && texts.length === 0 && inputs.length === 0) {
-          return error("Missing prompt", "Pass a prompt, a --text <role>=<text>, or a media input.");
-        }
         validateMediaRoleModes(inputs);
+        const parameters = parseParams(opts.param, opts.parameters);
+        if (prompt === undefined && texts.length === 0 && inputs.length === 0) {
+          const operation = parameters?.operation;
+          if (
+            !parameters ||
+            Array.isArray(parameters) ||
+            !Object.hasOwn(parameters, "operation") ||
+            typeof operation !== "string" ||
+            !operation.trim() ||
+            !Object.keys(parameters).some((name) => name !== "operation" && name.trim())
+          ) {
+            return error("Missing prompt", "Pass a prompt, a --text <role>=<text>, or a media input.");
+          }
+        }
         const spaceId = await resolveSpace(program, { home: true });
         const sessionId = envValue("COHUB_SESSION_ID");
         for (const { value } of inputs) {
@@ -405,7 +459,10 @@ Examples:
           }
         }
 
-        const parameters = parseParams(opts.param, opts.parameters);
+        const count = parseCount(opts.count);
+        if (count > 1 && parameters?.seed !== undefined) {
+          return error("Fixed seed", "A fixed seed makes every generation identical; drop --param seed or use --count 1.");
+        }
         try {
           assertGenerationRequestAllowedByPolicy({
             policy: parseGenerationPolicyFromEnv(process.env),
@@ -427,24 +484,46 @@ Examples:
 
         const meta = parseMeta(opts.meta);
         const client = createClient();
+        if (opts.estimate) {
+          const estimated = await client.generations.estimate({
+            spaceId,
+            model: opts.model,
+            content: [
+              ...(prompt === undefined ? [] : [{ type: "text" as const, text: prompt }]),
+              ...texts.map(({ role, text }) => ({ type: "text" as const, text, meta: { role } })),
+              ...inputs.map(({ type, value, role }) => ({
+                type,
+                ...(/^https?:\/\//.test(value) ? { source: { type: "url" as const, url: value } } : {}),
+                ...(role ? { meta: { role } } : {}),
+              })),
+            ],
+            parameters,
+            meta,
+            ...(count > 1 ? { count } : {}),
+          });
+          if (jsonRequested(opts)) return outJson(estimated);
+          if (estimated.amountUsd === null) return error("No estimate", `${opts.model} cannot be priced before it runs.`);
+          console.log(formatEstimate(estimated.amountUsd, estimated.listAmountUsd));
+          return;
+        }
         // Validate everything first, so rejected requests never upload files.
         const upload: InputUploader = opts.inline ? null : async (path, mimeType) => {
-          const asset = await client.publicAssets.uploadGenerationInput({
+          const { url, reused } = await uploadOnce({ spaceId, path, mimeType }, async () => (await client.publicAssets.uploadGenerationInput({
             spaceId,
             sessionId,
             file: await openAsBlob(path, { type: mimeType }),
             mimeType,
             filename: basename(path),
-          });
-          process.stderr.write(`  Uploaded ${path} to an unlisted public URL; use --inline to keep inputs private.\n`);
-          return asset.publicUrl;
+          })).publicUrl);
+          if (!reused) process.stderr.write(`  Uploaded ${path} to an unlisted public URL; use --inline to keep inputs private.\n`);
+          return url;
         };
         const content: GenerationContentBlock[] = [
           ...(prompt === undefined ? [] : [{ type: "text" as const, text: prompt }]),
           ...texts.map(({ role, text }) => ({ type: "text" as const, text, meta: { role } })),
           ...await Promise.all(inputs.map((input) => mediaContent(input, upload))),
         ];
-        const created = await client.generations.create({
+        const submit = () => client.generations.create({
           spaceId,
           sessionId,
           turnId: envValue("COHUB_TURN_ID"),
@@ -452,7 +531,31 @@ Examples:
           content,
           parameters,
           meta,
+          ...(count > 1 ? { count } : {}),
         });
+        let created: CreateGenerationTaskResponse | undefined;
+        while (!created) {
+          try {
+            created = await submit();
+          } catch (submitError) {
+            const ask = needsConfirmation(submitError);
+            if (!ask || !sessionId) throw submitError;
+            if (ask.continuation.kind === "suspend" && ask.status === "pending") {
+              if (jsonRequested(opts)) outJson({ ask });
+              else console.log(formatAskWaiting(ask.id, true));
+              process.exitCode = ASK_WAITING_EXIT_CODE;
+              return;
+            }
+            process.stderr.write(`  ${formatAskWaiting(ask.id, true)}\n`);
+            const settled = await client.space(spaceId).session(sessionId).getAsk(ask.id, { wait: true, timeoutMs: ASK_WAIT_DEFAULT_MS });
+            if (settled.status === "pending") return error("Still waiting", `Answer ask ${ask.id}, then run the command again.`);
+            if (settled.status !== "answered") return error("Not confirmed", formatAskOutcome(settled));
+          }
+        }
+
+        if (count > 1) {
+          return await waitForGenerations(client, created, count, opts);
+        }
 
         if (opts.async) {
           if (jsonRequested(opts)) return outJson(created);
@@ -490,27 +593,88 @@ Examples:
           });
         }
         printGeneration(result.output, outputMedia);
-        if (result.requestId || result.cost !== undefined || result.billing) {
-          const details = [
-            result.requestId ? `request ID: ${result.requestId}` : null,
-            result.cost !== undefined ? `official cost: ${result.cost}` : null,
-            result.billing ? `billing: ${result.billing.status}` : null,
-            result.billing ? `effective amount: ${result.billing.amountUsd}` : null,
-            result.billing?.discountMultiplier !== undefined
-              ? `multiplier: ${result.billing.discountMultiplier}`
-              : null,
-            result.billing?.quota?.covered
-              ? `quota: ${result.billing.quota.covered}/${result.billing.quota.requested} ${result.billing.quota.tokenType}`
-              : null,
-            result.billing?.reason ? `billing reason: ${result.billing.reason}` : null,
-          ].filter(Boolean).join(", ");
-          if (details) process.stderr.write(`  ${details}\n`);
-        }
+        const details = billingDetails(result);
+        if (details) process.stderr.write(`  ${details}\n`);
         if (savedPaths.length > 0) ok(`Saved to ${savedPaths.join(", ")}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
     });
+}
+
+const needsConfirmation = (submitError: unknown) =>
+  isHttpErrorCode(submitError, "generation_needs_confirmation") ? (submitError.body as { ask?: Ask } | undefined)?.ask ?? null : null;
+
+type GenerationOutcome =
+  | ({ taskRunId: string; outputMedia?: OutputMedia[] } & GenerationTaskResult)
+  | { taskRunId: string; error: string };
+
+async function waitForGenerations(
+  client: ReturnType<typeof createClient>,
+  created: CreateGenerationTaskResponse,
+  count: number,
+  opts: { async?: boolean; json?: boolean; output?: string; timeoutMs?: string },
+): Promise<void> {
+  const taskRunIds = created.taskRunIds ?? [created.taskRunId];
+  const total = taskRunIds.length;
+  if (total < count) process.stderr.write(`  Queued ${total} of ${count} generations.\n`);
+  if (opts.async) {
+    if (jsonRequested(opts)) outJson(created);
+    else {
+      const reserved = created.reservation ? `\n    reserved: ${created.reservation.amountUsd} USD` : "";
+      ok(`${total} generations queued — task IDs:\n    ${taskRunIds.join("\n    ")}${reserved}\n    Use \`cohub tasks get <task-id> --json\` to inspect them later.`);
+    }
+    if (total < count) reportError(`${count - total} of ${count} generations could not be queued`);
+    return;
+  }
+
+  const spin = spinner();
+  const startedAt = Date.now();
+  const timeoutMs = parseTimeoutMs(opts.timeoutMs);
+  let finished = 0;
+  const progress = () => `Generating ${finished}/${total}... ${formatElapsed(Date.now() - startedAt)}`;
+  if (!jsonRequested(opts)) {
+    process.stderr.write(`  ${total} generations queued — task IDs: ${taskRunIds.join(", ")}\n`);
+    spin.start(progress());
+  }
+  const outcomes: GenerationOutcome[] = [];
+  for (const taskRunId of taskRunIds) {
+    try {
+      const result = await client.generations.wait(taskRunId, {
+        timeoutMs: timeoutMs && Math.max(1, startedAt + timeoutMs - Date.now()),
+        onPoll: () => spin.update(progress()),
+      });
+      outcomes.push({ taskRunId, ...result });
+    } catch (waitError) {
+      outcomes.push({ taskRunId, error: waitError instanceof Error ? waitError.message.split("\n")[0] ?? "" : String(waitError) });
+    }
+    finished += 1;
+    spin.update(progress());
+  }
+  const failed = outcomes.filter((outcome) => "error" in outcome).length + count - total;
+  if (!jsonRequested(opts)) spin.stop(`${count - failed} of ${count} generations completed, ${formatElapsed(Date.now() - startedAt)}`);
+
+  const succeeded = outcomes.flatMap((outcome) => ("error" in outcome ? [] : [outcome]));
+  const [savedPaths] = await Promise.all([
+    opts.output ? saveOutputs(succeeded.flatMap((outcome) => outcome.output), opts.output) : Promise.resolve([]),
+    Promise.all(succeeded.map(async (outcome) => {
+      const media = await probeOutputs(outcome.output);
+      if (media.length > 0) outcome.outputMedia = media;
+    })),
+  ]);
+  if (jsonRequested(opts)) {
+    outJson({ results: outcomes, ...(savedPaths.length > 0 ? { savedPaths } : {}) });
+  } else {
+    for (const [index, outcome] of outcomes.entries()) {
+      console.log(`[${index + 1}/${total}] task ${outcome.taskRunId}${"error" in outcome ? ` failed: ${outcome.error}` : ""}`);
+      if ("error" in outcome) continue;
+      printGeneration(outcome.output, outcome.outputMedia ?? []);
+      const details = billingDetails(outcome);
+      if (details) process.stderr.write(`  ${details}\n`);
+    }
+    if (savedPaths.length > 0) ok(`Saved to ${savedPaths.join(", ")}`);
+  }
+  if (failed > 0) reportError(`${failed} of ${count} generations failed`);
 }
 
 function collect(value: string, previous: string[]): string[] {

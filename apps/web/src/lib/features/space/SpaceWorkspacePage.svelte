@@ -32,7 +32,9 @@ import { Check, Copy } from "lucide-svelte";
 import { flushSync, onDestroy, onMount, tick, untrack } from "svelte";
 import {
 	type AccessState,
+	classifyAccessError,
 	isBlockingAccessState,
+	isUnreachableError,
 } from "#lib/access/access-state.ts";
 import { canViewSpaceCost } from "#lib/activity.ts";
 import { appDisplayTitle } from "#lib/app-page-meta.ts";
@@ -47,6 +49,7 @@ import {
 import { reconcileSpaceFsSequence } from "#lib/cache/space-fs-sequence.ts";
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
+import OperationMark from "#lib/components/OperationMark.svelte";
 import ResizeHandle from "#lib/components/ResizeHandle.svelte";
 import ResourceLabelPicker from "#lib/components/ResourceLabelPicker.svelte";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
@@ -113,8 +116,15 @@ import {
 	parseResourceLabelRealtimePayload,
 	syncResourceLabelsToCache,
 } from "#lib/labels/resource-label-cache-sync.ts";
-import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
+import {
+	useCanSplitWorkspace,
+	useCompactShell,
+} from "#lib/layout/compact-shell.svelte.ts";
 import type { ResizeSession, ResizeStart } from "#lib/layout/pointer-resize.ts";
+import {
+	publishSpaceAccess,
+	readShellChrome,
+} from "#lib/layout/shell-chrome.svelte.ts";
 import { DURATION_PANEL } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
@@ -142,6 +152,7 @@ import {
 	buildSpaceSessionRoute,
 	buildSpaceTaskRoute,
 } from "#lib/space-routes.ts";
+import { trackUnsavedWork } from "#lib/stale-client.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { insertComposerSnippet } from "#lib/stores/composer-insert.ts";
 import { sessionStore, startSessionSync } from "#lib/stores/session-store.ts";
@@ -149,6 +160,7 @@ import { toSpaceIdPath } from "#lib/stores/space-address.ts";
 import { cacheSpaceRecordSoon } from "#lib/stores/space-record-cache.ts";
 import { mergeCachedTaskRun } from "#lib/stores/task-runs-cache.ts";
 import { uiState } from "#lib/stores/ui.svelte.ts";
+import { reachability } from "#lib/sync/reachability.ts";
 import type { LocalUploadEntry } from "#lib/upload-entries.ts";
 import {
 	denyWorkspaceAsset,
@@ -192,6 +204,7 @@ import SpaceRouteDetailHost, {
 	type RouteDetailView,
 } from "./modules/SpaceRouteDetailHost.svelte";
 import SpaceWorkspaceHeader from "./modules/SpaceWorkspaceHeader.svelte";
+import { sameSpaceSessionLink } from "./modules/session-link.ts";
 import {
 	createSpaceBootstrapController,
 	withBootstrapCacheTimeout,
@@ -209,6 +222,7 @@ import { createSpaceRealtimeController } from "./modules/space-realtime-controll
 import { createSpaceStatusController } from "./modules/space-status-controller.svelte.ts";
 import { createWindowManager } from "./modules/window-manager.svelte.ts";
 import {
+	buildSpaceFileWindowRoute,
 	encodeWindowParam,
 	readAppHash,
 	readWindowFromSearch,
@@ -249,7 +263,6 @@ type Props = {
 			| "app"
 			| "task";
 		sessionId?: string | null;
-		filePath?: string | null;
 		windowKind?: "file" | "board" | "port" | "app" | null;
 		windowKey?: string | null;
 		checkpointId?: string | null;
@@ -287,8 +300,6 @@ const routePreviewRef = $derived.by((): WindowRef | null => {
 	if (preview) return preview;
 	const legacyFile = searchParams.get("file");
 	if (legacyFile) return { kind: "file", key: legacyFile };
-	// Legacy residual for old /files routes.
-	if (data.filePath) return { kind: "file", key: data.filePath };
 	return null;
 });
 const routeCheckpointId = $derived(data.checkpointId ?? null);
@@ -321,6 +332,8 @@ const routeTurnSequence = $derived.by(() => {
 		: null;
 });
 const isMobile = $derived(useCompactShell());
+const canSplitWorkspace = $derived(useCanSplitWorkspace());
+const isNarrow = $derived(!canSplitWorkspace);
 const isRouteDetailView = $derived(
 	routeView === "checkpoint-new" ||
 		routeView === "checkpoint" ||
@@ -345,13 +358,35 @@ function hasAccessPermission(permission: Permission): boolean {
 const canManageSessionAccess = $derived(
 	hasAccessPermission("session.access.manage"),
 );
+const NO_PERMISSIONS: readonly Permission[] = [];
 // True when the backend returned only minimal info (session-level access only)
 const spaceHasMinimalAccess = $derived(space?.accessLevel === "minimal");
+const spaceAccessLevel = $derived(
+	space ? (spaceHasMinimalAccess ? "minimal" : "full") : null,
+);
+const readerView = $derived(
+	readShellChrome(
+		{ spaceId, sessionId: routeView === "session" ? routeSessionId : null },
+		{
+			isAuthenticated: authStore.isAuthenticated,
+			userUuid: authStore.userUuid,
+		},
+		spaceAccessLevel,
+	) === "reader",
+);
+const workspaceDataAllowed = $derived(
+	!spaceHasMinimalAccess &&
+		!readerView &&
+		(authStore.isAuthenticated || Boolean(space)),
+);
+$effect(() => {
+	publishSpaceAccess(spaceId, spaceAccessLevel, authStore.userUuid);
+});
 // Right sidebar (files panel) is only available when the user has full space
 // access. While the space is still loading or the user only has session-level
 // access, the sidebar stays collapsed to prevent layout jumps.
 const rightSidebarAvailable = $derived(
-	Boolean(space) && !spaceHasMinimalAccess,
+	Boolean(space) && !spaceHasMinimalAccess && !readerView,
 );
 const canEditFiles = $derived(hasAccessPermission("file.edit"));
 const canEditSpace = $derived(hasAccessPermission("space.edit"));
@@ -393,6 +428,7 @@ const sessionChat = createSessionChatHost({
 				reset: false,
 			});
 		},
+		toTask: (taskRunId) => openTask(taskRunId),
 		toTurn: async (sessionId, sequence) => {
 			// Merge turn + current preview; buildSpaceSessionTurnRoute alone drops preview.
 			await goto(
@@ -520,6 +556,18 @@ const displayNames = $derived(
 	),
 );
 async function openMessageUrl(href: string, event: MouseEvent) {
+	// The Chats inbox spans Spaces, so only a Space workspace claims its links.
+	const sessionLink =
+		scope.kind === "space" && spaceId
+			? sameSpaceSessionLink(href, page.url, spaceId)
+			: null;
+	if (sessionLink) {
+		event.preventDefault();
+		await goto(sessionHref(spaceId, sessionLink.sessionId, sessionLink.turn), {
+			reset: false,
+		});
+		return;
+	}
 	try {
 		const url = new URL(href, page.url.href);
 		if (url.origin !== page.url.origin || !url.pathname.includes("/w/")) return;
@@ -646,7 +694,8 @@ async function resolveDefaultFileApp(path: string) {
 
 // File opens consult the installed Apps; warm the cache so the first stays instant.
 $effect(() => {
-	if (spaceId) void readInstalledApps(spaceId).catch(() => {});
+	if (spaceId && workspaceDataAllowed)
+		void readInstalledApps(spaceId).catch(() => {});
 });
 
 $effect(() => {
@@ -829,8 +878,8 @@ async function loadPublishedAppMeta(appId: string) {
 	return (await loadAppPreview(sdk.apps, appId)).app.meta ?? null;
 }
 
-function showWorkspaceNotice(message: string) {
-	workspaceNotice = message;
+function showWorkspaceNotice(message: string, action?: "delete") {
+	workspaceNotice = { message, action };
 	if (workspaceNoticeTimer) clearTimeout(workspaceNoticeTimer);
 	workspaceNoticeTimer = setTimeout(() => {
 		workspaceNotice = null;
@@ -1012,7 +1061,9 @@ const inlinePortPreview = $derived(portPreview.preview);
 const inlinePortTabs = $derived(portPreview.previews);
 const activeInlinePort = $derived(portPreview.activePort);
 const portReadyToast = $derived(portPreview.readyToast);
-let workspaceNotice = $state<string | null>(null);
+let workspaceNotice = $state<{ message: string; action?: "delete" } | null>(
+	null,
+);
 let workspaceNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 const spaceStatus = createSpaceStatusController({
 	getSpaceId: () => spaceId,
@@ -1026,19 +1077,20 @@ const spaceStatus = createSpaceStatusController({
 		cacheSpaceRecordSoon(nextSpace);
 	},
 });
-const spaceLoadError = $derived(spaceStatus.loadError);
+const spaceLoadError = $derived(
+	space && isUnreachableError(spaceStatus.loadFailure)
+		? ""
+		: spaceStatus.loadError,
+);
 const spaceAccessState = $derived.by<AccessState>(() => {
 	if (spaceLoadError) {
-		const status = spaceStatus.loadErrorStatus;
-		if (status === 404) return { kind: "not-found", resource: "space" };
-		if (status === 403)
-			return {
-				kind: "forbidden",
-				isAuthenticated: authStore.isAuthenticated,
-				resource: "space",
-			};
-		if (status === 401) return { kind: "unauthorized" };
-		return { kind: "error", message: spaceLoadError };
+		const state = classifyAccessError(spaceStatus.loadFailure, {
+			isAuthenticated: authStore.isAuthenticated,
+			resource: "space",
+		});
+		return state.kind === "error"
+			? { ...state, message: spaceLoadError }
+			: state;
 	}
 	if (!space) return { kind: "loading" };
 	if (spaceHasMinimalAccess) return { kind: "minimal" };
@@ -1120,7 +1172,7 @@ const boardPreview = createBoardWindowController({
 		activeFsSource.kind === "checkpoint" ? activeFsSource.checkpointId : null,
 	checkpointBoardMissing: () =>
 		m.board_checkpoint_missing({}, { locale: getLocale() }),
-	readFile: fileWorkspace.readActiveFsFile,
+	getFile: fileWorkspace.getActiveFsFile,
 	onOpenPanel: () => {
 		if (uiState.filesColumnHidden) uiState.setFilesColumnHidden(false);
 	},
@@ -1297,6 +1349,7 @@ $effect(() => {
 let workspaceBodyEl = $state<HTMLDivElement | null>(null);
 const previewLayout = createWorkspaceLayoutController({
 	getIsCompact: () => isMobile,
+	getCanSplit: () => canSplitWorkspace,
 	getWorkspaceBodyEl: () => workspaceBodyEl,
 	getFilesAvailable: () => rightSidebarAvailable,
 	getHasPreview: () => Boolean(activeWindowKind),
@@ -1309,6 +1362,7 @@ const mainPanelClip = createDeferredMount(
 	() => DURATION_PANEL,
 );
 const filesColumnHidden = $derived(previewLayout.filesColumnHidden);
+const filesShellHidden = $derived(!isMobile && filesColumnHidden);
 /**
  * Header icon / show-hide semantics: treat empty rail (tree collapsed, no
  * preview) the same as a folded column so the first click always paints.
@@ -1325,22 +1379,22 @@ const filesChromeEffectivelyHidden = $derived(
  * Initial mount follows hidden state so cold start never mounts-then-tears-down.
  */
 const filesColumnMount = createDeferredMount(
-	() => !filesColumnHidden || isMobile,
+	() => !filesShellHidden,
 	() => DURATION_PANEL,
 );
 const filesColumnMounted = $derived(filesColumnMount.mounted);
 const workspaceSplit = $derived(
-	!isMobile && Boolean(activeWindowKind) && !filesColumnHidden,
+	canSplitWorkspace && Boolean(activeWindowKind) && !filesShellHidden,
 );
 const filesTreeWidth = $derived(
-	filesColumnHidden || effectiveRightSidebarCollapsed
+	isMobile || filesColumnHidden || effectiveRightSidebarCollapsed
 		? 0
 		: uiState.rightSidebarWidth,
 );
 const mainDividerResize = $derived.by((): ResizeStart | null => {
-	if (isMobile || mainPanelHidden || filesColumnHidden) return null;
+	if (!canSplitWorkspace || mainPanelHidden || filesShellHidden) return null;
 	if (activeWindowKind) return previewLayout.mainResize;
-	return effectiveRightSidebarCollapsed ? null : resizeFilesTree;
+	return isMobile || effectiveRightSidebarCollapsed ? null : resizeFilesTree;
 });
 
 let pageMounted = $state(false);
@@ -1388,7 +1442,7 @@ function revealMainPanel() {
 }
 
 $effect(() => {
-	previewLayout.handleCompactChange(isMobile);
+	previewLayout.handleCompactChange(isMobile, canSplitWorkspace);
 });
 
 // Apply the space's configured default layout as a fallback — only on a fresh
@@ -1407,17 +1461,19 @@ $effect(() => {
 		const openLayout = uiState.applySpaceDefaultLayoutIfFresh(
 			currentSpaceId,
 			layout,
-			{ hasRoutePreview, isMobile },
+			{ hasRoutePreview, isMobile: isNarrow },
 		);
 		if (!openLayout || !layout.window || hasRoutePreview) return;
-		if (isMobile && routeView === "session" && !isNewSessionRoute) return;
+		if (isNarrow && routeView === "session" && !isNewSessionRoute) return;
 		syncPreviewQuery(layout.window, true);
 	});
 });
 
 let appliedPreviewContextKey: string | null = null;
 let appliedPreviewSessionKey: string | null = null;
-const spacePresence = createSpacePresenceController(() => spaceId);
+const spacePresence = createSpacePresenceController(() =>
+	workspaceDataAllowed ? spaceId : "",
+);
 const danmakuController = createSpaceDanmakuController();
 let danmakuCatchupTimer: ReturnType<typeof setTimeout> | null = null;
 let danmakuCatchupGeneration = 0;
@@ -1435,6 +1491,7 @@ function canRunDanmakuCatchup() {
 	return (
 		inSpaceScope &&
 		pageMounted &&
+		workspaceDataAllowed &&
 		typeof document !== "undefined" &&
 		document.visibilityState === "visible" &&
 		document.hasFocus() &&
@@ -1510,18 +1567,21 @@ const spaceRealtime = createSpaceRealtimeController({
 		scheduleDanmakuCatchup();
 		refreshWallet();
 	},
-	onOnline: () => {
+	onReconnect: () => {
 		fileWorkspace.retryFailedInlineFiles();
 		if (wsConnectionState === "open") {
 			void sessionChat.refreshSessions();
 			void boardPreview.reconcileOpenBoards();
 		}
 	},
-	onOffline: () => undefined,
 	onStatusVisibilityChanged: () => scheduleStatusRefresh(),
 });
 const pageVisible = $derived(spaceRealtime.pageVisible);
 const pageOnline = $derived(spaceRealtime.pageOnline);
+$effect(() => {
+	void pageOnline;
+	untrack(scheduleStatusRefresh);
+});
 const wsConnectionState = $derived(spaceRealtime.connectionState);
 const onlineUsers = $derived(
 	spacePresence.users.filter((user) => user.userId !== authStore.userUuid),
@@ -1547,6 +1607,13 @@ $effect(() => {
 		access: {
 			spaceLoadError,
 			spaceHasMinimalAccess,
+			workspaceDataAllowed,
+			spacePermissions: space
+				? (space.access?.permissions ?? NO_PERMISSIONS)
+				: readerView
+					? NO_PERMISSIONS
+					: undefined,
+			spaceMember: space?.relation === "owner" || space?.relation === "member",
 			canCreateSession,
 			bootstrapping,
 		},
@@ -1838,14 +1905,26 @@ async function openSessionTurn(
 				.then((response) => response.turn.sequence)
 				.catch(() => null)
 		: null;
-	const href = new URL(
-		withCurrentWindow(scope.sessionRoute(targetSpaceId, sessionId)),
-		window.location.origin,
-	);
-	if (sequence != null) href.searchParams.set("turn", String(sequence));
-	await goto(`${href.pathname}${href.search}`, {
+	await goto(sessionHref(targetSpaceId, sessionId, sequence), {
 		reset: false,
 	});
+}
+
+function sessionHref(
+	targetSpaceId: string,
+	sessionId: string | null,
+	turn: string | number | null,
+) {
+	const href = new URL(
+		withCurrentWindow(
+			sessionId
+				? scope.sessionRoute(targetSpaceId, sessionId)
+				: scope.newSessionRoute(targetSpaceId),
+		),
+		window.location.origin,
+	);
+	if (turn != null) href.searchParams.set("turn", String(turn));
+	return `${href.pathname}${href.search}`;
 }
 
 async function openBoardActivity(activity: BoardAutomationActivity) {
@@ -2292,6 +2371,12 @@ const unsavedWork = $derived(
 	appPreview.hasDirty() || fileWorkspace.hasDirtyInlineFiles(),
 );
 $effect(() => setHostTabDirty(unsavedWork));
+onMount(() => trackUnsavedWork(() => unsavedWork));
+onMount(() =>
+	reachability.onReconnect(() => {
+		if (spaceStatus.loadFailure) retryLoadSpace();
+	}),
+);
 
 function resizeFilesTree(): ResizeSession | null {
 	if (isMobile || effectiveRightSidebarCollapsed || !workspaceBodyEl)
@@ -2388,8 +2473,13 @@ function handleDownloadNode(node: SpaceFsNode) {
 	fileWorkspace.handleDownloadNode(node);
 }
 async function handleDeleteNode(node: SpaceFsNode) {
+	const origin = spaceId;
 	const deleted = await fileWorkspace.handleDeleteNode(node);
-	if (!deleted) return;
+	if (!deleted || origin !== spaceId) return;
+	showWorkspaceNotice(
+		m.file_deleted_notice({ name: node.name }, { locale: getLocale() }),
+		"delete",
+	);
 	boardPreview.closeBoardsAtPath(node.path, node.type === "dir");
 	appPreview.closeFilesAtPath(node.path, node.type === "dir");
 }
@@ -2399,6 +2489,11 @@ async function openInlineFile(
 ) {
 	if (filesColumnHidden) previewLayout.setFilesColumnHidden(false);
 	await windowManager.openFile(path, options);
+}
+async function openSpaceFile(path: string, fileSpaceId: string) {
+	if (fileSpaceId === spaceId)
+		return openWorkspaceFile(path, { preserveHistory: false });
+	await goto(buildSpaceFileWindowRoute(fileSpaceId, path));
 }
 async function openLinkedInlineFile(target: string | WorkspaceFileLinkTarget) {
 	if (typeof target === "string") await openWorkspaceFile(target);
@@ -2609,7 +2704,7 @@ function editResourceLabels(
 
 function hasResourceActions() {
 	// Session header actions are always session-scoped.
-	return Boolean(activeSessionState?.session);
+	return Boolean(activeSessionState?.session) && !readerView;
 }
 
 function closeResourceActionMenu() {
@@ -2759,9 +2854,6 @@ onMount(() => {
 			void sessionChat.applyBackgroundComposerPayload(payload);
 		},
 	);
-	// The chat panel owns the agent catalog.
-	void sessionChat.loadGenerationModelsCatalog();
-	void sessionChat.loadPromptTemplates();
 	const handleAppNavigationRequest = (event: Event) => {
 		const request = (event as CustomEvent<AppNavigationOpenRequest>).detail;
 		if (!request || request.spaceId !== spaceId) return;
@@ -2943,7 +3035,6 @@ function resetSpaceScopedState(currentSpaceId: string) {
 	sessionChat.enterSpace(currentSpaceId);
 	space = null;
 	spaceConfig = null;
-	activateSpaceConfig(currentSpaceId);
 	spaceStatus.reset();
 	newChatProfileExpanded = false;
 	newChatProfileCanExpand = false;
@@ -2986,22 +3077,27 @@ async function bootstrapSpace(currentSpaceId: string) {
 				.loadSessionState(routeSession)
 				.catch(() => undefined);
 		}
-		const cachedSpace = await withBootstrapCacheTimeout(
-			spaceRecordRepo.getCached(currentSpaceId),
-		);
+		const cacheRead = spaceRecordRepo.getCached(currentSpaceId);
+		const applyCached = (cached: Awaited<typeof cacheRead> | null) => {
+			if (!cached?.space || space || spaceId !== currentSpaceId) return false;
+			space = cached.space;
+			portPreview.setEndpoints(extractPublicEndpoints(cached.space));
+			return true;
+		};
+		const cachedSpace = await withBootstrapCacheTimeout(cacheRead);
 		if (spaceId !== currentSpaceId) return;
-		if (cachedSpace?.space && !space) {
-			space = cachedSpace.space;
-			portPreview.setEndpoints(extractPublicEndpoints(cachedSpace.space));
-		} else if (!space) {
-			await spaceLoad;
+		if (!applyCached(cachedSpace) && !space && !(await spaceLoad)) {
+			applyCached(await cacheRead.catch(() => null));
 		}
 		if (spaceId !== currentSpaceId) return;
-		void sessionChat.refreshSessions();
-		void loadPreviewEndpoints();
-		void loadFileTree();
+		if (workspaceDataAllowed) {
+			void sessionChat.refreshSessions();
+			void loadPreviewEndpoints();
+			void loadFileTree();
+		}
 		if (routeSession) {
 			await sessionLoad;
+			if (spaceId !== currentSpaceId) return;
 			void sessionChat.loadTurnIndex(routeSession);
 		}
 	} catch {
@@ -3013,14 +3109,28 @@ async function bootstrapSpace(currentSpaceId: string) {
 $effect(() => {
 	spaceBootstrap.runForCurrentSpace();
 });
+$effect(() => {
+	const currentSpaceId = spaceId;
+	const allowed = workspaceDataAllowed;
+	untrack(() => {
+		if (allowed) activateSpaceConfig(currentSpaceId);
+		else deactivateSpaceConfig();
+	});
+});
 // Close mobile right drawer when the sidebar becomes unavailable (e.g.
 // entering a minimal-access space) so it doesn't linger from a previous space.
 $effect(() => {
+	uiState.mobileRightDrawerAvailable = rightSidebarAvailable;
 	if (!rightSidebarAvailable) uiState.mobileRightDrawerOpen = false;
+	return () => {
+		uiState.mobileRightDrawerAvailable = false;
+		uiState.mobileRightDrawerOpen = false;
+	};
 });
 $effect(() => {
 	if (!pageMounted) return;
-	const enabled = inSpaceScope && danmakuEnabled && !mainPanelHidden;
+	const enabled =
+		inSpaceScope && workspaceDataAllowed && danmakuEnabled && !mainPanelHidden;
 	void spaceId;
 	void danmakuUserKey();
 	resetDanmakuCatchup();
@@ -3135,7 +3245,7 @@ $effect(() => {
 			sessionKey !== appliedPreviewSessionKey;
 		appliedPreviewSessionKey = sessionKey;
 		if (
-			isMobile &&
+			isNarrow &&
 			sessionChanged &&
 			!preview &&
 			windowManager.suspendForRoute()
@@ -3177,6 +3287,7 @@ const spaceFileDomainProps = $derived.by<
 	canEditFiles,
 	activeFsSidebarSubtitle,
 	isMobile,
+	isPreviewMobile: isNarrow,
 	isRightDrawerVisible,
 	previewFocusMode,
 	previewMainHidden: mainPanelHidden,
@@ -3243,7 +3354,7 @@ const spaceFileDomainProps = $derived.by<
 	onDownloadNode: handleDownloadNode,
 	onUploadFiles: handleUploadFiles,
 	onInsertPathReference: insertPathReference,
-	onOpenInlineFile: openInlineFile,
+	onOpenSpaceFile: openSpaceFile,
 	onOpenWorkspaceFile: (path) =>
 		openWorkspaceFile(path, { preserveHistory: false }),
 	onOpenFileWith: (path) => void openFileWith(path),
@@ -3302,7 +3413,9 @@ const spaceFileDomainProps = $derived.by<
 	onTogglePreviewFocusMode: previewLayout.toggleFocus,
 	onTogglePreviewMain: previewLayout.toggleMain,
 	treeResize: resizeFilesTree,
-	treeVisible: !effectiveRightSidebarCollapsed,
+	treeVisible: isMobile
+		? uiState.mobileRightDrawerOpen
+		: !effectiveRightSidebarCollapsed,
 	onToggleTree: rightSidebarAvailable ? previewLayout.toggleTree : undefined,
 	onEditResourceLabels: editResourceLabels,
 	onInsertFilePathReference: insertFilePathReference,
@@ -3350,7 +3463,6 @@ const headerContext = $derived({
 	activeSessionLoaded: activeSessionState?.loaded ?? false,
 	activeSessionLoading: activeSessionState?.loading ?? false,
 	isNewSessionRoute,
-	wsConnectionState,
 	onlineUsers,
 	activeRouteDetailHeader,
 	activeSessionId,
@@ -3359,6 +3471,10 @@ const headerContext = $derived({
 		? sessionChat.share.hasPermission(activeSessionId)
 		: false,
 	spaceHasMinimalAccess,
+	readerView,
+	signedIn: authStore.isAuthenticated,
+	workspaceDataAllowed,
+	capabilities: sessionChat.activeSessionCapabilities,
 	rightSidebarAvailable,
 	// Icon tracks effective hide (column folded or empty rail with no preview).
 	rightSidebarCollapsed: filesChromeEffectivelyHidden,
@@ -3481,8 +3597,16 @@ const headerActions = {
 	/>
 {/if}
 {#if workspaceNotice}
-	<div class="workspace-notice toast-surface pointer-events-none">
-		{workspaceNotice}
+	{#key workspaceNotice}
+		<div role="status" class="workspace-notice toast-surface pointer-events-none">
+			{#if workspaceNotice.action}<OperationMark operation={workspaceNotice.action} />{/if}
+			<span class="break-words">{workspaceNotice.message}</span>
+		</div>
+	{/key}
+{:else if spaceStatus.restored}
+	<div role="status" class="workspace-notice toast-surface restore-feedback pointer-events-none">
+		<OperationMark operation="restore" />
+		{m.cp_restore_ready({}, { locale: getLocale() })}
 	</div>
 {/if}
 <div
@@ -3595,13 +3719,13 @@ const headerActions = {
   {#if mainDividerResize}
     <ResizeHandle label={m.window_resize_panel({}, { locale })} resize={mainDividerResize} layer="workspace" />
   {/if}
-  {#if filesColumnMounted || isMobile}
+  {#if filesColumnMounted || isNarrow}
   <div
     class="files-column-shell min-h-0"
-    class:files-column-shell--mobile={isMobile}
-    class:files-column-shell--hidden={!isMobile && filesColumnHidden}
-    aria-hidden={!isMobile && filesColumnHidden}
-    inert={!isMobile && filesColumnHidden ? true : undefined}
+    class:files-column-shell--mobile={isNarrow}
+    class:files-column-shell--hidden={filesShellHidden}
+    aria-hidden={filesShellHidden}
+    inert={filesShellHidden ? true : undefined}
   >
     <div class="files-column-shell-inner min-h-0 flex">
       <SpaceFileDomain
@@ -3652,22 +3776,6 @@ const headerActions = {
 {/if}
 
 <style>
-  @keyframes cohub-scroll-to-bottom-in {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 8px);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, 0);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    :global(button[aria-label="Scroll to bottom"]) {
-      animation: none !important;
-    }
-  }
-
   /*
    * Files column shell: clip the whole (preview + tree) unit when the header
    * hides files. 0fr / 1fr grid is width-accurate without measuring the
@@ -3717,7 +3825,7 @@ const headerActions = {
       opacity var(--motion-panel-fade-duration) var(--ease-out);
   }
 
-  @media (min-width: 960px) {
+  @media (min-width: 680px) {
     .workspace-body--split .workspace-main {
       flex: 0 0
         clamp(
@@ -3736,8 +3844,27 @@ const headerActions = {
       pointer-events: none;
       transition:
         flex var(--motion-panel-duration) var(--ease-out),
-        opacity var(--motion-panel-fade-collapse-duration)
-          var(--motion-panel-collapse-ease);
+        opacity var(--motion-panel-fade-collapse-duration) var(--ease-out);
+    }
+  }
+
+  @media (horizontal-viewport-segments: 2) {
+    .workspace-body--split .workspace-main:not(.workspace-main--hidden) {
+      flex: 0 0
+        max(
+          260px,
+          calc(env(viewport-segment-width 0 0, 50%) - var(--shell-rail-width, 0px))
+        );
+    }
+
+    .workspace-body--split .workspace-main:not(.workspace-main--hidden) ~ .files-column-shell {
+      margin-left: max(
+        0px,
+        calc(
+          env(viewport-segment-left 1 0, 0px) -
+            env(viewport-segment-right 0 0, 0px)
+        )
+      );
     }
   }
 
@@ -3773,7 +3900,7 @@ const headerActions = {
     font-size: 12px;
     font-weight: 500;
     pointer-events: none;
-    animation: main-collapse-hint-in 140ms ease-out;
+    animation: main-collapse-hint-in var(--motion-fast) var(--ease-out);
   }
 
   .main-collapse-hint > span {
@@ -3796,7 +3923,7 @@ const headerActions = {
   .workspace-notice {
     position: fixed;
     right: 1rem;
-    bottom: 1rem;
+    bottom: calc(1rem + var(--safe-area-bottom, 0px));
     z-index: var(--z-workspace-toast);
     max-width: min(22rem, calc(100vw - 2rem));
     color: var(--color-text-secondary);
@@ -3806,6 +3933,7 @@ const headerActions = {
   }
 
   :global(.port-ready-toast) {
+    --toast-offset: -4px;
     position: fixed;
     left: 50%;
     top: calc(58px + env(safe-area-inset-top, 0px));
@@ -3833,7 +3961,7 @@ const headerActions = {
     font-size: 12px;
     font-weight: 500;
     text-decoration: none;
-    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
   }
   :global(.port-ready-action:hover) {
     border-color: var(--border-strong);
@@ -3860,7 +3988,7 @@ const headerActions = {
     background: transparent;
     color: var(--text-tertiary);
     cursor: pointer;
-    transition: background 120ms ease, color 120ms ease;
+    transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
   }
   :global(.port-ready-close:hover) {
     background: var(--bg-hover);
@@ -3877,33 +4005,6 @@ const headerActions = {
       align-items: stretch;
       flex-direction: column;
       gap: 8px;
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    :global(.port-ready-toast) {
-      animation: port-ready-toast-enter 140ms ease-out;
-    }
-  }
-  @keyframes port-ready-toast-enter {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -4px);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, 0);
-    }
-  }
-  @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-    @keyframes port-ready-toast-enter {
-      from {
-        opacity: 0;
-        transform: translateY(-4px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
     }
   }
   /* File viewer */
@@ -4005,9 +4106,9 @@ const headerActions = {
     font-weight: 500;
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      box-shadow 120ms ease;
+      background-color var(--motion-fast) var(--ease-out),
+      color var(--motion-fast) var(--ease-out),
+      box-shadow var(--motion-fast) var(--ease-out);
     white-space: nowrap;
   }
   :global(.segmented-btn:hover) { color: var(--text-secondary); }

@@ -155,6 +155,8 @@ func (d *Dispatcher) handle(ctx context.Context, request protocol.RPCRequest, ow
 	switch request.Method {
 	case "fs.read":
 		return accepted, d.complete(request, accepted.OpID, d.handleFSRead(request))
+	case "fs.readChunk":
+		return accepted, d.complete(request, accepted.OpID, d.handleFSReadChunk(request))
 	case "fs.write":
 		return accepted, d.complete(request, accepted.OpID, d.handleFSWrite(request))
 	case "fs.edit":
@@ -181,6 +183,10 @@ func (d *Dispatcher) handle(ctx context.Context, request protocol.RPCRequest, ow
 		return accepted, d.complete(request, accepted.OpID, d.handleMountsSync(request))
 	case "mounts.write":
 		return accepted, d.complete(request, accepted.OpID, d.handleMountsWrite(request))
+	case "mounts.put":
+		return accepted, d.complete(request, accepted.OpID, d.handleMountsPut(request))
+	case "mounts.commit":
+		return accepted, d.complete(request, accepted.OpID, d.handleMountsCommit(request))
 	case "process.start":
 		return accepted, d.handleProcessStart(request, accepted.OpID, ownerIdentity)
 	case "process.abort":
@@ -747,6 +753,9 @@ func (d *Dispatcher) handleFSStat(request protocol.RPCRequest) interface{} {
 		"isFile":      info.Mode().IsRegular(),
 		"size":        info.Size(),
 		"mtimeMs":     protocol.FileTimeMs(info.ModTime()),
+	}
+	if info.Mode().IsRegular() {
+		result["readVersion"] = readVersion(info)
 	}
 	if ctimeMs, ok := fileCtimeMs(info); ok {
 		result["ctimeMs"] = ctimeMs

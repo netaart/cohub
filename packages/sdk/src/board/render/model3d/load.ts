@@ -17,7 +17,7 @@ import {
 import { BufferImageSource, ImageSource, Texture } from "pixi.js";
 import { BOARD_MODEL_CLIP_LIMIT } from "@cohub/protocol/board-model";
 import { type BoardModelClip, boardModelNodes } from "../../model/model-clips.js";
-import { ensureModelWithin, fetchModelBytes, type ModelLoadOptions, type ModelSource, modelDecoders } from "./source.js";
+import { ensureModelWithin, fetchModelBytes, type ModelLoadOptions, type ModelSource, ModelTooLargeError, modelDecoders } from "./source.js";
 import type { ModelStats } from "./view.js";
 
 export type LoadedModel = {
@@ -159,10 +159,20 @@ async function parseGltfModel(bytes: Uint8Array<ArrayBuffer>, binary: boolean, r
 		}),
 	);
 	await normalizeMeshopt(json, buffers);
+	const loaded: Texture[] = [];
 	const loader = {
 		parsers: [],
-		load: ({ src }: { src: string }) => resolve(src).then(decodeTexture).catch(blankTexture),
-		unload: async () => {},
+		async load({ src }: { src: string }) {
+			const texture = await resolve(src).then(decodeTexture).catch((error) => {
+				if (error instanceof ModelTooLargeError) throw error;
+				return blankTexture();
+			});
+			loaded.push(texture);
+			return texture;
+		},
+		async unload() {
+			for (const texture of loaded) texture.destroy(true);
+		},
 	};
 	const images = await loadImages(json, "", Promise.resolve(buffers), loader as unknown as Parameters<typeof loadImages>[3]);
 	const source = await parseGltf(json, buffers, images.textures);

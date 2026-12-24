@@ -6,6 +6,7 @@ import { eq, and, isNull, desc, lt, or } from "drizzle-orm";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
 import { getOptionalAuth, useAuth, requireValidId, authzDenied, getAppSessionPrincipal, type RequestPrincipal } from "../lib/middleware.js";
 import type { Context } from "hono";
+import { notSuspended } from "@cohub/core/permissions";
 import { hasPermission } from "../permissions.js";
 import { disableCronJob, enableCronJob, removeCronJob, updateCronJob } from "../tasks.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "../user-profiles.js";
@@ -141,7 +142,7 @@ router.get("/", async (c) => {
   const jobs = await db
     .select()
     .from(cronJobs)
-    .where(and(eq(cronJobs.userUuid, userId), isNull(cronJobs.deletedAt)))
+    .where(and(eq(cronJobs.userUuid, userId), isNull(cronJobs.deletedAt), notSuspended(cronJobs.spaceId)))
     .orderBy(desc(cronJobs.createdAt));
 
   return c.json({ jobs: await hydrateCronJobUserProfiles(jobs) });
@@ -225,7 +226,7 @@ router.delete("/:id", async (c) => {
       bullJobKey: cronJobs.bullJobKey,
     })
     .from(cronJobs)
-    .where(and(eq(cronJobs.id, cronJobId), isNull(cronJobs.deletedAt)))
+    .where(and(eq(cronJobs.id, cronJobId), isNull(cronJobs.deletedAt), notSuspended(cronJobs.spaceId)))
     .limit(1);
   if (!job) return c.json({ message: "not found" }, 404);
   if (!canStopOwnCronJob(c, user, job) && !(await authorizeCronJobManage(c, user, job))) return authzDenied(c);
@@ -245,7 +246,7 @@ router.patch("/:id", async (c) => {
   const [job] = await db
     .select()
     .from(cronJobs)
-    .where(and(eq(cronJobs.id, cronJobId), isNull(cronJobs.deletedAt)))
+    .where(and(eq(cronJobs.id, cronJobId), isNull(cronJobs.deletedAt), notSuspended(cronJobs.spaceId)))
     .limit(1);
   if (!job) return c.json({ message: "not found" }, 404);
 

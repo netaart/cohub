@@ -56,6 +56,7 @@ type AsrConnectionContext = {
   userId?: string;
   token?: string;
   provider?: VolcAsrProvider;
+  requestId?: string;
   committedText: string;
   partialText: string;
   timeout?: NodeJS.Timeout;
@@ -151,10 +152,10 @@ const startAsr = async (socket: WebSocket, ctx: AsrConnectionContext, message: E
   ctx.committedText = "";
   ctx.partialText = "";
 
-  const volcConfig = getVolcConfig();
   const requestId = message.requestId ?? randomUUID();
+  ctx.requestId = requestId;
   const provider = new VolcAsrProvider({
-    ...volcConfig,
+    ...getVolcConfig(),
     requestId,
     uid: ctx.userId,
     language: message.payload?.language ?? null,
@@ -181,7 +182,14 @@ const startAsr = async (socket: WebSocket, ctx: AsrConnectionContext, message: E
     scheduleIdleClose(socket, ctx);
   });
 
-  await provider.start();
+  try {
+    await provider.start();
+  } catch (error) {
+    if (ctx.provider !== provider) return;
+    closeProvider(ctx);
+    throw error;
+  }
+  if (ctx.provider !== provider) return;
   ctx.timeout = setTimeout(() => {
     provider.stop();
     sendError(socket, "MAX_DURATION_EXCEEDED", "Voice input reached the time limit", requestId);
@@ -198,7 +206,9 @@ const handleAsrMessage = async (socket: WebSocket, ctx: AsrConnectionContext, me
     await startAsr(socket, ctx, message);
     return;
   }
+  if (message.requestId && message.requestId !== ctx.requestId) return;
   if (!ctx.provider) {
+    if (message.type === "asr.cancel") return;
     sendError(socket, "ASR_NOT_STARTED", "asr session is not started", message.requestId);
     return;
   }
@@ -229,6 +239,7 @@ export const handleAsrWebSocketConnection = (socket: WebSocket) => {
 
   socket.on("message", (data) => {
     void (async () => {
+      let requestId: string | undefined;
       try {
         const raw = parseRawMessage(data);
         const authParsed = authMessageSchema.safeParse(raw);
@@ -254,6 +265,7 @@ export const handleAsrWebSocketConnection = (socket: WebSocket) => {
           sendError(socket, "BAD_REQUEST", "invalid asr message");
           return;
         }
+        requestId = parsed.data.requestId;
         await handleAsrMessage(socket, ctx, parsed.data);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -262,6 +274,7 @@ export const handleAsrWebSocketConnection = (socket: WebSocket) => {
           socket,
           message === "message too large" ? "MESSAGE_TOO_LARGE" : "INTERNAL_ERROR",
           message === "message too large" ? "Voice data is too large" : "Voice input is unavailable. Try again later",
+          requestId,
         );
       }
     })();

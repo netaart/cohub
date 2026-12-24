@@ -34,18 +34,22 @@ function rememberSpace(space: SpaceRecord) {
 
 const PUBLIC_HOME = "/";
 
-function localSpaceEntryRoute(): string | null {
+function localSpaceEntryId(): string | null {
 	const userKey = authStore.userUuid;
 	const recent = userKey ? getRecentSpace(userKey) : null;
-	if (recent?.spaceId) return buildSpaceLandingRoute(recent.spaceId);
 	const cached = getCachedSpaceList();
-	return cached?.[0]?.id ? buildSpaceLandingRoute(cached[0].id) : null;
+	if (
+		recent &&
+		!cached?.find((space) => space.id === recent.spaceId)?.suspendedAt
+	)
+		return recent.spaceId;
+	return cached?.find((space) => !space.suspendedAt)?.id ?? null;
 }
 
 /** Local recent/cache first, then GET /api/spaces/default (ensures Home). */
 export async function resolveSpaceEntryRoute(): Promise<string | null> {
-	const local = localSpaceEntryRoute();
-	if (local) return local;
+	const local = localSpaceEntryId();
+	if (local) return buildSpaceLandingRoute(local);
 
 	try {
 		const defaultResult = await sdk.spaces.getDefault();
@@ -64,12 +68,13 @@ export async function resolveSpaceEntryRoute(): Promise<string | null> {
 /** Compact shells open Chats, except first-run accounts that land in Home. */
 export async function resolveAppHomeRoute(): Promise<string> {
 	const chats = appAreaHref("chats");
-	if (useCompactShell() && localSpaceEntryRoute()) return chats;
+	if (useCompactShell() && localSpaceEntryId()) return chats;
 	return (await resolveSpaceEntryRoute()) ?? chats;
 }
 
 export function appHomeHref(): string {
 	if (!authStore.isAuthenticated) return PUBLIC_HOME;
 	if (useCompactShell()) return appAreaHref("chats");
-	return localSpaceEntryRoute() ?? PUBLIC_HOME;
+	const local = localSpaceEntryId();
+	return local ? buildSpaceLandingRoute(local) : PUBLIC_HOME;
 }

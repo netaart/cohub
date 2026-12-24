@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import adapter from "@sveltejs/adapter-cloudflare";
+import type { Adapter } from "@sveltejs/kit";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import {
@@ -13,6 +15,7 @@ import {
 	type Plugin,
 } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { APP_SHELL_ROUTES } from "./src/lib/app-shell-routes.ts";
 
 /** Keep each Shiki language/theme package as its own cacheable chunk. */
 function shikiPackageChunkName(id: string) {
@@ -56,6 +59,41 @@ const pwaForClient = ({
 	applyToEnvironment: (environment) => environment.name === "client",
 });
 
+const clientOutDir = ".svelte-kit/output/client";
+
+const APP_SHELL_URL = "/app-shell";
+
+function adapterWithAppShell(): Adapter {
+	const cloudflare = adapter({ config: "./wrangler.adapter.toml" });
+	return {
+		...cloudflare,
+		async adapt(builder) {
+			await builder.generateFallback(
+				join(builder.getClientDirectory(), `${APP_SHELL_URL}.html`),
+			);
+			await cloudflare.adapt(builder);
+		},
+	};
+}
+
+const PRECACHE_BUDGET_BYTES = 24 * 1024 * 1024;
+
+function staticallyImportedChunks(): Set<string> {
+	const manifest = JSON.parse(
+		readFileSync(join(clientOutDir, ".vite/manifest.json"), "utf8"),
+	) as Record<string, { file: string; isEntry?: boolean; imports?: string[] }>;
+	const files = new Set<string>();
+	const visit = (key: string) => {
+		const chunk = manifest[key];
+		if (!chunk || files.has(chunk.file)) return;
+		files.add(chunk.file);
+		for (const imported of chunk.imports ?? []) visit(imported);
+	};
+	for (const [key, chunk] of Object.entries(manifest))
+		if (chunk.isEntry) visit(key);
+	return files;
+}
+
 const docsProductDir = fileURLToPath(
 	new URL("../../docs/product", import.meta.url),
 );
@@ -66,6 +104,7 @@ export default defineConfig(({ mode }) => {
 	// workflow writes PUBLIC_COHUB_ENV into .env before running `pnpm build`.
 	const prodDeploy =
 		loadEnv(mode, process.cwd(), "").PUBLIC_COHUB_ENV === "prod";
+	const appVersion = Date.now().toString(36);
 
 	return {
 		define: { __COHUB_BUILD__: JSON.stringify(buildInfo()) },
@@ -132,12 +171,12 @@ export default defineConfig(({ mode }) => {
 			}),
 			sveltekit({
 				// Build-only config: deployments wrap its Worker with `entry.worker.ts`.
-				adapter: adapter({ config: "./wrangler.adapter.toml" }),
+				adapter: adapterWithAppShell(),
 				output: { linkHeaderPreload: true },
-				version: { pollInterval: 0 },
+				version: { name: appVersion, pollInterval: 0 },
 			}),
 			...VitePWA({
-				outDir: ".svelte-kit/output/client",
+				outDir: clientOutDir,
 				registerType: undefined,
 				injectRegister: null,
 				includeAssets: ["robots.txt", "pwa/*.png", "pwa/*.svg"],
@@ -178,15 +217,38 @@ export default defineConfig(({ mode }) => {
 				workbox: {
 					globPatterns: [
 						"**/*.{css,html,ico,png,svg,woff2}",
-						"_app/immutable/entry/*.js",
-						"_app/immutable/nodes/*.js",
-						"_app/version.json",
+						"_app/immutable/{entry,nodes,chunks}/*.js",
+					],
+					globIgnores: ["app-shell.html"],
+					maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+					manifestTransforms: [
+						async (entries) => {
+							const chunks = staticallyImportedChunks();
+							const manifest = entries.filter(
+								(entry) =>
+									!entry.url.startsWith("_app/immutable/chunks/") ||
+									chunks.has(entry.url),
+							);
+							const size = manifest.reduce((sum, entry) => sum + entry.size, 0);
+							if (size > PRECACHE_BUDGET_BYTES)
+								throw new Error(
+									`Service worker precache is ${(size / 2 ** 20).toFixed(1)} MiB, over the ${PRECACHE_BUDGET_BYTES / 2 ** 20} MiB budget. Load the heaviest new static imports lazily, or raise PRECACHE_BUDGET_BYTES in vite.config.ts on purpose.`,
+								);
+							return { manifest, warnings: [] };
+						},
+					],
+					additionalManifestEntries: [
+						{ url: APP_SHELL_URL, revision: appVersion },
 					],
 					importScripts: ["notification-sw.js"],
-					navigateFallback: undefined,
+					// A waiting worker would keep open pages on the old app shell.
+					skipWaiting: true,
+					clientsClaim: true,
+					navigateFallback: APP_SHELL_URL,
+					navigateFallbackAllowlist: [...APP_SHELL_ROUTES],
 					runtimeCaching: [
 						{
-							// Last copy of each page for offline launches; never auth returns.
+							// Last copy of each public page for offline launches; never auth returns.
 							urlPattern: ({ request, url }) =>
 								request.mode === "navigate" &&
 								!/^\/(?:callback|app-auth|mobile)(?:\/|$)/.test(url.pathname),
@@ -217,8 +279,9 @@ export default defineConfig(({ mode }) => {
 							options: {
 								cacheName: "immutable-assets",
 								expiration: {
-									maxEntries: 240,
+									maxEntries: 600,
 									maxAgeSeconds: 60 * 60 * 24 * 30,
+									purgeOnQuotaError: true,
 								},
 							},
 						},

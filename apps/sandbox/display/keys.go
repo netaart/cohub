@@ -57,6 +57,42 @@ var macShifted = map[rune]rune{
 	')': '0', '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
 }
 
+const (
+	macShift    uint64 = 0x00020000
+	macControl  uint64 = 0x00040000
+	macAlt      uint64 = 0x00080000
+	macCommand  uint64 = 0x00100000
+	macShortcut        = macControl | macAlt | macCommand
+)
+
+var macModifiers = map[string]uint64{"Shift": macShift, "Control": macControl, "Alt": macAlt, "Meta": macCommand}
+
+type macStroke struct {
+	code  uint16
+	down  bool
+	flags uint64
+	text  string
+}
+
+func macStrokes(r rune, held uint64, down bool) ([]macStroke, bool) {
+	code, shift, ok := macKey(r)
+	if !ok {
+		return []macStroke{{down: down, flags: held, text: string(r)}}, held&macShortcut == 0
+	}
+	text := string(r)
+	if held&macShortcut != 0 {
+		text = ""
+	}
+	if !shift || held&macShift != 0 {
+		return []macStroke{{code, down, held, text}}, true
+	}
+	key := macStroke{code, down, held | macShift, text}
+	if down {
+		return []macStroke{{namedKeys["Shift"].mac, true, held | macShift, ""}, key}, true
+	}
+	return []macStroke{key, {namedKeys["Shift"].mac, false, held, ""}}, true
+}
+
 func macKey(r rune) (code uint16, shift bool, ok bool) {
 	switch base, shifted := macShifted[r]; {
 	case shifted:

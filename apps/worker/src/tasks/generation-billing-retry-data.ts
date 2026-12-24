@@ -78,17 +78,6 @@ export function parseGenerationBillingRetryData(data: unknown): GenerationBillin
     ...(parseQuota(data.quota) ? { quota: parseQuota(data.quota) } : {}),
     ...(parseModelUsage(data.modelUsage) ? { modelUsage: parseModelUsage(data.modelUsage) } : {}),
   };
-  if (data.schemaVersion === undefined || data.schemaVersion === 1) {
-    return {
-      schemaVersion: 2,
-      ...common,
-      officialCostUsd: common.amountUsd,
-      modelDiscount: {
-        multiplier: 1,
-        resolvedAt: "1970-01-01T00:00:00.000Z",
-      },
-    };
-  }
   if (data.schemaVersion !== 2) {
     throw new Error("Invalid generation billing retry payload: unsupported schemaVersion");
   }

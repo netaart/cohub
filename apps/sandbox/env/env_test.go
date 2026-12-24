@@ -1,6 +1,10 @@
 package env
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestCloudSearchDefaultsToEnabledLatestRelease(t *testing.T) {
 	t.Setenv("COHUB_SPACE_ID", "00000000-0000-0000-0000-000000000001")
@@ -78,4 +82,28 @@ func TestResolveSandboxVersion(t *testing.T) {
 			t.Fatalf("ResolveSandboxVersion() = %q, want fallback", got)
 		}
 	})
+}
+
+func TestLoadLocalWorkspaceKeepsTrailingSpaceInRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "project ")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(base, "project")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadLocalWorkspace("space-1", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// macOS temp folders sit behind a symlink, which the workspace resolves.
+	want, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WorkspaceDir != want {
+		t.Fatalf("WorkspaceDir = %q, want %q", cfg.WorkspaceDir, want)
+	}
 }

@@ -2,6 +2,8 @@ import type { ContentBlock } from "@cohub/protocol/core";
 import type { GenerationPolicy } from "@cohub/protocol/generation";
 import type { TaskPayload } from "@cohub/protocol/task";
 import type { ApprovalMode, HarnessKind } from "@cohub/protocol/runtime";
+import type { PromptCacheControl } from "@cohub/protocol";
+import type { ChatSystemMessage, PromptMode, SystemPrompt } from "@cohub/protocol/model";
 import { registerTask } from "./registry.js";
 import { assignLabelsToSession, assignSessionAttributionLabels } from "@cohub/core/labels";
 import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, type PromptAccessMode, type PromptAuthContext, type PromptEnv, type SubmitSessionPromptContext } from "@cohub/core/sessions";
@@ -55,12 +57,18 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
     clientMessageId?: string;
     generationPolicy?: GenerationPolicy | null;
     accessMode?: PromptAccessMode | null;
+    mode?: PromptMode | null;
+    systemPrompt?: SystemPrompt;
+    systemMessage?: ChatSystemMessage | null;
+    temperature?: number | null;
+    maxTokens?: number | null;
+    cacheControl?: PromptCacheControl | null;
     intent?: SessionTurnIntent | null;
     labelIds?: string[];
     auth?: PromptAuthContext | null;
     env?: PromptEnv | null;
   };
-  const { content, sessionId, title, source: payloadSource, model, provider, thinkingLevel, approvalMode, serviceTier, contextWindow, clientMessageId, generationPolicy, accessMode: payloadAccessMode, intent, labelIds, auth, env } = data;
+  const { content, sessionId, title, source: payloadSource, model, provider, thinkingLevel, approvalMode, serviceTier, contextWindow, clientMessageId, generationPolicy, accessMode: payloadAccessMode, mode, systemPrompt, systemMessage, temperature, maxTokens, cacheControl, intent, labelIds, auth, env } = data;
   // Schedules created before they recorded a Harness keep running in the cloud.
   const harness = "harness" in data ? data.harness ?? null : "cohub";
 
@@ -129,6 +137,7 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
     contextWindow: typeof contextWindow === "number" ? contextWindow : null,
     generationPolicy: generationPolicy ?? null,
     accessMode,
+    ...(mode === "chat" ? { mode, ...(systemPrompt ? { systemPrompt } : {}), systemMessage: systemMessage ?? null, temperature: temperature ?? null, maxTokens: maxTokens ?? null, cacheControl: cacheControl ?? null } : {}),
     env: promptEnv,
     intent: intent ?? null,
     context: {

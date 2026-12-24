@@ -5,17 +5,20 @@ import { type Fetch, HttpError, type HttpTransport } from "../transport.js";
 import type { SpaceFsFileResponse } from "../types.js";
 import type { WebsocketClient } from "../websocket.js";
 import type { LocalWorkspaces } from "../local-workspace.js";
-import { createLimiter, createSpaceFileReads, isUnauthorized, symlinkReadError, type SpaceFileRead, type SpaceFileReads } from "./space-file-reads.js";
+import { createLimiter, createSpaceFileReads, isUnauthorized, symlinkReadError, type SpaceFileReads } from "./space-file-reads.js";
 import { fileUrlStore, type StoredFileUrl } from "./space-file-url-store.js";
+import { untilPrepared } from "./space-file.js";
+import { isHttpErrorCode } from "../http-error.js";
 
 export type ResolveSpaceFileOptions = ResolveFileOptions & {
 	/** Maximum time to wait while CDN delivery is being prepared. */
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	/** @deprecated Configure `fetch` on the client. */
 	fetch?: Fetch;
 };
 
-type Resolved = ResolvedFile & { inline: boolean };
+type Resolved = ResolvedFile & { inline: boolean; urlExpiresAt?: number };
 type Entry = Resolved & { scope: string | null; epoch: number; verifiedAt: number };
 
 const MEMORY_LIMIT = 4096;
@@ -24,6 +27,7 @@ const PREPARING_CONCURRENCY = 4;
 const PREPARING_TIMEOUT_MS = 15_000;
 /** Well inside the fs CDN manifest's 6.5 days; CDN URLs carry the file version and are not signed. */
 const STORED_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const FILE_URL_REFRESH_MARGIN_MS = 60_000;
 const UNWATCHED_TRUST_MS = 60_000;
 
 export function inlineFileDataUrl(file: SpaceFsFileResponse) {
@@ -34,13 +38,11 @@ export function inlineFileDataUrl(file: SpaceFsFileResponse) {
 }
 
 function resolvedOf(file: SpaceFsFileResponse): Resolved {
-	if (file.delivery === "url" && file.url) return { url: file.url, inline: false, ...(file.media ? { media: file.media } : {}) };
+	if (file.delivery === "url" && file.url) return { url: file.url, inline: false, urlExpiresAt: file.urlExpiresAt, ...(file.media ? { media: file.media } : {}) };
 	return { url: inlineFileDataUrl(file), inline: true };
 }
 
 const isGone = (error: unknown) => error instanceof HttpError && (error.status === 404 || error.status === 410);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function remember<K, V>(map: Map<K, V>, key: K, value: V) {
 	map.delete(key);
@@ -103,15 +105,14 @@ export function createSpaceFileUrls(options: {
 		if ("content" in first) return resolvedOf(first);
 		if (isSpaceFsSymlink(first)) throw symlinkReadError(first);
 		return preparing(async () => {
-			const deadline = now() + PREPARING_TIMEOUT_MS;
-			let file: SpaceFileRead = first;
-			while (!("content" in file)) {
-				if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
-				const wait = Math.min(Math.max(250, Math.min(file.retryAfterMs, 2_000)), deadline - now());
-				if (wait <= 0) return null;
-				await sleep(wait);
-				file = await reads.read(spaceId, path, { token });
+			let file: Awaited<ReturnType<typeof untilPrepared>>;
+			try {
+				file = await untilPrepared(first, (waitMs) => reads.wait(spaceId, path, waitMs, { token }), { timeoutMs: PREPARING_TIMEOUT_MS });
+			} catch (error) {
+				if (isHttpErrorCode(error, "file_preparing")) return null;
+				throw error;
 			}
+			if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
 			return resolvedOf(file);
 		}, background);
 	}
@@ -151,7 +152,7 @@ export function createSpaceFileUrls(options: {
 	function adopt(key: string, spaceId: string, path: string, entry: Entry) {
 		const previous = memory.get(key);
 		if (!entry.inline || entry.url.length <= INLINE_MEMORY_MAX_CHARS) remember(memory, key, entry);
-		if (!entry.inline && persists(entry.scope)) persist(entry.scope, spaceId, path, entry);
+		if (!entry.inline && entry.urlExpiresAt === undefined && persists(entry.scope)) persist(entry.scope, spaceId, path, entry);
 		if (previous && previous.url !== entry.url) emit(spaceId, path);
 	}
 
@@ -242,7 +243,7 @@ export function createSpaceFileUrls(options: {
 			const key = keyOf(spaceId, path);
 			const hit = cache && !request.fresh ? memory.get(key) : undefined;
 			let entry: Entry | null;
-			if (hit && hit.scope === scope) {
+			if (hit && hit.scope === scope && (hit.urlExpiresAt === undefined || hit.urlExpiresAt > now() + FILE_URL_REFRESH_MARGIN_MS)) {
 				remember(memory, key, hit);
 				const unwatched = !options.watched(spaceId) && now() - hit.verifiedAt > UNWATCHED_TRUST_MS;
 				if (hit.epoch !== epochOf(spaceId) || unwatched) revalidate(token, scope, spaceId, path);

@@ -18,6 +18,7 @@ import {
 } from "@cohub/protocol/model";
 import { hasPermission, type PermissionStore } from "../permissions/index.js";
 import type { SessionServices } from "./service.js";
+import { PromptBlockedError } from "./prompt.js";
 
 type TurnRow = typeof sessionTurns.$inferSelect;
 type Database = PostgresJsDatabase<Record<string, unknown>>;
@@ -89,7 +90,7 @@ export async function deliverTurnReplies(deps: TurnReplyDependencies, turnId: st
 }
 
 async function findDelivered(db: Database, sessionId: string, clientMessageId: string) {
-  const [turn] = await db.select({ executionKind: sessionTurns.executionKind }).from(sessionTurns).where(and(
+  const [turn] = await db.select({ id: sessionTurns.id, executionKind: sessionTurns.executionKind }).from(sessionTurns).where(and(
     eq(sessionTurns.sessionId, sessionId),
     sql`${sessionTurns.meta}->>'clientMessageId' = ${clientMessageId}`,
   )).limit(1);
@@ -101,77 +102,112 @@ async function deliverReply(
   input: PendingReply & { spaceId: string; content: ContentBlock[] },
 ): Promise<SessionTurnReplyMode | null> {
   const { child, origin } = input;
-  const userUuid = child.userUuid;
-  if (!userUuid) return null;
-  const can = (permission: PromptPermission) => hasPermission({
-    store: deps.permissions,
-    user: { uuid: userUuid },
-    permission,
-    context: { spaceId: origin.spaceId, sessionId: origin.sessionId },
-  });
-  const delivery = {
-    userUuid,
+  if (!child.userUuid) return null;
+  const delivery: ResumeSessionInput = {
+    spaceId: origin.spaceId,
+    sessionId: origin.sessionId,
+    userUuid: child.userUuid,
+    settingsTurnId: origin.turnId,
     content: input.content,
     clientMessageId: `reply:${child.id}`,
+    source: SESSION_REPLY_SOURCE,
     origin: {
       kind: "reply",
       spaceId: input.spaceId,
       sessionId: child.sessionId,
       turnId: child.id,
       depth: Math.max(0, (origin.depth ?? 1) - 1),
-    } satisfies SessionTurnOrigin,
+    },
+    wake: !failedBeforeRun(child) && input.reply.mode === "prompt" && (origin.depth ?? 1) <= MAX_REPLY_WAKE_DEPTH,
   };
-
-  const existing = await findDelivered(deps.db, origin.sessionId, delivery.clientMessageId);
-  if (existing) return existing.executionKind === "note" ? "note" : "prompt";
-
-  if (!failedBeforeRun(child) && input.reply.mode === "prompt" && (origin.depth ?? 1) <= MAX_REPLY_WAKE_DEPTH && await wakeCaller(deps, origin, delivery, can)) {
-    return "prompt";
-  }
-  if (!(await can("session.prompt.readonly"))) {
-    deps.logger?.warn("[SessionReply] sender can no longer write to the caller Session", { turnId: child.id, sessionId: origin.sessionId });
-    return null;
-  }
-  await deps.services.recordNote({
-    sessionId: origin.sessionId,
-    userUuid,
-    content: delivery.content,
-    clientMessageId: delivery.clientMessageId,
-    meta: { source: SESSION_REPLY_SOURCE, origin: delivery.origin },
-  });
-  return "note";
+  let resumed = await resumeSession(deps, delivery);
+  if (resumed?.mode === "blocked") resumed = await resumeSession(deps, { ...delivery, wake: false });
+  if (!resumed) deps.logger?.warn("[SessionReply] sender can no longer write to the caller Session", { turnId: child.id, sessionId: origin.sessionId });
+  return resumed && resumed.mode !== "blocked" ? resumed.mode : null;
 }
 
-async function wakeCaller(
-  deps: TurnReplyDependencies,
-  origin: SessionTurnOrigin,
-  delivery: { userUuid: string; content: ContentBlock[]; clientMessageId: string; origin: SessionTurnOrigin },
+export type ResumeSessionDependencies = Omit<TurnReplyDependencies, "services"> & {
+  services: Pick<SessionServices, "recordNote" | "submitPrompt">;
+};
+
+export type ResumeSessionInput = {
+  spaceId: string;
+  sessionId: string;
+  userUuid: string;
+  settingsTurnId: string | null;
+  content: ContentBlock[];
+  clientMessageId: string;
+  source: string;
+  origin?: SessionTurnOrigin | null;
+  meta?: Record<string, unknown>;
+  askId?: string;
+  wake: boolean;
+};
+
+export type ResumeSessionResult =
+  | { mode: "prompt" | "note"; turnId: string }
+  | { mode: "blocked"; reason: string };
+
+export async function resumeSession(deps: ResumeSessionDependencies, input: ResumeSessionInput): Promise<ResumeSessionResult | null> {
+  const can = (permission: PromptPermission) => hasPermission({
+    store: deps.permissions,
+    user: { uuid: input.userUuid },
+    permission,
+    context: { spaceId: input.spaceId, sessionId: input.sessionId },
+  });
+  const existing = await findDelivered(deps.db, input.sessionId, input.clientMessageId);
+  if (existing) return { mode: existing.executionKind === "note" ? "note" : "prompt", turnId: existing.id };
+
+  if (input.wake) {
+    const woken = await wake(deps, input, can);
+    if (woken) return woken;
+  }
+  if (!(await can("session.prompt.readonly"))) return null;
+  const note = await deps.services.recordNote({
+    sessionId: input.sessionId,
+    userUuid: input.userUuid,
+    content: input.content,
+    clientMessageId: input.clientMessageId,
+    meta: { ...input.meta, source: input.source, ...(input.origin ? { origin: input.origin } : {}), ...(input.askId ? { askId: input.askId } : {}) },
+  });
+  return { mode: "note", turnId: note.id };
+}
+
+async function wake(
+  deps: ResumeSessionDependencies,
+  input: ResumeSessionInput,
   can: (permission: PromptPermission) => Promise<boolean>,
-) {
-  const [caller] = await deps.db.select({ meta: sessionTurns.meta }).from(sessionTurns)
-    .where(and(eq(sessionTurns.id, origin.turnId), eq(sessionTurns.sessionId, origin.sessionId))).limit(1);
-  const meta = record(caller?.meta);
+): Promise<ResumeSessionResult | null> {
+  const [settings] = input.settingsTurnId
+    ? await deps.db.select({ meta: sessionTurns.meta }).from(sessionTurns)
+      .where(and(eq(sessionTurns.id, input.settingsTurnId), eq(sessionTurns.sessionId, input.sessionId))).limit(1)
+    : [];
+  const meta = record(settings?.meta);
   // App-delegated authority is scoped to the original request; never reuse it for a new run.
-  if (!caller || record(meta.context).auth) return false;
+  if ((input.settingsTurnId && !settings) || record(meta.context).auth) return null;
   const accessMode = meta.accessMode === "read_only" ? "read_only" : "full_access";
-  if (!(await can(accessMode === "read_only" ? "session.prompt.readonly" : "session.prompt.fullaccess"))) return false;
+  if (!(await can(accessMode === "read_only" ? "session.prompt.readonly" : "session.prompt.fullaccess"))) return null;
 
   try {
-    await deps.services.submitPrompt({
-      spaceId: origin.spaceId,
-      sessionId: origin.sessionId,
-      userId: delivery.userUuid,
-      clientMessageId: delivery.clientMessageId,
-      content: delivery.content,
-      source: SESSION_REPLY_SOURCE,
-      origin: delivery.origin,
+    const { turnId } = await deps.services.submitPrompt({
+      spaceId: input.spaceId,
+      sessionId: input.sessionId,
+      userId: input.userUuid,
+      clientMessageId: input.clientMessageId,
+      content: input.content,
+      source: input.source,
+      origin: input.origin ?? null,
       accessMode,
       intent: "followup",
+      handedBack: true,
       attribution: normalizeUsageAttribution(meta.attribution),
+      ...(input.askId ? { askId: input.askId } : {}),
     });
-    return true;
+    return { mode: "prompt", turnId };
   } catch (error) {
-    deps.logger?.warn("[SessionReply] could not wake the caller", { sessionId: origin.sessionId, error });
-    return Boolean(await findDelivered(deps.db, origin.sessionId, delivery.clientMessageId));
+    if (error instanceof PromptBlockedError) return { mode: "blocked", reason: error.reason };
+    deps.logger?.warn("[SessionResume] could not wake the agent", { sessionId: input.sessionId, error });
+    const delivered = await findDelivered(deps.db, input.sessionId, input.clientMessageId);
+    return delivered ? { mode: "prompt", turnId: delivered.id } : null;
   }
 }

@@ -4,6 +4,7 @@ import type { PromptEnv } from "@cohub/core/sessions";
 import type { ImageInputCache } from "@cohub/model-runtime/image-content";
 import type { Permission } from "@cohub/core/permissions";
 import type { AgentFileVisibility } from "./runtime/workspace-visibility.js";
+import type { SpaceEnvSnapshot } from "./runtime/space-env.js";
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 export type TurnTelemetryMetrics = {
@@ -24,9 +25,12 @@ export type ToolExecutionContext = {
   llmRound?: number;
   model?: { provider: string; id: string } | null;
   toolCallId?: string;
+  detached?: boolean;
+  askKey?: string;
   actorUserId?: string | null;
   executionToken?: string | null;
   executionScopes?: Permission[] | null;
+  executionSource?: string | null;
   attribution?: UsageAttribution | null;
   /**
    * Frontend instance that originated this work, propagated from request
@@ -38,7 +42,7 @@ export type ToolExecutionContext = {
   assistantMessageTiming?: AssistantMessageTimingContext;
   generationPolicy?: GenerationPolicy | null;
   /** Space-level env snapshot loaded once for this execution scope. */
-  spaceEnv?: Readonly<Record<string, string>>;
+  spaceEnv?: SpaceEnvSnapshot;
   env?: PromptEnv | null;
   fileVisibility?: AgentFileVisibility;
   abortSignal?: AbortSignal;

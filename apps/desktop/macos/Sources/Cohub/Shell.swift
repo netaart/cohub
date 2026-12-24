@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CohubCore
 import ServiceManagement
 import WebKit
@@ -20,9 +21,14 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var saving: Task<Void, Never>?
     private var remembersClosedTabs = true
     private var service: HostService?
+    private var controlTrusted = AXIsProcessTrusted()
     private(set) var workspaceFiles: WorkspaceFiles?
     #if APP_STORE
     private var signingIn = false
+    private lazy var purchases = ApplePurchases(auth: auth, apiOrigin: config.isDevelopment ? "https://api-dev.cohub.live" : "https://api.cohub.live") { [weak self] in
+        guard let self else { return }
+        for tab in self.allTabs { tab.emit(HostProtocol.Event.billingChanged, nil) }
+    }
     private lazy var authConfig: AuthConfig = {
         guard let endpoint = URL(string: "https://auth.neta.art/"), let redirect = URL(string: self.config.origin.origin + HostProtocol.authCallbackPath) else {
             preconditionFailure("Malformed sign-in configuration")
@@ -37,6 +43,9 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var launched = false
     private var pendingPaths: [String] = []
     private lazy var shortcut = GlobalShortcut { [weak self] in self?.showPrimary() }
+    private lazy var network = NetworkWatch { [weak self] in
+        for tab in self?.allTabs ?? [] { tab.networkChanged() }
+    }
     private lazy var status = StatusMenu(
         actions: .init(
             openSpace: { [weak self] spaceId in self?.open(path: "/spaces/\(spaceId)") },
@@ -48,7 +57,9 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let bundled = Bundle.main.bundleIdentifier != nil
-        #if !APP_STORE
+        #if APP_STORE
+        purchases.start()
+        #else
         let updates = ["SUFeedURL", "SUPublicEDKey"].allSatisfy { (Bundle.main.object(forInfoDictionaryKey: $0) as? String)?.isEmpty == false }
         if bundled, updates {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -58,6 +69,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.mainMenu = mainMenu()
         NSWindow.allowsAutomaticWindowTabbing = false
         startService()
+        _ = network
         if ShellState.globalShortcut { shortcut.set(enabled: true) }
         restore(ShellState.session)
         launched = true
@@ -135,6 +147,8 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private var allTabs: [ShellTab] { windows.flatMap(\.tabs) }
+
+    var online: Bool { network.online }
 
     private func newWindow() -> ShellWindow {
         let window = ShellWindow(shell: self)
@@ -347,7 +361,10 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         #if APP_STORE
-        capabilities += [C.authToken, C.authSignIn, C.authSession, C.authProvider]
+        capabilities += [C.authToken, C.authSignIn, C.authSession, C.authProvider, C.billingApple]
+        handlers[M.billingProducts] = { [purchases] _ in try await purchases.products() }
+        handlers[M.billingPurchase] = { [purchases] params in try await purchases.purchase(params["sku"]?.string) }
+        handlers[M.billingRestore] = { [purchases] _ in try await purchases.restore() }
         handlers[M.authGetAccessToken] = { [auth] params in
             await auth.accessToken(forceRefresh: params["forceRefresh"]?.bool == true).map(JSON.string) ?? .null
         }
@@ -376,6 +393,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             capabilities: capabilities,
             handlers: handlers,
             service: service,
+            controlTrusted: { AXIsProcessTrusted() },
             consent: { [weak tab] request in
                 switch request {
                 case .folder(let root): return await tab?.confirmConnect(root: root) ?? false
@@ -401,6 +419,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     return signInEnded(HostProtocol.AuthFlowOutcome.canceled, tab: tab)
                 }
                 try await auth.completeSignIn(code: grant.code, verifier: grant.verifier)
+                purchases.start()
                 UserDefaults.standard.set(false, forKey: "forceLogin")
                 signInEnded(HostProtocol.AuthFlowOutcome.signedIn, tab: tab)
                 for other in allTabs where other !== tab { other.refresh() }
@@ -442,9 +461,36 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         self.service = service
         workspaceFiles = WorkspaceFiles(service: service)
         service.start()
+        setUpCommandLine(service)
     }
 
-    private func serviceEvent(_ name: String, _ payload: JSON?) {
+    private func setUpCommandLine(_ service: HostService) {
+        guard !config.isDevelopment, let tool = config.commandLineTool, !ShellState.commandLineOffered else { return }
+        Task { @MainActor in
+            guard let install = CommandLineSetup.shouldInstall(await CliAbout.fetch(from: service, timeout: CommandLineSetup.probeTimeout)) else { return }
+            ShellState.commandLineOffered = true
+            guard install else { return }
+            do {
+                try CommandLineSetup.link(CommandLineTool.link, to: tool)
+                self.log.notice("Linked \(CommandLineTool.link.path, privacy: .public) to the bundled cohub")
+            } catch {
+                self.log.notice("Left \(CommandLineTool.link.path, privacy: .public) alone: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let trusted = AXIsProcessTrusted()
+        guard trusted != controlTrusted, let service else { return }
+        Task { @MainActor in
+            guard case .result(let status) = await service.call(BridgeRequest(id: "status", method: HostProtocol.Method.displayStatus)) else { return }
+            self.controlTrusted = trusted
+            self.serviceEvent(HostProtocol.Event.displayChanged, status)
+        }
+    }
+
+    private func serviceEvent(_ name: String, _ received: JSON?) {
+        var payload = received
         switch name {
         case HostProtocol.ShellEvent.open:
             if let link = payload?["url"]?.string, let url = URL(string: link), ["https", "http"].contains(url.scheme?.lowercased()) {
@@ -454,6 +500,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case HostProtocol.Event.runtimeChanged:
             if let payload, let overview = RuntimeOverview(payload) { status.update(overview) }
         case HostProtocol.Event.displayChanged:
+            payload = received.map { DisplayControl.status($0, trusted: AXIsProcessTrusted()) }
             status.update(sharing: payload?["sharedWith"]?.string != nil)
         case HostProtocol.Event.authChanged:
             accountChanged(payload)

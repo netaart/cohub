@@ -61,7 +61,7 @@ async function listFiles(dir) {
 // build time (vite-plugin-pwa's `sw.js`, `workbox-*.js`, `manifest.webmanifest`)
 // sit outside its manifest and would 404, so the entry serves them instead.
 // Hidden paths (Vite's `.vite/manifest.json`) are build metadata SvelteKit does
-// not deploy.
+// not deploy. HTML is served without its extension.
 const staticFiles = new Set(await listFiles(staticDir));
 const generatedAssetPaths = (await listFiles(clientDir))
 	.filter(
@@ -70,7 +70,7 @@ const generatedAssetPaths = (await listFiles(clientDir))
 			!file.split("/").some((segment) => segment.startsWith(".")) &&
 			!staticFiles.has(file),
 	)
-	.map((file) => `/${file}`)
+	.map((file) => `/${file.replace(/\.html$/, "")}`)
 	.sort();
 
 await writeFile(

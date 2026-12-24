@@ -2,7 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import { sessionTurns, spaces, spaceSessions, userProfiles } from "@cohub/db";
 import type { NotificationTurnJobData } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { readRecordedTurnInitiator } from "@cohub/protocol/model";
+import { isRecordOnlyTurn, readRecordedTurnInitiator } from "@cohub/protocol/model";
 import { createDrizzlePermissionStore, hasPermission } from "../permissions/index.js";
 import { formatMentionsForDisplay, parseMentions } from "../references/mentions.js";
 import type { NotifyItem } from "./inbox.js";
@@ -55,7 +55,7 @@ const canViewSession = (db: NotificationDb, userUuid: string, turn: LoadedTurn) 
   });
 
 async function turnFinished(db: NotificationDb, turn: LoadedTurn): Promise<NotifyItem[]> {
-  if (!turn.userUuid || turn.executionKind === "note") return [];
+  if (!turn.userUuid || isRecordOnlyTurn(turn)) return [];
   if (turn.status !== "completed" && turn.status !== "failed") return [];
   const initiator = readRecordedTurnInitiator(turn.meta);
   if (turn.status === "completed" && (initiator === "agent" || initiator === "automation")) return [];

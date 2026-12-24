@@ -88,10 +88,10 @@ test("Antigravity Turns hand over history, resume by conversation, enforce read-
   });
   const storage = await archiveStorageFixture();
   const stateRoot = join(root, "state");
+  const diagnostics = new RuntimeDiagnostics({ root: stateRoot, spaceId });
   const native = new NativeRuntime({
     spaceId, root, stateRoot, harnesses: ["antigravity"], executables: {}, identity: "test", config: null,
-    archives: new RuntimeArchiveStore(join(stateRoot, "archives"), storage.transport), projectionSource: source,
-    diagnostics: new RuntimeDiagnostics({ root: stateRoot, spaceId }),
+    archives: new RuntimeArchiveStore(join(stateRoot, "archives"), storage.transport), projectionSource: source, diagnostics,
   });
   const turn = (throughTurnId: string | null, content: RuntimeTurnInput["messages"][number]["content"], options: Partial<RuntimeTurnInput> = {}): RuntimeTurnInput => {
     const turnId = randomUUID();
@@ -101,8 +101,8 @@ test("Antigravity Turns hand over history, resume by conversation, enforce read-
       context: { revision: randomUUID(), throughTurnId, messages: [] },
     };
   };
-  const run = async (input: RuntimeTurnInput, signal = new AbortController().signal, events: RuntimeExecutionEvent[] = []) => {
-    const result = await executeTurn(native.executor, input, (event) => events.push(event), signal, null);
+  const run = async (input: RuntimeTurnInput, signal = new AbortController().signal, emit: (event: RuntimeExecutionEvent) => void = () => {}) => {
+    const result = await executeTurn(native.executor, input, emit, signal, null);
     await native.executor.results.record(result.session, input, null, [result.event]);
     await native.executor.results.acknowledge(input.sessionId, input.turnId);
     return result;
@@ -126,7 +126,7 @@ test("Antigravity Turns hand over history, resume by conversation, enforce read-
 
     const events: RuntimeExecutionEvent[] = [];
     const second = turn(first.turnId, [{ type: "text", text: "need-cmd" }], { approvalMode: "full_access" });
-    const secondResult = await run(second, undefined, events);
+    const secondResult = await run(second, undefined, (event) => events.push(event));
     assert.equal(secondResult.event.resume, "native");
     assert.equal(secondResult.session.nativeSessionId, firstResult.session.nativeSessionId);
     assert.deepEqual(secondResult.event.message.content, [{ type: "text", text: "command done" }]);
@@ -161,12 +161,15 @@ test("Antigravity Turns hand over history, resume by conversation, enforce read-
     assert.match(reply(lost), /history:fact-one,fact-two/);
 
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 300);
-    const stopped = await run(turn(null, [{ type: "text", text: "sleep" }], { sessionId: randomUUID() }), controller.signal);
+    const sleeping = turn(null, [{ type: "text", text: "sleep" }], { sessionId: randomUUID() });
+    const stopped = await run(sleeping, controller.signal, (event) => {
+      if (event.type === "text.delta") controller.abort();
+    });
     assert.equal(stopped.event.message.stopReason, "aborted");
     assert.equal(stopped.event.message.errorMessage, null);
   } finally {
     await native.close(AbortSignal.timeout(2_000));
+    await diagnostics.close();
   }
 }));
 

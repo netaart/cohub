@@ -227,6 +227,10 @@ func detectMimeType(path string, data []byte) string {
 		".svg":  "image/svg+xml",
 		".bmp":  "image/bmp",
 		".ico":  "image/x-icon",
+		".tif":  "image/tiff",
+		".tiff": "image/tiff",
+		".avif": "image/avif",
+		".heic": "image/heic",
 	}
 	if mt, ok := imageTypes[ext]; ok {
 		return mt

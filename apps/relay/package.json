@@ -1,0 +1,25 @@
+{
+  "name": "@cohub/relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
+    "test": "COHUB_TEST_ALLOW_NETWORK=1 node ../../scripts/test/run.mjs --test-isolation=none 'tests/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@cohub/protocol": "workspace:*",
+    "jose": "^6.2.18"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261120.1",
+    "@cohub/sandbox-client": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/ws": "^8.18.2",
+    "typescript": "catalog:",
+    "wrangler": "catalog:",
+    "ws": "^8.23.0"
+  }
+}

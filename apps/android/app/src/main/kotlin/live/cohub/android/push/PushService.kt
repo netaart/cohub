@@ -18,7 +18,7 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
         val title = data["title"]?.takeIf { it.isNotBlank() } ?: return
-        val path = data["path"]?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "/spaces/inbox"
+        val path = data["path"]?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "/inbox"
         val tag = data["tag"] ?: data["id"] ?: path
         val manager = getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return

@@ -1,6 +1,9 @@
 <script lang="ts">
 import { ChevronRight, Menu, X } from "lucide-svelte";
+import { onMount } from "svelte";
+import { isHosted } from "#lib/host-bridge.ts";
 import { resolvePublicLocale } from "#lib/i18n/public-locale.ts";
+import { downloadPath } from "#lib/native-downloads.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { page } from "$app/state";
 
@@ -22,6 +25,7 @@ const zh = $derived(resolvePublicLocale(path) === "zh-CN");
 const docsHref = $derived(zh ? "/zh/docs" : "/docs");
 const pricingHref = $derived(zh ? "/zh/pricing" : "/pricing");
 const changelogHref = "/changelog";
+const downloadHref = $derived(downloadPath(zh));
 const isDocs = $derived(path === docsHref || path.startsWith(`${docsHref}/`));
 const isPricing = $derived(
 	path === pricingHref || path.startsWith(`${pricingHref}/`),
@@ -29,6 +33,12 @@ const isPricing = $derived(
 const isChangelog = $derived(
 	path === changelogHref || path.startsWith(`${changelogHref}/`),
 );
+const isDownload = $derived(path === downloadHref);
+
+let hosted = $state(false);
+onMount(() => {
+	hosted = isHosted();
+});
 
 let mobileMenuOpen = $state(false);
 
@@ -68,6 +78,11 @@ function navClass(active: boolean): string {
 			<a href={pricingHref} class={navClass(isPricing)} aria-current={isPricing ? "page" : undefined}
 				>{m.head_pricing({}, { locale: zh ? "zh-CN" : "en" })}</a
 			>
+			{#if !hosted}
+				<a href={downloadHref} class={navClass(isDownload)} aria-current={isDownload ? "page" : undefined}
+					>{m.head_download({}, { locale: zh ? "zh-CN" : "en" })}</a
+				>
+			{/if}
 			<a
 				href={changelogHref}
 				class={navClass(isChangelog)}
@@ -150,6 +165,16 @@ function navClass(active: boolean): string {
 					>{m.head_pricing({}, { locale: zh ? "zh-CN" : "en" })}</a
 					>
 				</li>
+				{#if !hosted}
+					<li>
+						<a
+							href={downloadHref}
+							class="block rounded-[6px] px-3 py-2 text-[13px] font-medium transition-colors {isDownload ? 'bg-brand/10 text-brand' : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary'}"
+							aria-current={isDownload ? "page" : undefined}
+						>{m.head_download({}, { locale: zh ? "zh-CN" : "en" })}</a
+						>
+					</li>
+				{/if}
 				<li>
 					<a
 						href={changelogHref}

@@ -58,6 +58,8 @@ public enum HostProtocol {
         public static let shareFileUrl = "share.fileUrl"
         public static let notificationsPush = "notifications.push"
         public static let navigationOpen = "navigation.open"
+        public static let billingApple = "billing.apple"
+        public static let appUpdate = "app.update"
     }
 
     public enum Method {
@@ -66,6 +68,9 @@ public enum HostProtocol {
         public static let authGetSessionVersion = "auth.getSessionVersion"
         public static let authGetSession = "auth.getSession"
         public static let authSignIn = "auth.signIn"
+        public static let billingProducts = "billing.products"
+        public static let billingPurchase = "billing.purchase"
+        public static let billingRestore = "billing.restore"
         public static let authSignOut = "auth.signOut"
         public static let notificationsRegister = "notifications.register"
         public static let notificationsShow = "notifications.show"
@@ -86,6 +91,8 @@ public enum HostProtocol {
         public static let appLaunchAtLogin = "app.launchAtLogin"
         public static let appGlobalShortcut = "app.globalShortcut"
         public static let appAbout = "app.about"
+        public static let appUpdateStatus = "app.update.status"
+        public static let appUpdateApply = "app.update.apply"
         public static let shareTake = "share.take"
         public static let shareReadFile = "share.readFile"
         public static let appearanceSet = "appearance.set"
@@ -116,14 +123,17 @@ public enum HostProtocol {
         public static let authChanged = "auth.changed"
         public static let authSignedOut = "auth.signedOut"
         public static let authFlow = "auth.flow"
+        public static let billingChanged = "billing.changed"
         public static let navigationBack = "navigation.back"
         public static let navigationOpen = "navigation.open"
         public static let appForeground = "app.foreground"
         public static let appBackground = "app.background"
+        public static let networkChanged = "network.changed"
         public static let runtimeChanged = "runtime.changed"
         public static let displayChanged = "display.changed"
         public static let displayOpen = "display.open"
         public static let filesProgress = "files.progress"
+        public static let appUpdateChanged = "app.update.changed"
     }
 
     public enum ErrorCode {

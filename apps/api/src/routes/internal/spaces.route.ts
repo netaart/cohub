@@ -1,5 +1,6 @@
 import { createLogger } from "@cohub/infra/logging";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import * as z from "zod";
 import { BillingAccessBlockedError, serializeBillingBlocked } from "@cohub/billing";
 import { attachSandboxPublicEndpoints } from "../../sandbox-public-network.js";
 import type {
@@ -19,13 +20,15 @@ import {
 } from "../../space-sessions.js";
 import { abortSessionTurn, failSessionTurn, interruptSessionTurn } from "../../session-turns.js";
 import { hasPermission } from "../../permissions.js";
+import { isAccountDeactivated } from "../../account-deactivation.js";
 import { dispatchTurnFinalized, dispatchTurnUpdated } from "../../session-output.js";
+import { openVoiceCall, readVoiceCallTurn, recordVoiceCallTurn, recordVoiceCallUsage, VoiceCallError } from "../../session-voice.js";
+import { resolveInternalCaller } from "../../internal-caller.js";
+import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 import { submitSessionPrompt, type PromptAccessMode, type SubmitSessionPromptContext } from "../../session-prompts.js";
 import { hostPromptImages } from "../../session-images.js";
 import { normalizeContentBlocks } from "@cohub/core/content/normalize";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptEnvValidationError } from "@cohub/core/sessions";
-import { isSignedAppSessionToken, verifyAppSessionToken } from "../../app-sessions.js";
-import { isAppBrowserTokenLive } from "../../lib/app-browser-epoch.js";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, PromptHeldError } from "@cohub/core/sessions";
 import { mergePromptContextAuth, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
 import { getSpaceSandboxBySpaceId, updateSpaceSandbox, recoverSpaceSandbox } from "../../space-sandboxes.js";
 import { isSandboxReportTokenValid } from "../../crypto.js";
@@ -342,6 +345,102 @@ router.post("/:spaceId/sessions/:sessionId/messages", async (c) => {
   return c.json({ ok: true, message: messageNode });
 });
 
+const VOICE_CALL_TOKEN_HEADER = "x-cohub-caller-token";
+const voiceCallOpenSchema = z.object({ userId: z.string().min(1), sessionId: z.uuid().nullish() });
+const voiceCallTurnSchema = z.object({
+  userId: z.string().min(1),
+  clientMessageId: z.string().min(1).max(255),
+  userText: z.string().trim().min(1).max(20_000),
+  assistantText: z.string().max(20_000),
+  interrupted: z.boolean(),
+  startedAt: z.iso.datetime(),
+  provider: z.string().min(1).max(100),
+  model: z.string().min(1).max(255),
+});
+const tokenCount = z.number().int().min(0);
+const voiceCallUsageSchema = z.object({
+  userId: z.string().min(1),
+  sessionId: z.uuid().nullish(),
+  attribution: z.unknown().optional(),
+  provider: z.string().min(1).max(100),
+  model: z.string().min(1).max(255),
+  usage: z.object({ inputText: tokenCount, inputAudio: tokenCount, inputCached: tokenCount, outputText: tokenCount, outputAudio: tokenCount }),
+  failed: z.boolean(),
+});
+
+const voiceCallCaller = async (c: Context, userId: string) => {
+  const caller = await resolveInternalCaller(userId, c.req.header(VOICE_CALL_TOKEN_HEADER));
+  if (!caller) throw new VoiceCallError(401, "App session ended");
+  return caller;
+};
+
+const voiceCallFailure = (c: Context, error: unknown) => {
+  if (error instanceof VoiceCallError) return c.json({ message: error.message }, error.status);
+  throw error;
+};
+
+// POST /internal/spaces/:spaceId/voice-call
+router.post("/:spaceId/voice-call", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const spaceId = c.req.param("spaceId");
+  if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  const body = voiceCallOpenSchema.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ message: "invalid voice call" }, 400);
+  try {
+    const caller = await voiceCallCaller(c, body.data.userId);
+    return c.json(await openVoiceCall({ spaceId, sessionId: body.data.sessionId ?? null, caller }));
+  } catch (error) {
+    return voiceCallFailure(c, error);
+  }
+});
+
+// POST /internal/spaces/:spaceId/voice-call/usage
+router.post("/:spaceId/voice-call/usage", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const spaceId = c.req.param("spaceId");
+  if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  const body = voiceCallUsageSchema.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ message: "invalid voice call usage" }, 400);
+  recordVoiceCallUsage({ ...body.data, spaceId, sessionId: body.data.sessionId ?? null, attribution: normalizeUsageAttribution(body.data.attribution) });
+  return c.json({ ok: true });
+});
+
+// POST /internal/spaces/:spaceId/sessions/:sessionId/voice-call/turns
+router.post("/:spaceId/sessions/:sessionId/voice-call/turns", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const spaceId = c.req.param("spaceId");
+  const sessionId = c.req.param("sessionId");
+  if (!requireValidId(spaceId) || !requireValidId(sessionId)) return c.json({ message: "session not found" }, 404);
+  const body = voiceCallTurnSchema.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ message: "invalid voice call turn" }, 400);
+  try {
+    const { userId, ...turn } = body.data;
+    const caller = await voiceCallCaller(c, userId);
+    return c.json(await recordVoiceCallTurn({ ...turn, spaceId, sessionId, caller, startedAt: new Date(turn.startedAt) }));
+  } catch (error) {
+    return voiceCallFailure(c, error);
+  }
+});
+
+// GET /internal/spaces/:spaceId/sessions/:sessionId/voice-call/turns/:turnId?userId=
+router.get("/:spaceId/sessions/:sessionId/voice-call/turns/:turnId", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const { spaceId, sessionId, turnId } = c.req.param();
+  if (!requireValidId(spaceId) || !requireValidId(sessionId) || !requireValidId(turnId)) return c.json({ message: "turn not found" }, 404);
+  const userId = c.req.query("userId");
+  if (!userId) return c.json({ message: "userId is required" }, 400);
+  try {
+    const caller = await voiceCallCaller(c, userId);
+    return c.json(await readVoiceCallTurn({ spaceId, sessionId, turnId, caller }));
+  } catch (error) {
+    return voiceCallFailure(c, error);
+  }
+});
+
 // POST /internal/spaces/:spaceId/sessions/:sessionId/turns/:turnId/interrupt
 router.post("/:spaceId/sessions/:sessionId/turns/:turnId/interrupt", async (c) => {
   const forbidden = ensureInternalRequest(c);
@@ -449,6 +548,7 @@ router.post("/:spaceId/sessions/:sessionId/prompt", async (c) => {
   }
   const userId = body.userId?.trim();
   if (!userId) return c.json({ message: "userId is required" }, 400);
+  if (await isAccountDeactivated(userId)) return c.json({ code: "account_deactivated", message: "This account has been deactivated." }, 403);
   const accessMode = body.accessMode ?? "full_access";
   if (accessMode !== "read_only" && accessMode !== "full_access") {
     return c.json({ message: "accessMode must be one of: read_only, full_access" }, 400);
@@ -456,16 +556,10 @@ router.post("/:spaceId/sessions/:sessionId/prompt", async (c) => {
   const promptThinkingLevel = typeof body.thinkingLevel === "string" && isModelThinkingLevel(body.thinkingLevel.trim()) ? body.thinkingLevel.trim() : body.thinkingLevel === undefined || body.thinkingLevel === null ? undefined : null;
   if (promptThinkingLevel === null) return c.json({ message: `thinkingLevel must be one of: ${MODEL_THINKING_LEVELS.join(", ")}` }, 400);
   const promptPermission = accessMode === "read_only" ? "session.prompt.readonly" : "session.prompt.fullaccess";
-  const appSession = body.authToken ? verifyAppSessionToken(body.authToken) : null;
-  // An expired or ended App token must never fall back to the account's own access.
-  if (body.authToken && isSignedAppSessionToken(body.authToken) && !(appSession && await isAppBrowserTokenLive(appSession))) {
-    return c.json({ message: "App session ended" }, 401);
-  }
-  const permissionSubject = appSession && appSession.userUuid === userId
-    ? ({ uuid: userId, appSession } as { uuid: string; appSession: typeof appSession })
-    : { uuid: userId };
-  const promptAuth = appSession?.userUuid === userId ? await promptAuthContextFromAppSession(appSession, spaceId) : null;
-  if (!(await hasPermission(permissionSubject, promptPermission, { spaceId, sessionId }))) {
+  const caller = await resolveInternalCaller(userId, body.authToken);
+  if (!caller) return c.json({ message: "App session ended" }, 401);
+  const promptAuth = caller.appSession ? await promptAuthContextFromAppSession(caller.appSession, spaceId) : null;
+  if (!(await hasPermission(caller.subject, promptPermission, { spaceId, sessionId }))) {
     return c.json({ message: "forbidden" }, 403);
   }
   const clientMessageId = body.clientMessageId?.trim();
@@ -513,6 +607,8 @@ router.post("/:spaceId/sessions/:sessionId/prompt", async (c) => {
     if (error instanceof SandboxNotReadyError) return c.json({ message: "sandbox is not ready" }, 503);
     if (error instanceof BillingAccessBlockedError) return c.json(serializeBillingBlocked(error), 402);
     if (error instanceof InvalidPromptError) return c.json({ message: error.message }, 400);
+    if (error instanceof PromptBlockedError) return c.json(error.toJSON(), 422);
+    if (error instanceof PromptHeldError) return c.json({ mode: "held", askId: error.ask.id, sessionId: error.ask.sessionId, ask: error.ask }, 202);
     throw error as Error;
   }
 });

@@ -5,7 +5,12 @@ import {
 	type UsageWindow,
 } from "@neta-art/cohub";
 import { RotateCcw } from "lucide-svelte";
-import { formatDurationUnit, formatResetTime } from "#lib/i18n/format.ts";
+import { minuteClock } from "#lib/clock.svelte.ts";
+import {
+	formatDurationUnit,
+	formatResetTime,
+	formatTimeUntil,
+} from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -32,14 +37,17 @@ const tone = (used: number) =>
 	{#each limits as account (account.provider)}
 		{#if limits.length > 1}<span class="account">{account.provider}</span>{/if}
 		{#each account.windows as window (window.id)}
-			{@const used = currentUsagePercent(window)}
-			{@const resets = window.resetsAt && used > 0 ? formatResetTime(window.resetsAt, locale) : null}
+			{@const now = minuteClock.now}
+			{@const used = currentUsagePercent(window, now)}
+			{@const at = window.resetsAt && used > 0 ? window.resetsAt : null}
+			{@const resets = at ? formatResetTime(at, locale) : null}
+			{@const label = at && resets ? m.usage_limit_resets({ time: resets, relative: formatTimeUntil(at, locale, now) }, { locale }) : undefined}
 			<div class="row" data-tone={tone(used)}>
 				<span class="span">{span(window)}</span>
 				<span class="bar" aria-hidden="true"><span style:width="{Math.min(used, 100)}%"></span></span>
 				<span class="value">{used}%</span>
-				<span class="reset" title={resets ? m.usage_limit_resets({ time: resets }, { locale }) : undefined}>
-					{#if resets}<RotateCcw class="h-3 w-3 shrink-0" aria-hidden="true" /><span class="sr-only">{m.usage_limit_resets({ time: resets }, { locale })}</span><span aria-hidden="true">{resets}</span>{/if}
+				<span class="reset" title={label}>
+					{#if resets}<RotateCcw class="h-3 w-3 shrink-0" aria-hidden="true" /><span class="sr-only">{label}</span><span aria-hidden="true">{resets}</span>{/if}
 				</span>
 			</div>
 		{/each}

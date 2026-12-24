@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { SPACE_HOOK_WEBHOOK_EVENT, getSpaceHookName, type SpaceHookEventEnvelope } from "@cohub/protocol";
+import { SPACE_HOOK_WEBHOOK_EVENT, isConnectionHookEvent, getSpaceHookName, type SpaceHookEventEnvelope } from "@cohub/protocol";
 import { picomatch } from "./picomatch-shim.js";
 import type { SpaceHookDefinition } from "./types.js";
 
@@ -162,6 +162,23 @@ export function spaceHookMatchesEvent(
   }
   if (event.type === "session.turn.finalized") {
     return matchSessionTurnFinalized(hook, event);
+  }
+  if (isConnectionHookEvent(event.type)) {
+    const { connectionId, connector, chatId, type } = event.payload;
+    if (hook.connections?.length && !hook.connections.some((ref) => ref === connectionId || ref === connector)) {
+      return { matched: false, reason: "connection_filter" };
+    }
+    if (hook.chats?.length && !hook.chats.includes(chatId as string)) {
+      return { matched: false, reason: "chat_filter" };
+    }
+    if (hook.contains?.length) {
+      const text = typeof event.payload.text === "string" ? event.payload.text.toLowerCase() : "";
+      if (!hook.contains.some((fragment) => text.includes(fragment.toLowerCase()))) return { matched: false, reason: "text_filter" };
+    }
+    if (hook.types?.length && !hook.types.includes(type as string)) {
+      return { matched: false, reason: "type_filter" };
+    }
+    return { matched: true };
   }
   if (event.type === SPACE_HOOK_WEBHOOK_EVENT) {
     // Webhooks are addressed, not broadcast: only the same-named hook file runs.

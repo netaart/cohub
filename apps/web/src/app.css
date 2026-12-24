@@ -47,9 +47,8 @@ body {
 
 :root {
 	--motion-panel-duration: 280ms;
-	--motion-panel-fade-duration: 160ms;
-	--motion-panel-fade-collapse-duration: 120ms;
-	--motion-panel-collapse-ease: cubic-bezier(0.4, 0, 0.6, 1);
+	--motion-panel-fade-duration: var(--motion-standard);
+	--motion-panel-fade-collapse-duration: var(--motion-fast);
 
 	/* ============================================================
 	   Z-index scale
@@ -166,7 +165,7 @@ body.panel-resizing iframe {
 	opacity: 0;
 	/* Fade first on collapse so the empty rail then shrinks. */
 	transition-duration: var(--motion-panel-fade-collapse-duration);
-	transition-timing-function: var(--motion-panel-collapse-ease);
+	transition-timing-function: var(--ease-out);
 	transition-delay: 0ms;
 }
 
@@ -231,7 +230,8 @@ body.panel-resizing iframe {
 			color, background-color, border-color, outline-color, box-shadow, opacity;
 	}
 
-	.animate-ping {
+	.animate-ping,
+	.animate-pulse {
 		animation: none;
 	}
 
@@ -800,7 +800,7 @@ body.pointer-dragging {
 
 .streaming-tail,
 .streaming-live-markdown [data-markdown-fade] {
-	animation: streaming-tail-enter 180ms var(--ease-out) backwards;
+	animation: streaming-tail-enter var(--motion-fast) var(--ease-out) backwards;
 }
 
 .streaming-tail-muted {
@@ -815,7 +815,7 @@ body.pointer-dragging {
 
 @keyframes streaming-tail-enter {
 	from {
-		opacity: 0;
+		opacity: 0.45;
 	}
 }
 
@@ -1444,6 +1444,21 @@ body.pointer-dragging {
 	overflow-wrap: anywhere;
 }
 
+.markdown-table-block {
+	position: relative;
+	width: fit-content;
+	max-width: 100%;
+	margin: 0.85em 0;
+}
+
+.markdown-content .markdown-table-block > table {
+	margin: 0;
+}
+
+.markdown-content table[data-markdown-source] th:last-child {
+	padding-right: 2.5rem;
+}
+
 .markdown-content th[align="center"],
 .markdown-content td[align="center"] {
 	text-align: center;
@@ -1573,22 +1588,19 @@ body.pointer-dragging {
 	background-color: var(--shiki-solarized-dark-bg, var(--bg-code));
 }
 
-[data-theme="neta-studio"] .markdown-content .shiki,
-[data-theme="neta-studio"] .markdown-content .shiki span,
+[data-theme="riot"] .markdown-content .shiki,
+[data-theme="riot"] .markdown-content .shiki span,
 [data-theme="neta-pixel-dark"] .markdown-content .shiki,
 [data-theme="neta-pixel-dark"] .markdown-content .shiki span {
 	color: var(--shiki-dark);
 }
 
-[data-theme="neta-studio"] .markdown-content .shiki {
-	background-color: var(--shiki-dark-bg, var(--bg-code));
-}
-
+[data-theme="riot"] .markdown-content .shiki,
 [data-theme="neta-pixel-dark"] .markdown-content .shiki {
 	background-color: var(--bg-code);
 }
 
-.markdown-code-copy {
+.markdown-copy {
 	position: absolute;
 	top: 0.5rem;
 	right: 0.5rem;
@@ -1606,27 +1618,27 @@ body.pointer-dragging {
 	cursor: pointer;
 	opacity: 0;
 	transition:
-		opacity 140ms ease,
-		background-color 140ms ease,
-		border-color 140ms ease,
-		color 140ms ease;
+		opacity var(--motion-fast) var(--ease-out),
+		background-color var(--motion-fast) var(--ease-out),
+		border-color var(--motion-fast) var(--ease-out),
+		color var(--motion-fast) var(--ease-out);
 }
 
-.streaming-live-markdown .markdown-code-copy {
+.streaming-live-markdown .markdown-copy {
 	display: none;
 }
 
-.markdown-code-copy:focus-visible,
-.markdown-code-copy.copied {
+.markdown-copy:focus-visible,
+.markdown-copy.copied {
 	opacity: 1;
 }
 
 @media (hover: hover) {
-	.markdown-code-block:hover .markdown-code-copy {
+	:is(.markdown-code-block, .markdown-table-block):hover .markdown-copy {
 		opacity: 1;
 	}
 
-	.markdown-code-copy:hover {
+	.markdown-copy:hover {
 		border-color: var(--border-primary);
 		background: var(--bg-elevated);
 		color: var(--text-primary);
@@ -1634,24 +1646,29 @@ body.pointer-dragging {
 }
 
 @media (hover: none) {
-	.markdown-code-copy {
+	.markdown-copy {
 		opacity: 1;
 	}
 }
 
-.markdown-code-copy:focus-visible {
+.markdown-copy:focus-visible {
 	outline: 2px solid color-mix(in srgb, var(--brand) 45%, transparent);
 	outline-offset: 2px;
 }
 
-.markdown-code-copy.copied {
+.markdown-copy.copied {
 	border-color: color-mix(in srgb, var(--brand) 34%, var(--border-subtle));
 	background: color-mix(in srgb, var(--brand) 12%, var(--bg-elevated));
 	color: var(--brand);
 }
 
+.markdown-table-block > .markdown-copy {
+	top: 0.3rem;
+	right: 0.25rem;
+}
+
 @media (hover: none) {
-	.markdown-code-copy {
+	.markdown-copy {
 		opacity: 1;
 	}
 }

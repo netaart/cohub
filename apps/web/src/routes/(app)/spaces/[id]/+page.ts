@@ -7,7 +7,6 @@ export const load: PageLoad = ({ params, url }) => {
 		spaceId: params.id,
 		view: "session" as const,
 		sessionId: "new",
-		filePath: null,
 		windowKind: preview?.kind ?? null,
 		windowKey: preview?.key ?? null,
 		turnSequence: null,

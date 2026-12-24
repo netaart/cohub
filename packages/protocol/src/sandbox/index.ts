@@ -8,7 +8,7 @@ export type { SandboxImageId, SandboxPreferenceSpec, SandboxPreferences, Sandbox
 
 export const AGENT_SANDBOX_PROTOCOL_VERSION = "1" as const;
 
-export { SYSTEM_ENV_KEYS, SYSTEM_ENV_KEY_SET, SPACE_ENV_REDIS_KEY } from "./constants.js";
+export { SYSTEM_ENV_KEYS, SYSTEM_ENV_KEY_SET, SPACE_ENV_REDIS_KEY, SPACE_ENV_SECRET_MIN_LENGTH } from "./constants.js";
 
 export const SANDBOX_STATUSES = [
   "connecting",
@@ -23,6 +23,7 @@ export type SandboxStatus = (typeof SANDBOX_STATUSES)[number];
 
 export const RPC_METHODS = [
   "fs.read",
+  "fs.readChunk",
   "fs.write",
   "fs.edit",
   "fs.mkdir",
@@ -36,6 +37,8 @@ export const RPC_METHODS = [
   "fs.search",
   "mounts.sync",
   "mounts.write",
+  "mounts.put",
+  "mounts.commit",
   "process.start",
   "process.abort",
   "display.list",
@@ -180,6 +183,8 @@ export type SandboxCapabilities = {
   rtc?: boolean;
   /** mounts.sync / mounts.write mirror the cloud read-only mounts into a local sandbox. */
   mounts?: boolean;
+  /** mounts.put / mounts.commit stage a mount over several messages, so it is not bound by one frame. */
+  mountsStaged?: boolean;
 };
 
 export type SandboxFilesystemRoot = {
@@ -343,6 +348,8 @@ export type FsStatResult = {
   mtimeMs?: number;
   /** Metadata change time in epoch milliseconds when available. */
   ctimeMs?: number;
+  /** Opaque version for bounded fs.readChunk reads. Absent on older Runtimes. */
+  readVersion?: string;
   isFile?: boolean;
 };
 
@@ -364,6 +371,20 @@ export type MountsWriteParams = {
   path: string;
   revision: string;
   files: Array<{ path: string; contentBase64: string; executable?: boolean }>;
+};
+
+/** Writes file content into an upload's staging area; `offset` (at most the staged size) continues a file a previous put started. */
+export type MountsPutParams = {
+  upload: string;
+  files: Array<{ path: string; contentBase64: string; offset?: number }>;
+};
+
+/** Replaces a mount atomically with an upload whose staged files match `files` exactly. */
+export type MountsCommitParams = {
+  upload: string;
+  path: string;
+  revision: string;
+  files: Array<{ path: string; size: number; executable?: boolean }>;
 };
 
 export type FsLsParams = {
@@ -535,6 +556,10 @@ export type RpcRequestMap = {
     params: FsReadParams;
     result: FsReadResult;
   };
+  "fs.readChunk": {
+    params: { path: string; version: string; offset: number; length: number };
+    result: { contentBase64: string };
+  };
   "fs.write": {
     params: FsWriteParams;
     result: FsWriteResult;
@@ -585,6 +610,14 @@ export type RpcRequestMap = {
   };
   "mounts.write": {
     params: MountsWriteParams;
+    result: MountStatus;
+  };
+  "mounts.put": {
+    params: MountsPutParams;
+    result: Record<string, never>;
+  };
+  "mounts.commit": {
+    params: MountsCommitParams;
     result: MountStatus;
   };
   "process.start": {

@@ -6,6 +6,8 @@ import { PassThrough } from "node:stream";
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { mediaFactsMetadata } from "@cohub/protocol/core";
 import type { Job } from "bullmq";
+import { isSpaceSuspended } from "@cohub/core/permissions";
+import { db } from "../../../db.js";
 import { config } from "../../../config.js";
 import { redisCommandClient } from "../../../redis.js";
 import { registerSystemJob } from "../../registry.js";
@@ -173,6 +175,7 @@ async function processWarmFile(job: Job<FsCdnWarmFileJob>) {
 }
 
 registerSystemJob(FS_CDN_WARM_FILE_JOB, async (job: Job<FsCdnWarmFileJob>) => {
+  if (await isSpaceSuspended(db, job.data.spaceId)) return { skipped: "space_suspended" };
   try {
     return await processWarmFile(job);
   } catch (error) {

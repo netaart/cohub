@@ -9,6 +9,9 @@ on:
     paths:
       - 'apps/gateway/**'
       - 'packages/**'
+      - '.github/workflows/gateway-docker-build-push.yml'
+      - '.github/scripts/deploy.ts'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 permissions:
@@ -24,8 +27,7 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     outputs:
-      image_tag: ${{ steps.meta.outputs.tags }}
-      image_version: ${{ steps.meta.outputs.version }}
+      image_digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -80,6 +82,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -93,56 +96,22 @@ jobs:
 
   deploy-dev:
     needs: build-and-push
-    if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    env:
-      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_version }}
-    steps:
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
-        with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_DEV }}" | base64 -d > ~/.kube/config
-
-      - name: Deploy to Dev
-        run: |
-          kubectl set image statefulset/cohub-gateway-dev cohub-gateway-dev=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }} -n cohub-dev
-
-      - name: Verify deployment
-        run: |
-          kubectl rollout status statefulset/cohub-gateway-dev -n cohub-dev --timeout=300s
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      service: gateway
+      target: dev
+      digest: ${{ needs.build-and-push.outputs.image_digest }}
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
   deploy-prod:
     needs: build-and-push
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
-        with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_PROD }}" | base64 -d > ~/.kube/config
-
-      - name: Get tag
-        id: get-tag
-        run: |
-          TAG="${{ github.ref_name }}"
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-
-      - name: Deploy to Prod
-        run: |
-          TAG="${{ steps.get-tag.outputs.tag }}"
-          # 更新 StatefulSet image
-          kubectl set image statefulset/cohub-gateway cohub-gateway=git.talesofai.com/talesofai/cohub-gateway:$TAG -n cohub
-
-      - name: Verify deployment
-        run: |
-          kubectl rollout status statefulset/cohub-gateway -n cohub --timeout=300s
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/deploy.yml
+    with:
+      service: gateway
+      target: prod
+      digest: ${{ needs.build-and-push.outputs.image_digest }}
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}

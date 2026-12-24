@@ -5,6 +5,7 @@ import {
 } from "#lib/access/access-state.ts";
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import { authStore } from "#lib/stores/auth.svelte.ts";
+import { goto } from "$app/navigation";
 import { page } from "$app/state";
 
 const error = $derived(page.error);
@@ -12,6 +13,7 @@ const status = $derived(page.status);
 
 const accessState = $derived.by<AccessState>(() => {
 	if (!error) return { kind: "loading" };
+	if (error.unreachable) return { kind: "offline" };
 	const state = classifyAccessError(error, {
 		isAuthenticated: authStore.isAuthenticated,
 	});
@@ -25,8 +27,15 @@ const accessState = $derived.by<AccessState>(() => {
 	}
 	return state;
 });
+
+function retry() {
+	void goto(page.url.href, { invalidateAll: true, replaceState: true });
+}
 </script>
 
 <main class="flex min-h-full flex-col bg-bg-primary text-text-primary">
-	<AccessStateView state={accessState} />
+	<AccessStateView
+		state={accessState}
+		retry={accessState.kind === "not-found" ? undefined : retry}
+	/>
 </main>

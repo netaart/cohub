@@ -644,6 +644,9 @@ function installEventSourceCollector(state: DebuggerState): void {
     state.instrumentedRequestUrls.add(sourceUrl);
 
     const appendEventSourceMessage = (eventName: string, event: MessageEvent) => {
+      if (!state.options.captureResponseBody) {
+        return;
+      }
       appendLines(state, {
         connectionId,
         kind: "eventsource",
@@ -1217,6 +1220,14 @@ function appendWebSocketPayload(
     nextLineNumber: () => number;
   },
 ): void {
+  const captureBody =
+    details.direction === "incoming"
+      ? state.options.captureResponseBody
+      : state.options.captureRequestBody;
+  if (!captureBody) {
+    return;
+  }
+
   if (typeof details.data === "string") {
     appendLines(state, {
       connectionId: details.connectionId,

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createLogger } from "@cohub/infra/logging";
 import { createHash } from "node:crypto";
 import type { SandboxHeartbeat } from "@cohub/protocol/sandbox";
@@ -155,6 +156,7 @@ async function resolveSandboxWsUrl(spaceId: string): Promise<SandboxConnectionOp
     sandbox,
     signingKey: env.APP_ENCRYPTION_KEY,
     workerSecret: env.WORKER_SECRET,
+    relay: env.RELAY_URL && env.RELAY_TOKEN_SECRET ? { url: env.RELAY_URL, secret: env.RELAY_TOKEN_SECRET } : undefined,
   });
 }
 
@@ -217,9 +219,13 @@ function touchSandboxConnection(spaceId: string) {
   scheduleIdleEviction(entry);
 }
 
-async function connectSandboxOnce(spaceId: string, options?: { timeoutMs?: number }): Promise<SandboxConnection> {
+type ConnectOptions = { timeoutMs?: number; signal?: AbortSignal };
+
+async function connectSandboxOnce(spaceId: string, options?: ConnectOptions): Promise<SandboxConnection> {
+  options?.signal?.throwIfAborted();
   touchSandboxConnection(spaceId);
   const connectionOptions = await resolveSandboxWsUrlOnce(spaceId);
+  options?.signal?.throwIfAborted();
   await startSandboxWsClient({
     spaceId,
     ...connectionOptions,
@@ -251,7 +257,7 @@ async function connectSandboxOnce(spaceId: string, options?: { timeoutMs?: numbe
       },
     },
   });
-  const connection = await waitForSandboxConnection(spaceId, options?.timeoutMs);
+  const connection = await waitForSandboxConnection(spaceId, options?.timeoutMs, options?.signal);
   const setup = connection.heartbeat?.metadata?.setup;
   if (setup?.status === "waiting" || setup?.status === "running") {
     throw new Error("Sandbox is not ready for requests yet: workspace setup is pending");
@@ -261,7 +267,7 @@ async function connectSandboxOnce(spaceId: string, options?: { timeoutMs?: numbe
   return connection;
 }
 
-async function waitForSandboxConnectionReady(spaceId: string, timeoutMs = DEFAULT_CONNECT_WAIT_MS): Promise<SandboxConnection> {
+async function waitForSandboxConnectionReady(spaceId: string, { timeoutMs = DEFAULT_CONNECT_WAIT_MS, signal }: ConnectOptions = {}): Promise<SandboxConnection> {
   const deadline = Date.now() + timeoutMs;
   let attempt = 0;
   let lastError: unknown = null;
@@ -269,16 +275,18 @@ async function waitForSandboxConnectionReady(spaceId: string, timeoutMs = DEFAUL
   while (Date.now() < deadline) {
     try {
       return await connectSandboxOnce(spaceId, {
+        signal,
         timeoutMs: Math.min(15_000, Math.max(1_000, deadline - Date.now())),
       });
     } catch (error) {
+      signal?.throwIfAborted();
       lastError = error;
       // Only keep polling endpoint/readiness races; surface auth/logic errors immediately.
       if (!isSandboxConnectRetryable(error)) throw error;
       attempt += 1;
       if (Date.now() >= deadline) break;
       const delayMs = Math.min(1_000 * 2 ** Math.min(attempt, 4), 5_000);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await sleep(delayMs, undefined, { signal });
     }
   }
 
@@ -294,23 +302,23 @@ async function waitForSandboxConnectionReady(spaceId: string, timeoutMs = DEFAUL
  * - Missing endpoint / resume-in-flight (API fire-and-forget or agent join): wait without
  *   thrashing another recreate — resolveSandboxWsUrl already kicks recover when needed.
  */
-export async function ensureSandboxConnection(spaceId: string, options?: { timeoutMs?: number }): Promise<SandboxConnection> {
+export async function ensureSandboxConnection(spaceId: string, options?: ConnectOptions): Promise<SandboxConnection> {
   try {
     return await connectSandboxOnce(spaceId, options);
   } catch (error) {
-    const waitMs = options?.timeoutMs ?? DEFAULT_CONNECT_WAIT_MS;
+    options?.signal?.throwIfAborted();
     const reason = error instanceof Error ? error.message : String(error);
 
     if (isSandboxEndpointUnreachable(error)) {
       logger.warn(`[SandboxPool] endpoint unreachable spaceId=${spaceId}; recovering once reason=${reason}`);
       invalidateSandboxConnection(spaceId, "endpoint_unreachable");
       await recoverSandboxOnce(spaceId, "endpoint_unreachable");
-      return waitForSandboxConnectionReady(spaceId, waitMs);
+      return waitForSandboxConnectionReady(spaceId, options);
     }
 
     if (isSandboxConnectRetryable(error)) {
       logger.info(`[SandboxPool] waiting for sandbox readiness spaceId=${spaceId} reason=${reason}`);
-      return waitForSandboxConnectionReady(spaceId, waitMs);
+      return waitForSandboxConnectionReady(spaceId, options);
     }
 
     throw error;

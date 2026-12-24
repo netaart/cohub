@@ -9,13 +9,16 @@ import type {
 	RuntimeCapabilities,
 	UsageLimits,
 } from "@neta-art/cohub";
+import { Eye, Shield, ShieldCheck, ShieldOff } from "lucide-svelte";
 import type { ComponentProps } from "svelte";
-import type ModelSelector from "#lib/components/ModelSelector.svelte";
+import type ModelSelectorList from "#lib/components/ModelSelectorList.svelte";
+import type { Locale } from "#lib/i18n/locale.ts";
 import type { LocalModelSelection } from "#lib/model-catalog.ts";
+import { m } from "#lib/paraglide/messages.js";
 
 export type ModelListProps = Omit<
-	ComponentProps<typeof ModelSelector>,
-	"open" | "onClose" | "onSelect" | "title" | "header" | "footer" | "catalogKey"
+	ComponentProps<typeof ModelSelectorList>,
+	"onClose" | "onSelect" | "header" | "fill" | "catalogKey" | "pinKey"
 >;
 
 export type CloudModels = {
@@ -56,3 +59,18 @@ export const approvalMenuOptions = (
 		checked: mode === selected,
 		disabled: mode !== "inherit" && !offered.includes(mode),
 	}));
+
+export const approvalIcons = {
+	inherit: Shield,
+	auto: ShieldCheck,
+	full_access: ShieldOff,
+	read_only: Eye,
+} satisfies Record<ApprovalMode, unknown>;
+
+export const approvalLabel = (mode: ApprovalMode, locale: Locale) =>
+	({
+		inherit: m.runtime_approval_inherit,
+		auto: m.runtime_approval_auto,
+		full_access: m.runtime_approval_full_access,
+		read_only: m.runtime_approval_read_only,
+	})[mode]({}, { locale });

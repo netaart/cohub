@@ -1,24 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { billingOperations } from "@cohub/billing";
+import { billingOperations, type BillingPayment } from "@cohub/billing";
 import {
-  isNewReferralAccount,
   qualifyReferral,
   REFERRAL_CLAIM,
   referralClaimExpiresAt,
   rewardQualifiedReferral,
 } from "@cohub/core/referrals";
 import { createLogger } from "@cohub/infra/logging";
-import {
-  referralCodes,
-  referrals,
-  sessionTurns,
-  userProfiles,
-  type ReferralStatus,
-} from "@cohub/db";
+import { referralCodes, referrals, userProfiles, type ReferralStatus } from "@cohub/db";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "./db/index.js";
 import type { AuthUser } from "./lib/middleware.js";
-import { ensureCurrentUserProfile } from "./user-profiles.js";
 
 const REFERRAL_REWARD_USD = 5;
 
@@ -26,6 +18,7 @@ export const REFERRAL_REWARD = {
   inviterUsd: REFERRAL_REWARD_USD,
   inviteeUsd: REFERRAL_REWARD_USD,
   paymentWindowDays: REFERRAL_CLAIM.paymentWindowDays,
+  minFirstPaymentUsd: REFERRAL_CLAIM.minFirstPaymentUsd,
 };
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -104,30 +97,9 @@ export async function getPublicReferral(code: string) {
   return result ?? null;
 }
 
-async function loadAccountCreatedAt(user: AuthUser) {
-  const load = async () => {
-    const [row] = await db
-      .select({ createdAt: userProfiles.createdAt, source: userProfiles.source })
-      .from(userProfiles)
-      .where(eq(userProfiles.userUuid, user.uuid))
-      .limit(1);
-    return row;
-  };
-  let row = await load();
-  if (!row) {
-    await ensureCurrentUserProfile(user);
-    row = await load();
-  }
-  if (!row) return null;
-  const times = [row.createdAt?.getTime(), row.source.createdAt].filter(
-    (value): value is number => typeof value === "number" && Number.isFinite(value),
-  );
-  return times.length > 0 ? new Date(Math.min(...times)) : null;
-}
-
 export type ClaimReferralResult = {
   referralId: string | null;
-  status: ReferralStatus | "self" | "existing_user" | "already_claimed";
+  status: ReferralStatus | "self" | "already_paid" | "already_claimed";
   created?: boolean;
 };
 
@@ -157,17 +129,7 @@ export async function claimReferral(code: string, invitee: AuthUser): Promise<Cl
   const existing = await loadInviteeReferral(invitee.uuid, codeId);
   if (existing) return existing;
 
-  const [successfulTurn] = await db
-    .select({ id: sessionTurns.id })
-    .from(sessionTurns)
-    .where(and(eq(sessionTurns.userUuid, invitee.uuid), eq(sessionTurns.status, "completed")))
-    .limit(1);
-  if (successfulTurn) return { referralId: null, status: "existing_user" };
-
-  const accountCreatedAt = await loadAccountCreatedAt(invitee);
-  if (!accountCreatedAt || !isNewReferralAccount(accountCreatedAt)) {
-    return { referralId: null, status: "existing_user" };
-  }
+  if (await billingOperations.hasPaid({ userId: invitee.uuid })) return { referralId: null, status: "already_paid" };
 
   const claimedAt = new Date();
   const amountUsd = String(REFERRAL_REWARD_USD);
@@ -191,8 +153,13 @@ export async function claimReferral(code: string, invitee: AuthUser): Promise<Cl
 }
 
 /** Persist qualification before acknowledging the webhook; the grant runs after it, with the system worker retrying failures. */
-export async function qualifyReferralPayment(payment: { userId: string; paidAt: Date }) {
-  const referral = await qualifyReferral({ db, inviteeUserId: payment.userId, paidAt: payment.paidAt });
+export async function qualifyReferralPayment(payment: BillingPayment) {
+  const referral = await qualifyReferral({
+    db,
+    inviteeUserId: payment.userId,
+    paidAt: payment.paidAt,
+    amountUsd: () => billingOperations.getPaymentAmountUsd(payment),
+  });
   if (referral?.status !== "qualified") return referral;
   void rewardQualifiedReferral({
     db,

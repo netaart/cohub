@@ -1,9 +1,9 @@
-import { createBillingConversionIntent, type BillingAccessDecision, type BillingCreditGrantStatus, type BillingOperations, type BillingUsageGateInput } from "@cohub/billing";
+import { createBillingConversionIntent, type BillingAccessDecision, type BillingOperations, type BillingUsageGateInput } from "@cohub/billing";
 import { sessionTurns, spaces } from "@cohub/db";
 import { and, eq } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { promptAuthAppId } from "../sessions/prompt-auth.js";
-import { isPurchasedOrderGrant } from "./policy.js";
+import { isPaidCreditGrant } from "./policy.js";
 
 type Log = (message: string, context: Record<string, unknown>) => void;
 
@@ -23,9 +23,6 @@ export type TrialCreditCache = {
 const PAID_TTL_SECONDS = 7 * 24 * 60 * 60;
 const UNPAID_TTL_SECONDS = 60;
 const MAX_CACHED_OWNERS = 1024;
-
-export const isPaidCreditGrant = (grant: Pick<BillingCreditGrantStatus, "grantKind" | "sourceType">) =>
-  isPurchasedOrderGrant(grant) || (grant.grantKind === "plan_period" && grant.sourceType === "subscription_paid_period");
 
 export function trialCreditBlocked(source: string, netUsd: number): Extract<BillingAccessDecision, { status: "blocked" }> {
   return {

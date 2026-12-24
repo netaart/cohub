@@ -1,62 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type {
-	SpaceFsFileResponse,
-	SpaceFsPreparingFile,
-} from "@neta-art/cohub";
-import {
-	createWorkspaceAssetLoader,
-	resolveWorkspaceFileAsset,
-} from "#lib/workspace-assets.ts";
+import { createWorkspaceAssetLoader } from "#lib/workspace-assets.ts";
 
-const ready: SpaceFsFileResponse = {
-	path: "images/cat.png",
-	name: "cat.png",
-	size: 3,
-	mimeType: "image/png",
-	mtimeMs: 0,
-	kind: "binary",
-	encoding: "base64",
-	content: "AAA",
-};
+test("workspace assets share one load per path", async () => {
+	let loads = 0;
+	const load = createWorkspaceAssetLoader(async (path) => {
+		loads += 1;
+		return { src: `https://cdn.test/${path}`, mimeType: null };
+	}, new AbortController().signal);
 
-const preparing: SpaceFsPreparingFile = {
-	path: ready.path,
-	name: ready.name,
-	size: ready.size,
-	mimeType: ready.mimeType,
-	mtimeMs: ready.mtimeMs,
-	retryAfterMs: 1,
-};
-
-test("workspace assets deduplicate and recover from preparing", async () => {
-	const controller = new AbortController();
-	let reads = 0;
-	const load = createWorkspaceAssetLoader(
-		(path, options) =>
-			resolveWorkspaceFileAsset(
-				async () => (++reads === 1 ? preparing : ready),
-				path,
-				{ ...options, timeoutMs: 1_000 },
-			),
-		controller.signal,
-	);
-
-	const first = load(ready.path);
-	assert.equal(first, load(ready.path));
-	assert.equal((await first).src, "data:image/png;base64,AAA");
-	assert.equal(reads, 2);
-});
-
-test("workspace asset retries are abortable", async () => {
-	const controller = new AbortController();
-	const pending = resolveWorkspaceFileAsset(async () => preparing, ready.path, {
-		signal: controller.signal,
-	});
-	controller.abort();
-	await assert.rejects(
-		pending,
-		(error: unknown) =>
-			error instanceof DOMException && error.name === "AbortError",
-	);
+	const first = load("images/cat.png");
+	assert.equal(first, load("images/cat.png"));
+	assert.equal((await first).src, "https://cdn.test/images/cat.png");
+	assert.equal(loads, 1);
 });

@@ -1,4 +1,4 @@
-import type { AppModelUsageStats, ModelUsageTotals, UsageAttributionRanking, UsageAttributionSubject } from "@neta-art/cohub";
+import type { AppModelUsageStats, BillingBalanceActivity, ModelUsageTotals, UsageAttributionRanking, UsageAttributionSubject } from "@neta-art/cohub";
 import { type Column, type Row, table } from "./output.js";
 
 export const formatNumber = (value: unknown): string => new Intl.NumberFormat("en-US").format(Number(value) || 0);
@@ -12,6 +12,19 @@ export const ATTRIBUTION_COLUMN: Column = {
   label: "Source",
   format: (value) => (value ? attributionLabel(value as UsageAttributionSubject) : ""),
 };
+
+export function activityDetail({ model, description, pricing }: BillingBalanceActivity): string {
+  if (!model) return description ?? "";
+  const subject = [model.provider, model.id].filter(Boolean).join("/");
+  if (!pricing) return subject;
+  const { listUsd, multiplier, quota } = pricing;
+  const facts = [
+    listUsd === null ? "" : `list $${listUsd}`,
+    multiplier === null ? "" : `x${multiplier}`,
+    quota ? `quota ${quota.covered}/${quota.requested}` : "",
+  ].filter(Boolean);
+  return `${subject} (${facts.join(", ")})`;
+}
 
 export function toAttributionRows(rankings: UsageAttributionRanking[]): Row[] {
   return rankings.map((ranking) => ({

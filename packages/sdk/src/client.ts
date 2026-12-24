@@ -1,6 +1,7 @@
 import type { AppDevice } from "@cohub/protocol/app-devices";
 import { ByokApi } from "./apis/byok.js";
-import { ChannelsApi } from "./apis/channels.js";
+import { MachinesApi } from "./apis/machines.js";
+import { ConnectionsApi } from "./apis/connections.js";
 import { BillingApi } from "./apis/billing.js";
 import { CronJobsApi } from "./apis/cron-jobs.js";
 import { GenerationsApi } from "./apis/generations.js";
@@ -27,6 +28,7 @@ import { RoomsApi } from "./apis/rooms.js";
 import { AppRealtimeApi } from "./apis/app-realtime.js";
 import { PublicInviteApi } from "./apis/invitations.js";
 import { ReferralsApi } from "./apis/referrals.js";
+import { GiftsApi } from "./apis/gifts.js";
 import { HttpTransport, sanitizeAccessToken, type CohubClientOptions } from "./transport.js";
 import { ensureRealtimeConnected } from "./realtime.js";
 import { createWebsocketClient, type WebsocketClientState, type WebsocketEventPayload } from "./websocket.js";
@@ -59,7 +61,6 @@ import type { AppCommerceCheckoutStatus, AppCommercePurchaseInput } from "./apis
 
 export class CohubClient {
   readonly spaces: SpacesApi;
-  readonly channels: ChannelsApi;
   readonly billing: BillingApi;
   readonly user: UserApi;
   readonly users: UsersApi;
@@ -74,12 +75,15 @@ export class CohubClient {
   readonly inbox: InboxApi;
   readonly notifications: NotificationsApi;
   readonly byok: ByokApi;
+  readonly machines: MachinesApi;
+  readonly connections: ConnectionsApi;
   readonly tasks: TasksApi;
   readonly boards: BoardsApi;
   readonly cronJobs: CronJobsApi;
   readonly desktop: DesktopCommandsApi;
   readonly invite: PublicInviteApi;
   readonly referrals: ReferralsApi;
+  readonly gifts: GiftsApi;
   readonly voice: VoiceApi;
   readonly apps: AppsApi;
   readonly appCommerce: AppCommerceApi;
@@ -91,19 +95,6 @@ export class CohubClient {
     ) => Promise<import("@cohub/protocol/app-navigation").AppNavigationOpenResponse>;
   };
 
-  /** @deprecated Use `client.desktop`. */
-  get ui(): DesktopCommandsApi {
-    return this.desktop;
-  }
-  /** @deprecated Use `client.apps`. */
-  get works(): AppsApi {
-    return this.apps;
-  }
-  /** @deprecated Use `client.appCommerce`. */
-  get workCommerce(): AppCommerceApi {
-    return this.appCommerce;
-  }
-
   private readonly transport: HttpTransport;
   private readonly getAccessToken: NonNullable<CohubClientOptions["getAccessToken"]>;
   private readonly websocketClient: ReturnType<typeof createWebsocketClient>;
@@ -113,7 +104,7 @@ export class CohubClient {
 
   constructor(options: CohubClientOptions = {}) {
     const apiBaseUrl = resolveApiBaseUrl(options);
-    const appRuntime = options.app ?? options.work;
+    const appRuntime = options.app;
     // When broker mode is configured with a slug triple instead of an explicit
     // appId, build a resolver that reverse-looks-up the appId at runtime via
     // the public getBySlug API. Shared by both the transport (popup) and the
@@ -172,7 +163,6 @@ export class CohubClient {
       idleConnectionTimeoutMs: options.voice?.idleConnectionTimeoutMs,
     });
     this.spaces = new SpacesApi(this.transport);
-    this.channels = new ChannelsApi(this.transport);
     this.billing = new BillingApi(this.transport);
     this.user = new UserApi(
       this.transport,
@@ -192,12 +182,15 @@ export class CohubClient {
     this.inbox = new InboxApi(this.transport);
     this.notifications = new NotificationsApi(this.transport);
     this.byok = new ByokApi(this.transport);
+    this.machines = new MachinesApi(this.transport);
+    this.connections = new ConnectionsApi(this.transport);
     this.tasks = new TasksApi(this.transport, this.websocketClient);
     this.boards = new BoardsApi(this.transport, this.websocketClient);
     this.cronJobs = new CronJobsApi(this.transport);
     this.desktop = new DesktopCommandsApi(this.transport);
     this.invite = new PublicInviteApi(this.transport);
     this.referrals = new ReferralsApi(this.transport);
+    this.gifts = new GiftsApi(this.transport);
     this.apps = new AppsApi(this.transport);
     this.appCommerce = new AppCommerceApi(this.transport);
     this.rooms = new RoomsApi(this.transport, this.websocketClient);
@@ -350,6 +343,11 @@ export class CohubClient {
   onUserEvent(handler: (event: WebsocketEventPayload) => void): () => void {
     ensureRealtimeConnected(this.websocketClient);
     return this.websocketClient.on("event", handler);
+  }
+
+  /** Probe or wake an existing realtime connection; `redial` also replaces an attempt still dialing past the probe window. */
+  resumeRealtime(options?: { probeTimeoutMs?: number; redial?: boolean }) {
+    this.websocketClient.resumeRealtime(options);
   }
 
   /** Current realtime transport state; pair with {@link onConnection} for changes. */

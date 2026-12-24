@@ -33,6 +33,15 @@ export type DeviceRuntimeHostOptions = {
 
 const isRunningState = (state: DeviceRuntimeInstance["state"] | undefined) => state === "connecting" || state === "ready";
 const isRunning = (instance: DeviceRuntimeInstance | undefined): instance is DeviceRuntimeInstance => isRunningState(instance?.state);
+function screenStatus(platform: NodeJS.Platform, shared: { spaceId: string; needs: readonly string[] } | null): DeviceDisplayStatus {
+  const needs = shared?.needs ?? [];
+  return {
+    sharedWith: shared?.spaceId ?? null,
+    control: platform !== "darwin" || (shared !== null && !needs.includes("accessibility")),
+    error: needs.includes("screenRecording") ? "screen_recording" : null,
+  };
+}
+
 const samePath = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 function deviceState(status: RuntimeSummary | null): DeviceRuntimeInstance["state"] {
@@ -45,7 +54,6 @@ function deviceState(status: RuntimeSummary | null): DeviceRuntimeInstance["stat
 const isDenied = (error: unknown) => ["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 function launchFailure(message: string): string {
-  if (/non-elevated/.test(message)) return "elevated";
   if (/EPERM|EACCES|permission denied|operation not permitted/i.test(message)) return "folder_denied";
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|Download of \S+ (failed|timed out)/.test(message)) return "offline";
   return "failed";
@@ -98,7 +106,7 @@ export class DeviceRuntimeHost {
   #restoring: Promise<void> = Promise.resolve();
   #unwatchable = new Set<string>();
   #transient = new Map<string, Transient>();
-  #screen: DeviceDisplayStatus = { sharedWith: null, control: false, error: null };
+  #screen: DeviceDisplayStatus = screenStatus(process.platform, null);
   #publishedScreen = "";
   #shared = new Set<string>();
   #screenWork: Promise<unknown> = Promise.resolve();
@@ -154,7 +162,7 @@ export class DeviceRuntimeHost {
       roots.set(binding.spaceId, binding.root);
     }
     for (const [spaceId, { root }] of this.#transient) if (!roots.has(spaceId)) roots.set(spaceId, root);
-    let screen: DeviceDisplayStatus = { sharedWith: null, control: false, error: null };
+    let screen = screenStatus(process.platform, null);
     const shared = new Set<string>();
     const hasShell = process.platform !== "win32" || hasWindowsShell();
     const instances = await Promise.all([...roots].slice(-MAX_INSTANCES).map(async ([spaceId, root]): Promise<DeviceRuntimeInstance> => {
@@ -165,9 +173,8 @@ export class DeviceRuntimeHost {
         if (!status && transient) return { spaceId, ...transient, label: displayPath(transient.root) };
         if (status) this.#subscribe(directory, status.pid);
         if (status?.display) {
-          const needs = status.displayNeeds ?? [];
           if (status.displayOnRequest) shared.add(spaceId);
-          screen = { sharedWith: spaceId, control: !needs.includes("accessibility"), error: needs.includes("screenRecording") ? "screen_recording" : null };
+          screen = screenStatus(process.platform, { spaceId, needs: status.displayNeeds ?? [] });
         }
         const path = status?.root ?? root;
         const state = deviceState(status);

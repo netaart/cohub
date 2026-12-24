@@ -6,12 +6,12 @@ The existing `SANDBOX_IMAGE` remains the default. No new configuration is requir
 
 | Image | Contents |
 | --- | --- |
-| `default` | Existing language runtimes, NumPy, Chrome, Xvfb, FFmpeg and build tools; OpenGL/EGL loader libraries |
-| `game` | All default tools plus Godot 4.5.2, Blender, Mesa software rendering, Vulkan diagnostics, SDL development libraries, CMake and Ninja |
+| `default` | Language runtimes, NumPy, Chrome, Xvfb, FFmpeg and build tools; OpenGL/EGL loader libraries; Godot 4.8, Blender 5.3, Mesa software rendering, Vulkan diagnostics, SDL development libraries, CMake and Ninja |
+| `game` | Same contents as `default` |
 
-Both images use the same runtime, UID, entrypoint and persistent storage mounts. The game profile adds a 256 MiB memory-backed `/dev/shm`, charged against container memory. Images do not request a GPU. Prefer Godot's Compatibility renderer; software rendering is not suitable for demanding real-time 3D workloads. Game images are available to all plans when configured; compute remains subject to the space owner's entitlement.
+Both images use the same runtime, UID, entrypoint and persistent storage mounts. Every sandbox pod gets a 256 MiB memory-backed `/dev/shm`, charged against container memory. Images do not request a GPU. Prefer Godot's Compatibility renderer; software rendering is not suitable for demanding real-time 3D workloads. Game images are available to all plans when configured; compute remains subject to the space owner's entitlement.
 
-The current Blender build does not include OpenImageDenoise. For Cycles CPU rendering, explicitly set `scene.cycles.device = 'CPU'` and `scene.cycles.use_denoising = False`; no global Blender defaults are changed.
+Blender is the official Linux build with its own Python, NumPy and OpenImageDenoise. Cycles renders on the CPU; no global Blender defaults are changed.
 
 Godot export templates, Android SDK, .NET, Unity and Unreal are not bundled. Install project dependencies and any required export tools in persistent workspace directories. Files installed in the container writable layer are temporary and disappear on replacement.
 
@@ -74,28 +74,44 @@ docker build apps/sandbox -t sandbox-default
 docker build apps/sandbox --target game -t sandbox-game
 
 docker run --rm --entrypoint bash --shm-size=256m \
-  -v "$PWD/apps/sandbox/scripts:/smoke:ro" sandbox-game /smoke/smoke-image.sh game
+  -v "$PWD/apps/sandbox/scripts:/smoke:ro" sandbox-game /smoke/smoke-image.sh
 ```
 
 CI builds and smoke-tests both targets on the same builder before publishing. Sharing the `base` build allows the images to reuse its layer digests on the registry and on nodes that use both profiles; actual savings depend on the resulting layers and node cache. A shared source revision produces `cohub-sandbox` and `cohub-sandbox-game` tags. Deployment only advances after the build job succeeds, updating both image configuration keys in one ConfigMap patch. Manual workflows refresh the CLI layer in both images. Default builds remain compatible without `--target`.
 
-`apps/sandbox/docker-bake.ci.hcl` adds cache settings on top of the local Bake file, so local builds never require registry or Actions cache credentials. CI imports the inline cache from the published `:latest` images first, so unchanged layers keep their digests across releases and nodes only pull what changed (usually the `cohub-sandbox` binary). The `node` base image is pinned by digest for the same reason; bump it deliberately. Tool versions in the Dockerfile (Go, Chrome for Testing, Bun, pnpm) are pinned and bumped deliberately; `@neta-art/cohub-cli` intentionally tracks npm `latest` and is refreshed with `COHUB_CLI_REFRESH`.
+`apps/sandbox/docker-bake.ci.hcl` adds cache settings on top of the local Bake file, so local builds never require registry or Actions cache credentials. CI imports the inline cache from the published `:latest` images first, so unchanged layers keep their digests across releases and nodes only pull what changed (usually the `cohub-sandbox` binary). The `node` base image is pinned by digest for the same reason; bump it deliberately. Tool versions are Dockerfile ARGs declared directly above the layer that installs them, because a changed ARG invalidates every later layer. Large, rarely bumped tools (Blender, Godot) sit below small, frequently bumped ones, so a routine Chrome or pnpm bump does not make nodes pull Blender again. `@neta-art/cohub-cli` intentionally tracks npm `latest` and is refreshed with `COHUB_CLI_REFRESH`.
+
+Downloads whose upstream publishes checksums (Blender, Godot, Go, ripgrep, jq) are verified at build time against digests pinned next to their versions. After bumping one of those versions, refresh the digests and commit them with the bump:
+
+```bash
+apps/sandbox/scripts/pin-checksums.sh
+```
 
 ### Release-time image prewarming
 
-Before patching the prod API image configuration, CI runs `scripts/prewarm-sandbox.py` for both images; dev releases too often for prewarming to pay off. It creates a temporary DaemonSet in `cohub-sessions` on the API's `SANDBOX_NODE_SELECTOR` / `SANDBOX_TOLERATIONS` nodes, plus one per [placement pool](#node-pool-placement) assigned to at least one owner, waits until every node is ready, then deletes them. Placement pools are read by running the API's own parser in the API Pod (`kubectl exec`); if that fails, only the default pool is warmed. A placement pool with no matching nodes is skipped. Each Pod runs two unprivileged `/bin/sleep` containers with the exact images and `IfNotPresent`; no sandbox process or PVC is involved. The step is best-effort (`continue-on-error`) and times out after 600 seconds.
+Before patching the prod API image configuration, CI runs the deployment repository's reviewed copy of `scripts/prewarm-sandbox.ts` for both images. Dev releases skip automatic prewarming. CI reads the API's base scheduling settings and `sandbox-prewarm-targets` in `cohub` (`cohub-dev` for a manual dev run). It never executes commands in API Pods.
+
+The user worker publishes `pools.json` on platform checkpoint save, at startup and every five minutes to recover from failed writes. Only the default override and pools assigned to owners are included, with names, selectors and tolerations only. An invalid placement file leaves the previous ConfigMap intact. Removing the file publishes `[]`, restoring API defaults. An unreadable or uninitialized ConfigMap triggers a GitHub Actions warning and a visible fallback to API defaults.
+
+CI creates one temporary DaemonSet per distinct scheduling target in `cohub-sessions`, waits for readiness, then deletes it. A non-default target with no matching nodes is skipped. Each Pod runs two unprivileged `/bin/sleep` containers with the exact images and `IfNotPresent`; no sandbox process or PVC is involved. The step is best-effort (`continue-on-error`), has a 600-second readiness timeout and reports node counts per target in the job summary.
+
+**First rollout:** apply `deploy/worker/prod/rbac.yaml` (or `deploy/worker/dev/rbac.yaml`) with an administrator identity before rolling out the user worker. The manifest pre-creates the map without owning its data and grants the worker `get`/`update` and CI `get` on this map only. Image-only rollouts do not apply RBAC. Verify `pools.json` is populated before the first sandbox release:
 
 ```bash
-python3 scripts/prewarm-sandbox.py --env dev \
+kubectl get configmap sandbox-prewarm-targets -n cohub -o jsonpath='{.data.pools\.json}'
+```
+
+```bash
+node scripts/prewarm-sandbox.ts --env dev \
   --image REGISTRY/cohub-sandbox:VERSION \
   --image REGISTRY/cohub-sandbox-game:VERSION --dry-run
 ```
 
-Settings must come from ConfigMaps or literal env values; an empty node selector is rejected. The CI identity needs DaemonSet create/get/delete and Pod/event read access in the sessions namespace, and `pods/exec` on the API Deployment for placement pools. Nodes added later pull on first use. Use fresh tags or digests. If a killed runner leaves a DaemonSet, delete that printed name only.
+API settings come from ConfigMaps or literal Deployment env overrides; an empty node selector is rejected. CI needs read access to the API Deployment and its ConfigMaps, plus DaemonSet create/get/delete and Pod/event read access in the sessions namespace. Nodes added later pull on first use. Use fresh tags or digests. If a killed runner leaves a DaemonSet, delete that printed name only.
 
 ### Verification and rollout
 
-Smoke tests verify sandbox health, installed runtimes, NumPy, Godot import and software-rendered editor startup, OpenGL availability, Blender CPU rendering and GLB export. Record compressed image size and cold-start timings in the deployment environment before production rollout; these depend on registry and node cache state.
+Smoke tests verify sandbox health, installed runtimes, NumPy, Godot import and software-rendered editor startup, OpenGL availability, Blender CPU rendering with OpenImageDenoise and GLB export, and print every bundled tool's version. Record compressed image size and cold-start timings in the deployment environment before production rollout; these depend on registry and node cache state.
 
 ```bash
 pnpm rollout:sandbox:dev --dry-run

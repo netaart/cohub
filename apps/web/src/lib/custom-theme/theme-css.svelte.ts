@@ -1,5 +1,5 @@
 import { SPACE_CUSTOM_THEME_CSS_PATH } from "@cohub/protocol";
-import { HttpError, isSpaceFsSymlink, symlinkReadError } from "@neta-art/cohub";
+import { HttpError } from "@neta-art/cohub";
 import { SvelteMap } from "svelte/reactivity";
 import { sdk } from "#lib/sdk.ts";
 
@@ -56,11 +56,6 @@ function commit(spaceId: string, value: StoredThemeCss | null) {
 	}
 }
 
-function decodeBase64(content: string) {
-	const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
-	return new TextDecoder().decode(bytes);
-}
-
 function isRetryable(error: unknown) {
 	if (!(error instanceof HttpError)) return true;
 	return error.status === 408 || error.status === 429 || error.status >= 500;
@@ -92,32 +87,16 @@ async function load(spaceId: string, seq: number, attempt = 0) {
 	try {
 		const file = await sdk
 			.space(spaceId)
-			.files.read(SPACE_CUSTOM_THEME_CSS_PATH);
-		if (!isLatest()) return;
-		if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
-		if (!("content" in file)) {
-			scheduleRetry(spaceId, seq, attempt, file.retryAfterMs);
-			return;
-		}
-		commit(
-			spaceId,
-			file.delivery === "url" && file.url
+			.files.get(SPACE_CUSTOM_THEME_CSS_PATH);
+		const value: StoredThemeCss | null = !file
+			? null
+			: file.url
 				? { type: "url", href: file.url }
-				: {
-						type: "inline",
-						content:
-							file.encoding === "base64"
-								? decodeBase64(file.content)
-								: file.content,
-					},
-		);
+				: { type: "inline", content: await file.text() };
+		if (isLatest()) commit(spaceId, value);
 	} catch (error) {
-		if (!isLatest()) return;
-		if (error instanceof HttpError && error.status === 404) {
-			commit(spaceId, null);
-		} else if (isRetryable(error)) {
+		if (isLatest() && isRetryable(error))
 			scheduleRetry(spaceId, seq, attempt, RETRY_DELAY_MS * 2 ** attempt);
-		}
 	}
 }
 

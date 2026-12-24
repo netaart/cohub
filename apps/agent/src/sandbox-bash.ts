@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import { UnrecoverableError, type Job } from "bullmq";
 import { recordJobFailure } from "@cohub/infra/bullmq";
 import { getAgentTracer, wrapToolCall } from "@cohub/infra/tracing/agent";
@@ -13,7 +14,8 @@ import {
 import { runWithToolExecutionContext } from "./tool-context.js";
 import { logger } from "./logger.js";
 import { AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, type AgentSandboxBashUploadJobData } from "./queue.js";
-import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
+import { loadSpaceEnvSnapshot } from "./runtime/space-env.js";
+import { SANDBOX_WORKSPACE_PATH } from "./runtime/paths.js";
 import { ensureSandboxConnection } from "./sandbox-pool.js";
 
 const SCRIPT_PATH = new URL("./jobs/sandbox-bash/upload-files.sh", import.meta.url);
@@ -38,9 +40,19 @@ function buildManifest(data: AgentSandboxBashUploadJobData) {
     .join("\n");
 }
 
+function workspaceUploadRoot(root: string) {
+  if ((root !== SANDBOX_WORKSPACE_PATH && !root.startsWith(`${SANDBOX_WORKSPACE_PATH}/`)) ||
+    root.split("/").includes("..") || /[\t\r\n]/.test(root)) {
+    throw new UnrecoverableError("Invalid workspace upload root");
+  }
+  // sandboxd maps the process cwd, not absolute paths embedded in shell commands.
+  return `.${root.slice(SANDBOX_WORKSPACE_PATH.length)}`;
+}
+
 async function buildUploadCommand(data: AgentSandboxBashUploadJobData) {
   const script = await loadScript();
   const manifest = buildManifest(data);
+  const root = data.materialize === "atomic" ? workspaceUploadRoot(data.destinationRoot) : data.destinationRoot;
   return [
     "set -euo pipefail",
     "script_path=$(mktemp /tmp/cohub-upload-files.XXXXXX.sh)",
@@ -49,7 +61,7 @@ async function buildUploadCommand(data: AgentSandboxBashUploadJobData) {
     script.trimEnd(),
     "COHUB_UPLOAD_SCRIPT",
     "chmod +x \"$script_path\"",
-    `MATERIALIZE_MODE=${shellSingleQuote(data.materialize === "atomic" ? "stage" : "replace")} UPLOAD_ROOT=${shellSingleQuote(data.destinationRoot)} bash "$script_path" <<'COHUB_UPLOAD_MANIFEST'`,
+    `MATERIALIZE_MODE=${shellSingleQuote(data.materialize === "atomic" ? "stage" : "replace")} UPLOAD_ROOT=${shellSingleQuote(root)} bash "$script_path" <<'COHUB_UPLOAD_MANIFEST'`,
     manifest,
     "COHUB_UPLOAD_MANIFEST",
   ].join("\n");
@@ -126,11 +138,11 @@ function parseStagedLines(output: string, data: AgentSandboxBashUploadJobData): 
   const staged = new Map<string, StagedFile>();
 
   for (const line of output.split(/\r?\n/)) {
-    const [kind, relativePath, targetPath, sourcePath] = line.split("\t");
-    if (kind !== "staged" || !relativePath || !targetPath || !sourcePath) continue;
+    const [kind, relativePath, sourcePath] = line.split("\t");
+    if (kind !== "staged" || !relativePath || !sourcePath) continue;
     const file = expected.get(relativePath);
     if (!file) continue;
-    staged.set(relativePath, { file, targetPath, sourcePath });
+    staged.set(relativePath, { file, targetPath: posix.join(data.destinationRoot, file.relativePath), sourcePath });
   }
 
   if (staged.size !== data.files.length) {
@@ -142,7 +154,7 @@ function parseStagedLines(output: string, data: AgentSandboxBashUploadJobData): 
 
 function stagedSourcePaths(output: string) {
   return output.split(/\r?\n/).flatMap((line) => {
-    const [kind, , , sourcePath] = line.split("\t");
+    const [kind, , sourcePath] = line.split("\t");
     return kind === "staged" && sourcePath ? [sourcePath] : [];
   });
 }
@@ -183,7 +195,7 @@ async function cleanupStagedFiles(spaceId: string, paths: string[]) {
     try {
       const result = await tracedRpc(connection, "process.start", {
         argv: ["rm", "-f", "--", ...batch],
-        cwd: "/workspace",
+        cwd: SANDBOX_WORKSPACE_PATH,
         timeoutSecs: 60,
       }, undefined, false);
       if (result.exitCode !== 0) {
@@ -228,6 +240,7 @@ async function materializeAtomicUpload(data: AgentSandboxBashUploadJobData, outp
         throw new UnrecoverableError(`upload_conflict: missing upload target version for ${item.file.relativePath}`);
       }
       const result = await tracedRpc(connection, "fs.write", {
+        cwd: SANDBOX_WORKSPACE_PATH,
         path: item.targetPath,
         content: "",
         sourcePath: item.sourcePath,

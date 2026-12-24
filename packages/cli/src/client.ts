@@ -1,21 +1,40 @@
 import { CohubClient, CohubHttpClient, readRequestSourceFromEnv, type CohubClientOptions } from "@neta-art/cohub";
-import { clearAuthSession, readAuthSession, resolveAccessToken } from "./auth.js";
+import { isSignedOut, resolveAccessToken } from "./auth.js";
 import { resolveLocalWorkspace } from "./runtime/local-workspace.js";
 
-const clientOptions = () => ({
-  getAccessToken: resolveAccessToken,
-  localWorkspace: resolveLocalWorkspace,
-  onUnauthorized: (context: Parameters<NonNullable<CohubClientOptions["onUnauthorized"]>>[0]) => {
-    if (!process.env.COHUB_EXECUTION_TOKEN?.trim() && context.matchesRejectedToken(readAuthSession()?.accessToken ?? null)) clearAuthSession();
-  },
-  requestSource: () =>
-    readRequestSourceFromEnv(process.env as Record<string, string | undefined>, { via: "cli" }) ?? {
-      via: "cli" as const,
-    },
-});
+type TokenRequest = Parameters<NonNullable<CohubClientOptions["getAccessToken"]>>[0];
+type UnauthorizedContext = Parameters<NonNullable<CohubClientOptions["onUnauthorized"]>>[0];
 
-export function createClient(): CohubHttpClient {
-  return new CohubHttpClient(clientOptions());
+type ClientOptions = {
+  ignoreExecutionToken?: boolean;
+  allowAnonymous?: boolean;
+};
+
+const clientOptions = (options?: ClientOptions) => {
+  let failedRefresh: { rejectedToken: string | null; error: unknown } | null = null;
+  return {
+    getAccessToken: async ({ forceRefresh = false, rejectedToken = null }: TokenRequest = {}) => {
+      if (options?.allowAnonymous && isSignedOut()) return null;
+      try {
+        return await resolveAccessToken({ forceRefresh, ignoreExecutionToken: options?.ignoreExecutionToken });
+      } catch (error) {
+        if (forceRefresh) failedRefresh = { rejectedToken, error };
+        throw error;
+      }
+    },
+    localWorkspace: resolveLocalWorkspace,
+    onUnauthorized: ({ matchesRejectedToken }: UnauthorizedContext) => {
+      if (failedRefresh && matchesRejectedToken(failedRefresh.rejectedToken)) throw failedRefresh.error;
+    },
+    requestSource: () =>
+      readRequestSourceFromEnv(process.env as Record<string, string | undefined>, { via: "cli" }) ?? {
+        via: "cli" as const,
+      },
+  };
+};
+
+export function createClient(options?: ClientOptions): CohubHttpClient {
+  return new CohubHttpClient(clientOptions(options));
 }
 
 /** A scoped principal, so its requests stay on the API that enforces the scope. */

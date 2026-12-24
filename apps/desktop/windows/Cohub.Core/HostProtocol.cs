@@ -61,6 +61,8 @@ public static partial class HostProtocol
         public const string ShareFileUrl = "share.fileUrl";
         public const string NotificationsPush = "notifications.push";
         public const string NavigationOpen = "navigation.open";
+        public const string BillingApple = "billing.apple";
+        public const string AppUpdate = "app.update";
     }
 
     public static class Methods
@@ -70,6 +72,9 @@ public static partial class HostProtocol
         public const string AuthGetSessionVersion = "auth.getSessionVersion";
         public const string AuthGetSession = "auth.getSession";
         public const string AuthSignIn = "auth.signIn";
+        public const string BillingProducts = "billing.products";
+        public const string BillingPurchase = "billing.purchase";
+        public const string BillingRestore = "billing.restore";
         public const string AuthSignOut = "auth.signOut";
         public const string NotificationsRegister = "notifications.register";
         public const string NotificationsShow = "notifications.show";
@@ -90,6 +95,8 @@ public static partial class HostProtocol
         public const string AppLaunchAtLogin = "app.launchAtLogin";
         public const string AppGlobalShortcut = "app.globalShortcut";
         public const string AppAbout = "app.about";
+        public const string AppUpdateStatus = "app.update.status";
+        public const string AppUpdateApply = "app.update.apply";
         public const string ShareTake = "share.take";
         public const string ShareReadFile = "share.readFile";
         public const string AppearanceSet = "appearance.set";
@@ -121,14 +128,17 @@ public static partial class HostProtocol
         public const string AuthChanged = "auth.changed";
         public const string AuthSignedOut = "auth.signedOut";
         public const string AuthFlow = "auth.flow";
+        public const string BillingChanged = "billing.changed";
         public const string NavigationBack = "navigation.back";
         public const string NavigationOpen = "navigation.open";
         public const string AppForeground = "app.foreground";
         public const string AppBackground = "app.background";
+        public const string NetworkChanged = "network.changed";
         public const string RuntimeChanged = "runtime.changed";
         public const string DisplayChanged = "display.changed";
         public const string DisplayOpen = "display.open";
         public const string FilesProgress = "files.progress";
+        public const string AppUpdateChanged = "app.update.changed";
     }
 
     public static class ErrorCodes

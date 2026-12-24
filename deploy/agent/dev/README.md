@@ -33,6 +33,10 @@ OVERRIDE_IMAGE=ghcr.io/example/cohub-agent:latest ./deploy.sh
   - `service.tmpl.yaml`
   - `deployment.tmpl.yaml`
 
+## Agent 执行并发
+
+dev 也支持在 Platform Config Space 中保存 `.cohub/agent/concurrency.yaml` 热更新并发上限。默认不启用两项限制，配置方式和回退规则见[部署说明](../prod/README.md#agent-执行并发)。
+
 ## Values files
 
 This repository ships `values.example.yaml` only.

@@ -222,7 +222,7 @@ export function registerRuntime(program: Command) {
         else {
           if (local) printRuntimeSummary(local);
           else process.stdout.write(`Local process  Not running\nSpace  ${spaceId}\nLogs  ${result.diagnosticsPath}\n`);
-          process.stdout.write(`Server  ${remote.error ? `Unknown — ${remote.error}` : remote.value?.online ? "Harness connected" : "Offline"}\nArchives  ${pendingLocalArchives} pending · ${failedLocalArchives} failed\n`);
+          process.stdout.write(`Server  ${remote.error ? `Unknown — ${remote.error}` : remote.value?.machine ? remote.value.online ? "Served by a machine" : "Machine not serving this Space" : remote.value?.online ? "Harness connected" : "Offline"}\nArchives  ${pendingLocalArchives} pending · ${failedLocalArchives} failed\n`);
           for (const [harness, accounts] of Object.entries(remote.value?.limits ?? {})) {
             for (const limits of accounts ?? []) process.stdout.write(`Limits  ${isLocalHarness(harness) ? LOCAL_HARNESS_SPECS[harness].label : harness}${accounts && accounts.length > 1 ? ` (${limits.provider})` : ""}: ${formatUsageLimits(limits)}\n`);
           }

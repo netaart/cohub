@@ -70,6 +70,7 @@ export async function getCachedSpaceRecord(spaceId: string) {
 export async function cacheSpaceRecord(space: SpaceRecord) {
 	rememberSpaceAddress(space);
 	if (!(await resolveCacheUserKey())) return null;
+	if (space.suspendedAt) return spaceRecordRepo.set(space.id, space);
 	const cached = await spaceRecordRepo.getCached(space.id).catch(() => null);
 	if (!cached?.space && !isCacheableSpaceRecord(space)) return null;
 	const merged = cached?.space ? mergeSpaceRecord(cached.space, space) : space;

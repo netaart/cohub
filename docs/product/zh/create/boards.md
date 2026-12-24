@@ -182,7 +182,7 @@ cohub boards export game.board --inputs takes/level-1.json --camera --screen --a
 
 - **渲染器选择（`--renderer`）：** 默认 `auto` 在 Node 中渲染普通画板；只要画板包含脚本、`depth` 抬升元素、3D 模型或倾斜/旋转镜头，就会自动切到无头 Chrome 渲染。`--renderer canvas` 强制使用 Node（会拒绝含脚本的画板）；`--renderer gpu` 强制使用浏览器。
 - **网页端导出视频：** 在网页编辑器打开 **导出…** 对话框选择视频与 **导出视频** 时，会在当前 Space 内以 25 fps 调用 `cohub boards export`，自动将奇数宽高补齐 1 像素以满足 H.264 要求，并将生成的 MP4 保存在 `.board` 文件同级目录（需要该 Space 的命令执行权限）。
-- **带脚本的导出：** 脚本会收到对应导出区域的 `viewchange` 事件，且导出期间无法访问网络或硬件设备。需要保留脚本绘制的 HUD 或按钮屏幕层时传入 `--screen`；覆盖已有输出文件需加 `--force`。
+- **带脚本的导出：** 脚本会收到对应导出区域的 `viewchange` 事件，且导出期间无法访问网络或硬件设备。需要保留脚本绘制的 HUD 或按钮屏幕层时传入 `--screen`；覆盖已有输出文件需加 `--force`。脚本以镜头场景（`scene(items, { space: "screen", shot: true })`）绘制的字幕，在所有跟随镜头的导出中都会保留。
 
 ## 发布为画板 App
 

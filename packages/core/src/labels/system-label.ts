@@ -1,8 +1,9 @@
 import { and, eq, max, sql } from "drizzle-orm";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { labels } from "@cohub/db";
 
-type LabelsDb = PostgresJsDatabase<Record<string, unknown>>;
+// biome-ignore lint/suspicious/noExplicitAny: any Postgres driver, including transactions.
+type LabelsDb = PgDatabase<PgQueryResultHKT, any, any>;
 
 const SCOPE_TYPE = "space";
 const CUSTOM_LABEL_NAME_SUFFIX = " (Custom)";

@@ -144,6 +144,7 @@ type SandboxClientRun = {
 type SandboxClientRegistration = {
   spaceId: string;
   wsUrl: string;
+  binding?: string;
   identity: string;
   headers?: Record<string, string>;
   started: boolean;
@@ -171,8 +172,8 @@ export class SandboxConnection {
     private readonly registration: SandboxClientRegistration,
   ) {}
 
-  send(message: AgentSandboxMessage) {
-    this.socket.send(JSON.stringify(message));
+  send(message: AgentSandboxMessage, callback?: (error?: Error) => void) {
+    this.socket.send(JSON.stringify(message), callback);
   }
 
   request<M extends RpcMethod>(
@@ -183,21 +184,41 @@ export class SandboxConnection {
       spaceId: string;
       sandboxId: string;
       onEvent?: (event: RpcEventPayload) => void;
+      signal?: AbortSignal;
     },
   ): Promise<RpcRequestMap[M]["result"]> {
+    const { signal } = options;
     const requestId = options.requestId ?? randomUUID();
     logger.debug(`[SandboxWS] rpc:request spaceId=${this.spaceId} identity=${this.identity} method=${method} requestId=${requestId.slice(0, 8)}`);
+    let onAbort: (() => void) | undefined;
     const promise = new Promise<RpcRequestMap[M]["result"]>((resolve, reject) => {
-      const pending = {
+      signal?.throwIfAborted();
+      const diagnostics = sanitizeRpcDiagnostics(method, params);
+      const connectionLost = (transportReason: string) => new SandboxRpcError(SANDBOX_CONNECTION_LOST_MESSAGE, {
+        method, rpcErrorCode: "IO_ERROR", retryable: false, transportReason, diagnostics,
+      });
+      if (this.closed || this.disposed || this.socket.readyState !== WebSocket.OPEN) {
+        throw connectionLost("connection closed");
+      }
+      const pending: PendingOperation = {
         requestId,
         method,
-        diagnostics: sanitizeRpcDiagnostics(method, params),
+        diagnostics,
         accepted: false,
         resolve,
         reject,
         onEvent: options.onEvent,
       };
       this.registration.pendingByRequestId.set(requestId, pending);
+      const fail = (error: Error) => {
+        if (this.registration.pendingByRequestId.get(requestId) !== pending) return;
+        this.clearPending(requestId, pending);
+        reject(error);
+      };
+      if (signal) {
+        onAbort = () => fail(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
 
       try {
         this.send({
@@ -211,24 +232,17 @@ export class SandboxConnection {
           timestamp: Date.now(),
           method,
           params,
+        }, (error) => {
+          if (error && !pending.accepted) fail(connectionLost(error.message));
         });
       } catch (error) {
-        this.clearPending(requestId, pending);
-        reject(new SandboxRpcError(SANDBOX_CONNECTION_LOST_MESSAGE, {
-          method,
-          rpcErrorCode: "IO_ERROR",
-          retryable: false,
-          transportReason: error instanceof Error ? error.message : String(error),
-          diagnostics: pending.diagnostics,
-        }));
+        fail(connectionLost(error instanceof Error ? error.message : String(error)));
       }
     });
 
-    // Attach a no-op handler synchronously so Node.js never sees this promise
-    // as "unhandled" during the brief window between rejection and the caller's
-    // await-microtask picking it up (prevents unhandledRejection crashes on
-    // Node.js v22+ where the default is --unhandled-rejections=throw).
-    promise.catch(() => {});
+    // Handle early rejection even before the caller awaits the request.
+    const cleanup = () => { if (onAbort) signal?.removeEventListener("abort", onAbort); };
+    void promise.then(cleanup, cleanup);
 
     return promise;
   }
@@ -415,7 +429,8 @@ function setActiveConnection(spaceId: string, connection: SandboxConnection | nu
   }
 }
 
-export async function waitForSandboxConnection(spaceId: string, timeoutMs = 30000): Promise<SandboxConnection> {
+export async function waitForSandboxConnection(spaceId: string, timeoutMs = 30000, signal?: AbortSignal): Promise<SandboxConnection> {
+  signal?.throwIfAborted();
   const registration = registrations.get(spaceId);
   if (!registration) {
     throw new Error(`Sandbox client for ${spaceId} has not been started`);
@@ -423,16 +438,22 @@ export async function waitForSandboxConnection(spaceId: string, timeoutMs = 3000
   if (registration.connection) return registration.connection;
 
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
+    const cancel = (error: Error) => {
       registration.resolveWaiters = registration.resolveWaiters.filter((item) => item !== onResolve);
-      reject(new Error(`Timed out waiting for sandbox connection for ${spaceId} after ${timeoutMs}ms`));
-    }, timeoutMs);
-
-    const onResolve = (connection: SandboxConnection) => {
+      cleanup();
+      reject(error);
+    };
+    const onAbort = () => cancel(signal?.reason);
+    const timeout = setTimeout(() => cancel(new Error(`Timed out waiting for sandbox connection for ${spaceId} after ${timeoutMs}ms`)), timeoutMs);
+    const cleanup = () => {
       clearTimeout(timeout);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onResolve = (connection: SandboxConnection) => {
+      cleanup();
       resolve(connection);
     };
-
+    signal?.addEventListener("abort", onAbort, { once: true });
     registration.resolveWaiters.push(onResolve);
   });
 }
@@ -444,10 +465,17 @@ function isCurrentRun(registration: SandboxClientRegistration, run: SandboxClien
     && !run.controller.signal.aborted;
 }
 
-export async function startSandboxWsClient(input: { spaceId: string; wsUrl: string; identity: string; headers?: Record<string, string>; hooks?: SandboxStatusHooks }) {
+export async function startSandboxWsClient(input: { spaceId: string; wsUrl: string; identity: string; headers?: Record<string, string>; binding?: string; hooks?: SandboxStatusHooks }) {
   const spaceId = input.spaceId;
   const wsUrl = input.wsUrl;
+  const binding = input.binding ?? "";
+  // A Space bound elsewhere must not keep the connection opened for its old binding, even mid-dial.
+  const previous = registrations.get(spaceId);
+  if (previous?.started && (previous.binding ?? "") !== binding) {
+    disconnectSandboxWsClient(spaceId, "The Space was bound to another folder or machine");
+  }
   const registration = getOrCreateRegistration(spaceId, wsUrl, input.identity, input.headers, input.hooks);
+  registration.binding = binding;
   if (registration.started) return;
 
   const run: SandboxClientRun = {
@@ -510,6 +538,11 @@ export function getSandboxClientConnection(spaceId: string) {
   return registrations.get(spaceId)?.connection ?? null;
 }
 
+/** The binding the current registration was opened for; undefined when no registration exists. */
+export function getSandboxClientBinding(spaceId: string): string | undefined {
+  return registrations.get(spaceId)?.binding;
+}
+
 export function hasPendingSandboxRequests(spaceId: string) {
   return (registrations.get(spaceId)?.pendingByRequestId.size ?? 0) > 0;
 }
@@ -551,6 +584,7 @@ async function runLoop(registration: SandboxClientRegistration, run: SandboxClie
         if (nextOptions) {
           registration.wsUrl = nextOptions.wsUrl;
           registration.headers = nextOptions.headers;
+          registration.binding = nextOptions.binding ?? "";
           if (nextOptions.wsUrl !== currentWsUrl) {
             attempt = 0;
             logger.warn(`[SandboxWS] refreshed wsUrl spaceId=${registration.spaceId} oldHash=${hashString(currentWsUrl)} newHash=${hashString(nextOptions.wsUrl)}`);

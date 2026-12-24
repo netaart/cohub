@@ -122,7 +122,13 @@ function settingLabel(method: Setting) {
 					{#if state === "granted"}
 						<span class="text-[11px] text-text-tertiary">{m.permission_allowed({}, { locale })}</span>
 					{:else if state === "prompt"}
-						<button type="button" class="rounded-[5px] px-2 py-1 text-[11px] text-brand transition-colors hover:bg-bg-hover" onclick={() => void requestHostPermission(kind)}>{m.permission_allow({}, { locale })}</button>
+						<button type="button" class="rounded-[5px] px-2 py-1 text-[11px] text-brand transition-colors hover:bg-bg-hover" onclick={() => void requestHostPermission(kind)}>
+							{#if (kind === "camera" || kind === "microphone") && hostPlatform() === "ios"}
+								{m.permission_continue({}, { locale })}
+							{:else}
+								{m.permission_allow({}, { locale })}
+							{/if}
+						</button>
 					{:else}
 						<button type="button" class="rounded-[5px] px-2 py-1 text-[11px] text-brand transition-colors hover:bg-bg-hover" onclick={() => void openHostPermissionSettings(kind)}>{m.permission_open_settings({}, { locale })}</button>
 					{/if}

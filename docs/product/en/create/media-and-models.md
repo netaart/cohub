@@ -8,7 +8,7 @@ This page explains how to inspect available LLM and multimodal models with their
 
 ## List models and pricing
 
-Use `cohub models ls` (alias `list`) to inspect the models available to your account and their current unit prices.
+Use `cohub models ls` (alias `list`) to inspect the models available to your account and their current unit prices. It also works signed out: you then see the public platform catalog, without BYOK providers, personal overrides or personal offers.
 
 ```bash
 # List visible LLM models (platform and connected BYOK providers)
@@ -37,7 +37,7 @@ cohub models show seedance-2-0-fast --json
 - **Offers and quotas:** Personal subscription discounts and campaigns appear in the `Offer` column (for example `-50% until 2026-12-04 00:00 UTC` or `free`). Discounts never stack—the lowest multiplier wins. When a generation model is covered by a usage quota (such as daily video seconds), `cohub models show <model>` prints the quota token type and parameter, and `GET /api/billing/quotas` returns your current quota balance.
 - **Hidden models:** Models marked `hidden: true` are excluded from `cohub models ls` (mirroring the web model picker), and LLM providers with no visible models are omitted. There is no CLI flag on `cohub models ls` to list hidden models; if you know a model ID, you can still inspect a multimodal declaration with `cohub models show <model>` (subject to active generation policy) or pass `-m <model>` directly.
 
-Pass `--json` on `cohub models ls` or `cohub models show` to preserve raw `pricing`, `offer`, `quota`, and `model.cost` objects. Programmatically, use `GET /api/models` (`?modelType=multimodal` for generation models, `?modelType=decision` for decision models) or `client.models.list()`, `client.models.listMultimodal()`, `client.models.listDecision()`, and `client.models.status()` in `@neta-art/cohub`.
+Pass `--json` on `cohub models ls` or `cohub models show` to preserve raw `pricing`, `offer`, `quota`, and `model.cost` objects. Programmatically, use `GET /api/models` (`?modelType=multimodal` for generation models, `?modelType=decision` for decision models) or `client.models.list()`, `client.models.listMultimodal()`, `client.models.listDecision()`, and `client.models.status()` in `@neta-art/cohub`. The model lists need no token: without one they return the public platform catalog, leaving out hidden models. An invalid or expired token is still a 401, and so is a `spaceId` that is not public. `client.models.status()` requires sign-in.
 
 ## Multimodal generation (`cohub generate`)
 
@@ -97,7 +97,7 @@ cohub -s <space-id> generate -m meshy \
 
 - **Local input handling:** By default, local `--image`, `--video`, `--audio`, and `--3d` files upload to an unlisted public URL before the task is created so tasks store URL references instead of large base64 payloads. Pass `--inline` to embed them as base64 inside the task instead (note that some providers require public URLs and reject base64). If a literal `<role>=<value>` matches an existing file on disk, the CLI treats it as a file path rather than a role prefix.
 - **Saving to Space files (`-o, --output`):** Inside a Cohub Sandbox or Local Runtime, passing `-o` writes generated files directly into your Space workspace. A single output writes to the exact path (unless that path is an existing directory). Multiple outputs write into `<path>` when it is a directory or has no extension, or into a sibling `<stem>-outputs/` directory when `<path>` looks like a filename.
-- **Synchronous vs `--async`:** By default, `cohub generate` prints the `taskRunId` and polls until completion (SDK `client.generations.wait()` polls every 1.5 seconds with a 30-minute default timeout unless `--timeout-ms` is set). Pass `--async` to return immediately with the `taskRunId` (and any reserve hold amount), then check status or retrieve outputs later:
+- **Synchronous vs `--async`:** By default, `cohub generate` prints the `taskRunId` and polls until completion (SDK `client.generations.wait()` polls every 1.5 seconds and by default waits 30 minutes, or longer when the model's own `max_wait` is longer; `--timeout-ms` overrides it). Pass `--async` to return immediately with the `taskRunId` (and any reserve hold amount), then check status or retrieve outputs later:
 
 ```bash
 cohub tasks get <taskRunId> --json

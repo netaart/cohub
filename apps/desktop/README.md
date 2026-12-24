@@ -60,7 +60,8 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
   title bar takes the strip's shade with it. The shell takes
   its keys before the page can: ⌘T / Ctrl+T new tab, ⌘W / Ctrl+W (Ctrl+F4) close tab,
   ⌘⇧W / Ctrl+Shift+W close window, ⌘⇧T / Ctrl+Shift+T reopen a closed tab, ⌃Tab / Ctrl+Tab
-  (and ⌘⇧] / Ctrl+PgDn) to move between tabs, ⌘1–8 / Ctrl+1–8 to pick one and 9 for the last.
+  (and ⌘⇧] / Ctrl+PgDn) to move between tabs, ⌘1–8 / Ctrl+1–8 to pick one and 9 for the last,
+  ⌘R / Ctrl+R (F5) to reload the page.
   A page forwarding keys to a remote screen takes them over (`tabs.update` `captureKeys`),
   except ⌘Q. The Windows and Linux keys are `ShellShortcuts` in the .NET core; macOS keeps them
   in its menus.
@@ -71,6 +72,13 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
   button asked, so on Windows it opens in front). Notifications, the tray, the Dock, the Jump List, launcher
   actions, `cohub://open/<path>` deep links (`cohub-dev://` for dev builds) and folders switch to
   a tab already showing the page, reuse a tab still on `/`, or open a tab in the front window.
+- **Offline.** A tab whose page cannot load shows the shell's own panel over its edge color, never the
+  WebView's error page: "You're offline" when the system has no network, "Can't reach Cohub" when it has one
+  but nothing answered, or only a gateway (502–504). Try Again, the reload keys and showing the tab retry at
+  once. The tab in front also retries a second after the network changes, and while unreachable after 5, 15,
+  30, then every 60 seconds; tabs out of sight wait until shown. The cores share the rules (`PageRecovery`);
+  the network comes from the system (`NWPathMonitor`, Windows connectivity, `GNetworkMonitor`). Every
+  change also reaches loaded pages as `network.changed`, so their realtime connection rechecks at once.
 - **Background tabs.** A tab out of sight is hidden to its page, which slows down on its own; a
   new account or service reloads it when next shown rather than at once. A page that finished
   a reply while hidden marks its tab (`attention`). The same notification from several tabs
@@ -111,7 +119,10 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
 - **Command line.** On start the app rewrites a `cohub` shim beside those copies that runs the
   current one. "Install Command Line Tool" links `/usr/local/bin/cohub` (macOS) or `~/.local/bin/cohub`
   (Linux) to it, or puts its directory on the user PATH (Windows), so the terminal's `cohub`
-  updates with the app.
+  updates with the app. A release build does this once on its own when the terminal has no `cohub`
+  (`CommandLineSetup`), but never over another file and never as administrator: on a Mac where
+  `/usr/local/bin` needs a password, the menu item remains the way. A command removed after that
+  stays removed.
 
 ### macOS
 
@@ -276,15 +287,24 @@ Logto application's `https://cohub.live/mobile/auth/callback` redirect.
 | `vX.Y.Z` tag | `prod` (`desktop-release` environment) | `X.Y.Z` | The same, also attached to the GitHub Release |
 
 Each build tests both cores and compiles the Windows and Linux apps, then packages macOS
-(arm64, x64), Windows (x64) and Linux (x64). With signing secrets it signs, notarizes and publishes to
-`public.cohub.live/desktop/{macos,windows,linux}/<channel>/<arch>/`:
+(arm64, x64), Windows (x64) and Linux (x64), and publishes them to
+`public.cohub.live/desktop/{macos,windows,linux}/<channel>/<arch>/`, signing and notarizing when the
+secrets below are set:
 
 - `Cohub-<version>-<env>-<arch>.dmg`, `Cohub-<version>-<env>-x64-Setup.exe` and `Cohub-<version>-<env>-x64.AppImage`, each with a `.sha256`, cached for good
 - `Cohub.dmg`, `Cohub-Setup.exe` and `Cohub.AppImage`, the latest of the channel, never cached
 - `appcast.xml` (Sparkle), `releases.win.json` and `releases.linux.json` (Velopack) with their packages; Windows and Linux build a delta from the previous release
 
-Without secrets the installers are workflow artifacts, unsigned. The AppImage is never signed; its
-`.sha256` sits beside it. The run summary lists every link.
+Without signing secrets the installers still publish, unsigned: macOS asks to allow the app in
+Privacy & Security, Windows SmartScreen asks once. Velopack updates need no signature; Sparkle needs
+its key pair, so macOS ships without an updater until it is set. The AppImage is never signed; its
+`.sha256` sits beside it. The run summary lists every link, and the run fails if a published stable
+link does not download. `cohub.live/download` links to the `prod` stable links.
+
+A desktop app that can update itself declares the `app.update` bridge capability: the web page reads
+`{ current, ready }` from `app.update.status`, hears `app.update.changed` once an update is
+downloaded, and shows it quietly beside the version (About, the account menu). `app.update.apply`
+restarts into it.
 
 | Secret / variable | Use |
 | --- | --- |

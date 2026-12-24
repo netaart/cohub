@@ -24,7 +24,7 @@ after(async () => {
   await rm(storageRoot, { recursive: true, force: true });
 });
 
-const { readSpaceFile, readSpaceFiles } = await import("../src/space-fs.js");
+const { readSpaceFile, readSpaceFiles, statSpaceEntry } = await import("../src/space-fs.js");
 
 await mkdir(join(workspace, "docs"), { recursive: true });
 await writeFile(join(workspace, "CLAUDE.md"), "rules");
@@ -60,4 +60,9 @@ test("symlinks keep visibility checks and stay rejected elsewhere", async () => 
   await assert.rejects(readSpaceFile(spaceId, "AGENTS.md"), { code: "symlink_not_supported" });
   const batch = await readSpaceFiles(spaceId, ["AGENTS.md"]);
   assert.equal(batch.errors[0]?.code, "symlink_not_supported");
+});
+
+test("stat never leads out of the workspace", async () => {
+  await symlink(storageRoot, join(workspace, "outside-dir"));
+  await assert.rejects(statSpaceEntry(spaceId, "outside-dir/outside.md"), { code: "path_invalid" });
 });

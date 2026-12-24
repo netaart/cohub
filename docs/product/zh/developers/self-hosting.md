@@ -31,7 +31,7 @@ seoDescription: 自部署 Cohub 完整指南：涵盖服务架构、本地开发
 
 ## 本地开发快速启动
 
-环境要求：**Node.js ≥ 24**、**pnpm ≥ 12**。
+环境要求：**Node.js ≥ 26**、**pnpm ≥ 12**。
 
 ```bash
 pnpm install

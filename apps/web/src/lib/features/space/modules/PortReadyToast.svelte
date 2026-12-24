@@ -1,6 +1,7 @@
 <script lang="ts">
 import { ExternalLink, X } from "lucide-svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { overlay } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 type Props = {
@@ -16,7 +17,7 @@ const locale = $derived(getLocale());
 </script>
 
 <div class="pointer-events-none fixed bottom-4 right-4 z-[var(--z-workspace-toast)] max-w-[calc(100vw-2rem)] sm:bottom-5 sm:right-5">
-	<div class="port-ready-toast toast-surface pointer-events-auto">
+	<div transition:overlay|global={{ kind: "toast" }} class="port-ready-toast toast-surface pointer-events-auto">
 		<div class="min-w-0 flex-1">
 			<div class="text-[12px] font-medium text-text-primary">Port :{port} is ready</div>
 			<div class="truncate text-[11px] text-text-tertiary" title={url}>{url}</div>

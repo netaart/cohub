@@ -12,13 +12,15 @@ import type {
   StoredToolCall,
   TurnIntermediateMessagesFile,
 } from "@cohub/protocol/model";
+import { readRecordedTurnInitiator } from "@cohub/protocol/model";
 import { isModelThinkingLevel, type ModelThinkingLevel, resolveHarness } from "@cohub/protocol";
 import { db } from "./db/index.js";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
-import { addSessionParticipantMeta, interruptedSummaryPatch, interruptedTurnUsage, summarizeSessionTurnCompactions } from "@cohub/core/sessions";
+import { addSessionTurnMeta, interruptedSummaryPatch, interruptedTurnUsage, summarizeSessionTurnCompactions, turnActiveDurationMs } from "@cohub/core/sessions";
 import { sanitizePostgresJsonValue, sanitizeContentBlocksForPostgresJson } from "@cohub/core/content/sanitize";
-import { unarchiveSessionInTx } from "@cohub/core/labels";
+import { setSessionInitiatorLabelInTx, unarchiveSessionInTx } from "@cohub/core/labels";
 import { publishSessionArchiveChange } from "./session-archive.js";
+import { publishSessionHumanJoined } from "./session-initiator.js";
 import { ensureSessionTurnSegments, findSegmentForTurn, MAX_SESSION_TURN_SEGMENTS } from "./session-forks.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "./user-profiles.js";
 import { buildTurnObjectPrefix, assertTurnObjectKeyForTurn, createTurnObjectCdnUrl, writeTurnObjectJson } from "./turn-object-storage.js";
@@ -226,6 +228,9 @@ export type SessionTurnIndexRow = {
   status: SessionTurnStatus;
   intent: SessionTurnIntent;
   harness: string | null;
+  mode?: string | null;
+  cacheTtl?: string | null;
+  systemPromptFilename?: string | null;
   userUuid: string | null;
   startedAt: Date | string | null;
   completedAt: Date | string | null;
@@ -241,6 +246,12 @@ export type SessionTurnIndexRow = {
   errorMessage: string | null;
 };
 
+export const turnIndexModeColumns = {
+  mode: sql<string | null>`${sessionTurns.meta}->>'mode'`,
+  cacheTtl: sql<string | null>`${sessionTurns.meta}->'cacheControl'->>'ttl'`,
+  systemPromptFilename: sql<string | null>`case when ${sessionTurns.executionKind} = 'system_prompt' then ${sessionTurns.meta}->>'filename' end`,
+};
+
 export const toTurnIndexItem = (row: SessionTurnIndexRow): SessionTurnIndexItem => ({
   id: row.id,
   sessionId: row.sessionId,
@@ -249,6 +260,9 @@ export const toTurnIndexItem = (row: SessionTurnIndexRow): SessionTurnIndexItem 
   status: row.status,
   intent: row.intent,
   harness: resolveHarness({ harness: row.harness }),
+  ...(row.mode === "chat" ? { mode: "chat" as const } : {}),
+  ...(row.cacheTtl === "1h" ? { cacheTtl: "1h" as const } : {}),
+  ...(row.executionKind === "system_prompt" ? { systemPrompt: { filename: row.systemPromptFilename || null } } : {}),
   userUuid: row.userUuid ?? null,
   startedAt: row.startedAt ? toIso(row.startedAt) : null,
   completedAt: row.completedAt ? toIso(row.completedAt) : null,
@@ -304,8 +318,8 @@ export const createSessionTurn = async (input: {
   const userContent = sanitizeContentBlocksForPostgresJson(input.userContent);
   const meta = input.meta ? sanitizePostgresJsonValue(input.meta) : null;
   const userText = deriveMessagePreviewText({ content: userContent }) || null;
-  const { row, spaceId, unarchivedLabelId } = await db.transaction(async (tx) => {
-    const [sessionRow] = await tx.select({ meta: spaceSessions.meta, spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, input.sessionId)).for("update").limit(1);
+  const { row, spaceId, unarchivedLabelId, humanJoinedLabelIds } = await db.transaction(async (tx) => {
+    const [sessionRow] = await tx.select({ meta: spaceSessions.meta, source: spaceSessions.source, spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, input.sessionId)).for("update").limit(1);
     if (!sessionRow) throw new Error("session not found");
     const unarchivedLabelId = await unarchiveSessionInTx(tx, { spaceId: sessionRow.spaceId, sessionId: input.sessionId });
     const [seqRow] = await tx.select({ max: sql<number>`coalesce(max(${sessionTurns.sequence}), 0)::int` }).from(sessionTurns).where(eq(sessionTurns.sessionId, input.sessionId));
@@ -315,11 +329,13 @@ export const createSessionTurn = async (input: {
       isNull(sessionTurnSegments.toSequence),
     )).orderBy(desc(sessionTurnSegments.ordinal)).limit(1);
     const sequence = seqRow?.max ? (seqRow.max + 1) : (localSegment?.fromSequence ?? 1);
-    if (input.userUuid) {
-      await tx.update(spaceSessions).set({
-        meta: sanitizePostgresJsonValue(addSessionParticipantMeta(sessionRow.meta, input.userUuid)),
-      }).where(eq(spaceSessions.id, input.sessionId));
+    const sessionMeta = input.userUuid ? addSessionTurnMeta(sessionRow, { userUuid: input.userUuid, initiator: readRecordedTurnInitiator(meta) }) : null;
+    if (sessionMeta) {
+      await tx.update(spaceSessions).set({ meta: sanitizePostgresJsonValue(sessionMeta.meta) }).where(eq(spaceSessions.id, input.sessionId));
     }
+    const humanJoinedLabelIds = sessionMeta?.humanJoined
+      ? await setSessionInitiatorLabelInTx(tx, { spaceId: sessionRow.spaceId, sessionId: input.sessionId, initiator: "human" })
+      : null;
     const [row] = await tx.insert(sessionTurns).values({
       ...(input.id ? { id: input.id } : {}),
       sessionId: input.sessionId,
@@ -333,10 +349,11 @@ export const createSessionTurn = async (input: {
       userText,
       meta,
     }).returning();
-    return { row, spaceId: sessionRow.spaceId, unarchivedLabelId };
+    return { row, spaceId: sessionRow.spaceId, unarchivedLabelId, humanJoinedLabelIds };
   });
   if (!row) throw new Error("failed to create session turn");
   if (unarchivedLabelId) await publishSessionArchiveChange({ spaceId, sessionId: input.sessionId, labelId: unarchivedLabelId, archived: false });
+  if (humanJoinedLabelIds) await publishSessionHumanJoined({ spaceId, sessionId: input.sessionId, affectedLabelIds: humanJoinedLabelIds });
   return toTurnRecord(row);
 };
 
@@ -394,6 +411,7 @@ export const listSessionTurnIndex = async (sessionId: string, options?: { cursor
       status: sessionTurns.status,
       intent: sessionTurns.intent,
       harness: sql<string | null>`${sessionTurns.meta}->>'harness'`,
+      ...turnIndexModeColumns,
       userUuid: sessionTurns.userUuid,
       startedAt: sessionTurns.startedAt,
       completedAt: sessionTurns.completedAt,
@@ -593,13 +611,11 @@ export const setGenerationTurnAssistantProjection = async (input: {
   content: ContentBlock[];
   text: string | null;
   model: string | null;
-  taskId: string;
 }) => {
   const [row] = await db.update(sessionTurns).set({
     assistantContent: sanitizeContentBlocksForPostgresJson(input.content),
     assistantText: input.text,
     model: input.model,
-    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({ generationTaskId: input.taskId })}::jsonb`,
     updatedAt: new Date(),
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), eq(sessionTurns.executionKind, "direct_generation"), inArray(sessionTurns.status, ["queued", "running"]))).returning();
   return row ? toTurnRecord(row) : null;
@@ -613,7 +629,7 @@ export const failSessionTurn = async (input: { sessionId: string; turnId: string
     errorMessage: input.errorMessage,
     summary: { finishReason: "failed", text: input.errorMessage },
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["queued", "running", "abort_requested", "interrupted"]))).returning();
   return row ? toTurnRecord(row) : null;
@@ -662,7 +678,7 @@ export const finalizeSessionTurnFromMessage = async (input: {
     intermediateIndex: intermediate?.index ?? null,
     intermediateSummary: intermediate?.summary ?? null,
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["running", "abort_requested", "interrupted"]))).returning();
   return row ? toTurnRecord(row) : null;
@@ -711,7 +727,7 @@ const finalizeInterruptedTurn = async (input: {
     intermediateIndex: intermediate?.index ?? null,
     intermediateSummary: intermediate?.summary ?? null,
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, existing.status === "interrupted" ? ["interrupted"] : ["running", "abort_requested"]))).returning();
   return { turn: row ? toTurnRecord(row) : null, changed: Boolean(row), finalized: existing.status !== "interrupted" };

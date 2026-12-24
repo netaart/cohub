@@ -8,6 +8,30 @@ export type ChannelModelConfig = {
 
 export type BaseChannelConfig = {
   model?: ChannelModelConfig | null;
+  inbound?: {
+    /** False keeps messages out of Chats: the Space only receives them as `connection.message` hook events. */
+    chat?: boolean;
+  };
+};
+
+export type DiscordCommandOptionType = "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "attachment";
+
+export type DiscordCommandOption = {
+  name: string;
+  description?: string;
+  type: DiscordCommandOptionType;
+  required?: boolean;
+  choices?: Array<string | number | { name: string; value: string | number }>;
+  min?: number;
+  max?: number;
+};
+
+export type DiscordCommand = {
+  name: string;
+  description: string;
+  options?: DiscordCommandOption[];
+  ephemeral?: boolean;
+  adminOnly?: boolean;
 };
 
 export type DiscordChannelConfig = BaseChannelConfig & {
@@ -18,6 +42,7 @@ export type DiscordChannelConfig = BaseChannelConfig & {
     showThinking?: boolean;
     showToolCalls?: boolean;
   };
+  commands?: DiscordCommand[];
 };
 
 export type FeishuChannelConfig = BaseChannelConfig & {
@@ -47,8 +72,21 @@ export type QQChannelConfig = BaseChannelConfig & {
   };
 };
 
+export type TelegramChannelConfig = BaseChannelConfig & {
+  inbound?: {
+    requireMentionInGroup?: boolean;
+  };
+  outbound?: {
+    showThinking?: boolean;
+    showToolCalls?: boolean;
+  };
+};
+
+export type SlackChannelConfig = TelegramChannelConfig;
+
 export type ChannelConfig =
   | DiscordChannelConfig
+  | TelegramChannelConfig
   | FeishuChannelConfig
   | WeChatChannelConfig
   | QQChannelConfig

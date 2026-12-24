@@ -6,7 +6,7 @@ import { extractMediaLinks, isVideoUrl, normalizeMediaUrl } from "../../media-li
 import { renderWeChatText } from "./media/text.js";
 import { uploadImageContentBlock } from "./media/image.js";
 import { uploadWeChatMediaItem } from "./media/upload.js";
-import { sendWeChatMessageItems, sendWeChatTextMessage } from "./api.js";
+import { WeChatApiError, sendWeChatMessageItems, sendWeChatTextMessage } from "./api.js";
 import type { WeChatMessageItem } from "./types.js";
 
 type ImageBlock = Extract<ContentBlock, { type: "image" }>;
@@ -53,7 +53,7 @@ export async function deliverWeChatReply(input: {
   const parentSignal = context?.signal ?? new AbortController().signal;
   const checkpoint: GatewayOutboundContext["checkpoint"] = context?.checkpoint
     ?? (async <T, P = undefined>(_id: string, send: (prepared: P) => Promise<T>, prepare?: () => Promise<P>) => send(prepare ? await prepare() : undefined as P));
-  const common = { ...credentials, to: cmd.externalChatId, contextToken };
+  const common = { ...credentials, to: cmd.externalChatId, contextToken, commandId: cmd.commandId };
   let lastExternalMessageId: string | undefined;
   if (plan.text) {
     const result = await checkpoint("text", () => transport.sendWeChatTextMessage({ ...common, text: plan.text, signal: parentSignal }));
@@ -90,7 +90,7 @@ export async function deliverWeChatReply(input: {
       lastExternalMessageId = result.externalMessageId;
     } catch (error) {
       parentSignal.throwIfAborted();
-      if (error instanceof OutboundDeliveryUnknownError) throw error;
+      if (error instanceof OutboundDeliveryUnknownError || (error instanceof WeChatApiError && error.sessionExpired)) throw error;
       const message = error instanceof Error ? error.message : String(error);
       failures.push(`${id}: ${message}`);
       logger.warn("[WeChat] Outbound media failed", { commandId: cmd.commandId, channelId: cmd.channelId, itemId: id, error });

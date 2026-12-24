@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { spaceSuspended } from "../space-suspension.js";
 import { createAppBrowserSessionRouter } from "./app-browser-session.route.js";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { spaces, apps, appVersions, userProfiles } from "@cohub/db";
@@ -71,8 +72,11 @@ async function resolveBoundApp(requestedOrigin: string | undefined, fresh: boole
   const appId = templateAppId ?? binding?.appId;
   const error = binding ? "app_origin_unavailable" : "app_origin_not_found";
   if (!appId || (expectedId && expectedId !== appId)) return { error } as const;
-  const app = await getAppById(appId);
+  const [bound] = await db.select({ app: apps, suspendedAt: spaces.suspendedAt }).from(apps)
+    .innerJoin(spaces, eq(apps.spaceId, spaces.id)).where(eq(apps.id, appId)).limit(1);
+  const app = bound?.app;
   if (app?.status !== "published" || requiresSpaceAppAccess(app)) return { error } as const;
+  if (bound?.suspendedAt) return { error: "space_suspended" } as const;
   const content = await getPublishedAppContent(app);
   if (content?.kind !== "web" && !(binding && content?.kind === "port")) return { error } as const;
   return { app, content, customDomain, error: null } as const;
@@ -169,6 +173,7 @@ router.get("/by-origin", async (c) => {
   const resolved = await resolveBoundApp(requestedOrigin, c.req.query("fresh") === "1");
   const unavailable = (code: "app_origin_not_found" | "app_origin_unavailable") =>
     c.json({ message: code === "app_origin_unavailable" ? "app origin is bound but unavailable" : "app origin not found", code }, 404);
+  if (resolved.error === "space_suspended") return spaceSuspended(c);
   if (resolved.error) return unavailable(resolved.error);
   const { app, content, customDomain } = resolved;
   const detail = { ...wrapAppRecord(wire, serializeAppRecord(app, wire)), space: { id: app.spaceId }, content };
@@ -182,6 +187,7 @@ router.get("/by-slug/:username/:spaceSlug/:appSlug", async (c) => {
   const user = getOptionalAuth(c);
   const row = await resolvePublishedAppBySlug(c);
   if (!row) return c.json({ message: "app not found" }, 404);
+  if (row.space.suspendedAt) return spaceSuspended(c);
   if (!row.owner.username || !row.space.slug) return c.json({ message: "app public identity is incomplete" }, 409);
   if (requiresSpaceAppAccess(row.app) && !(await hasPermission(user, "space.view", { spaceId: row.space.id }))) return authzDenied(c);
 
@@ -226,6 +232,7 @@ router.get("/by-slug/:username/:spaceSlug/:appSlug/versions", async (c) => {
   const user = getOptionalAuth(c);
   const row = await resolvePublishedAppBySlug(c);
   if (!row) return c.json({ message: "app not found" }, 404);
+  if (row.space.suspendedAt) return spaceSuspended(c);
   if (requiresSpaceAppAccess(row.app) && !(await hasPermission(user, "space.view", { spaceId: row.space.id }))) return authzDenied(c);
 
   const versions = await db

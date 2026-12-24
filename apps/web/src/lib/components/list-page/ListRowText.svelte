@@ -1,7 +1,5 @@
 <script lang="ts">
 import type { Snippet } from "svelte";
-import { prefersReducedMotion } from "svelte/motion";
-import { slide } from "svelte/transition";
 
 const {
 	title,
@@ -33,7 +31,7 @@ const {
 		{/if}
 	</span>
 	{#if lead || subtitle || status}
-		<span class="list-row-subtitle flex min-w-0 items-center gap-2" transition:slide={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
+		<span class="list-row-subtitle flex min-w-0 items-center gap-2">
 			{@render lead?.()}
 			<span class="min-w-0 flex-1 truncate">{@render subtitle?.()}</span>
 			{#if status}
@@ -52,7 +50,7 @@ const {
 	.list-row-title-text {
 		color: var(--list-title-color);
 		font-weight: var(--list-title-weight);
-		transition: color 100ms;
+		transition: color var(--motion-touch) var(--ease-out);
 	}
 
 	.list-row-meta {

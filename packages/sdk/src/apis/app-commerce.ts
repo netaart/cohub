@@ -108,25 +108,3 @@ export class AppCommerceApi {
     );
   }
 }
-
-// ── Legacy aliases ────────────────────────────────────────────────────────────
-
-/** @deprecated Use `AppCommerceEntitlement`. */
-export type WorkCommerceEntitlement = AppCommerceEntitlement;
-/** @deprecated Use `AppCommerceEntitlementsResponse`. */
-export type WorkCommerceEntitlementsResponse = AppCommerceEntitlementsResponse;
-/** @deprecated Use `AppCommerceCheckoutStatus`. */
-export type WorkCommerceCheckoutStatus = AppCommerceCheckoutStatus;
-/** @deprecated Use `AppCommerceProductResolveResponse`. */
-export type WorkCommerceProductResolveResponse = AppCommerceProductResolveResponse;
-/** @deprecated Use `AppCommerceCreditConsumeStatus`. */
-export type WorkCommerceCreditConsumeStatus = AppCommerceCreditConsumeStatus;
-/** @deprecated Use `AppCommerceCreditConsumeResponse`. */
-export type WorkCommerceCreditConsumeResponse = AppCommerceCreditConsumeResponse;
-/** @deprecated Use `AppCommercePurchaseResponse`. */
-export type WorkCommercePurchaseResponse = AppCommercePurchaseResponse;
-/** @deprecated Use `AppCommerceApi`. */
-export class WorkCommerceApi extends AppCommerceApi {}
-
-/** @deprecated Use `AppCommerceOrder`. */
-export type WorkCommerceOrder = AppCommerceOrder;

@@ -1,9 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import { sessionTurns, spaceSessions } from "@cohub/db";
 import { readRuntimeRecovery, runtimeRecoveryActive } from "@cohub/core/sessions";
-import { resolveHarness, type LocalHarness, type RuntimeRecoveryState } from "@cohub/protocol";
+import { AGENT_TURN_ABORT_CHANNEL, RUNTIME_TURN_SETTLED_CHANNEL, SETTLED_TURN_STATUSES, resolveHarness, type LocalHarness, type RuntimeRecoveryState, type RuntimeTurnSettled } from "@cohub/protocol";
 import type { AgentRuntimeRecoveryJobData } from "@cohub/infra/agent-queue";
+import { getAbortEvent } from "../abort.js";
 import { db } from "../db.js";
+import { redis } from "../redis.js";
 import { acquireSessionLock, type SessionLock } from "../session-lock.js";
 import { failSessionTurn, persistAssistantMessage, persistBatchUserMessages, publishSessionTurnsUpdated } from "../persistence.js";
 import { enqueueAgentTurnJob } from "../queue.js";
@@ -17,6 +19,11 @@ const turnUserMessageId = (turn: { id: string; meta: unknown }) => {
   const meta = turnMeta(turn);
   return String(meta?.userMessageId ?? meta?.messageId ?? turn.id);
 };
+
+async function announceSettled(input: Omit<RuntimeTurnSettled, "type">) {
+  await redis.publish(RUNTIME_TURN_SETTLED_CHANNEL, JSON.stringify({ type: "runtime.turn.settled", ...input } satisfies RuntimeTurnSettled))
+    .catch((error: unknown) => logger.warn("[Runtime] failed to announce a settled Turn", error));
+}
 
 /** A confirmed stop is terminal: record the resolution and never read late native results. */
 async function recordConfirmedStop(input: { spaceId: string; turn: typeof sessionTurns.$inferSelect; harness: LocalHarness; recovery: RuntimeRecoveryState | null; confirmedBy?: string; lock: SessionLock }): Promise<boolean> {
@@ -37,12 +44,27 @@ async function recordConfirmedStop(input: { spaceId: string; turn: typeof sessio
     idempotencyKey: `runtime-resolution:${turn.id}`, messageOrdinal: 100_000,
     event: { message: { role: "assistant", content: [{ type: "system_note", note_type: "info", text: "Runtime stopped by confirmation; prior effects remain unknown. Do not replay." }], stopReason: "aborted", meta: { runtime: "local", harness: input.harness, runtimeResolution: true, messageKind: "assistant_final" } } },
   });
+  await announceSettled({ spaceId: input.spaceId, sessionId: turn.sessionId, turnId: turn.id, resolved: true });
   return true;
 }
 
-/** Reconnect a disconnected host: `turn.recover` only replays a saved result, never new work. */
+/** Reconnect a disconnected host: `turn.recover` only waits for or replays a result, never new work. */
 async function recoverOrphanTurn(input: { spaceId: string; turn: typeof sessionTurns.$inferSelect; harness: LocalHarness; lock: SessionLock }): Promise<"recovered" | "attention" | "retry"> {
   const { turn, lock } = input;
+  const recovery = readRuntimeRecovery(turn.meta);
+  let running = false;
+  const markRecovery = async (state: "executing" | "attention") => {
+    await markRuntimeRecovery(turn.id, { state, ownerUserId: recovery?.ownerUserId });
+    await publishSessionTurnsUpdated({ sessionId: turn.sessionId, turnIds: [turn.id] });
+  };
+  const onRunning = async () => {
+    lock.signal.throwIfAborted();
+    running = true;
+    await markRecovery("executing");
+    // A stop asked for while the Runtime was away never reached it.
+    const stop = await getAbortEvent(turn.id);
+    if (stop) await redis.publish(AGENT_TURN_ABORT_CHANNEL, JSON.stringify(stop));
+  };
   try {
     const batch = await loadClaimedTurnBatch({ ...turn, intent: turn.intent ?? "followup" });
     const meta = turnMeta(turn);
@@ -50,7 +72,7 @@ async function recoverOrphanTurn(input: { spaceId: string; turn: typeof sessionT
       ? meta.context as Record<string, unknown>
       : null;
     const requestId = typeof context?.requestId === "string" ? context.requestId : null;
-    await executeRemoteHarnessTurn({ spaceId: input.spaceId, sessionId: turn.sessionId, batch, actorUserId: turn.userUuid, harness: input.harness, accessMode: "read_only", recovery: true, requestId, abortSignal: lock.signal, leaseSignal: lock.signal });
+    await executeRemoteHarnessTurn({ spaceId: input.spaceId, sessionId: turn.sessionId, batch, actorUserId: turn.userUuid, harness: input.harness, accessMode: "read_only", recovery: true, onRunning, requestId, abortSignal: lock.signal, leaseSignal: lock.signal });
     return "recovered";
   } catch (error) {
     if (error instanceof RuntimeNotStartedError) {
@@ -58,17 +80,10 @@ async function recoverOrphanTurn(input: { spaceId: string; turn: typeof sessionT
       await failSessionTurn({ spaceId: input.spaceId, sessionId: turn.sessionId, turnId: turn.id, errorMessage: error.message });
       return "recovered";
     }
-    if (!(error instanceof RuntimeResultUnavailableError)) {
-      logger.debug("[Runtime] automatic reconciliation will retry", { spaceId: input.spaceId, turnId: turn.id, error });
-      return "retry";
-    }
-    const recovery = readRuntimeRecovery(turn.meta);
-    if (!lock.signal.aborted && recovery?.state !== "attention") {
-      await markRuntimeRecovery(turn.id, { state: "attention", ownerUserId: recovery?.ownerUserId });
-      await publishSessionTurnsUpdated({ sessionId: turn.sessionId, turnIds: [turn.id] });
-    }
+    // Nothing waits for the Turn once this returns, so it must not be left looking alive.
+    if (!lock.signal.aborted && (running || recovery?.state !== "attention")) await markRecovery("attention");
     logger.debug("[Runtime] automatic reconciliation will retry", { spaceId: input.spaceId, turnId: turn.id, error });
-    return "attention";
+    return error instanceof RuntimeResultUnavailableError || (running && !lock.signal.aborted) ? "attention" : "retry";
   }
 }
 
@@ -77,6 +92,17 @@ export async function recoverRuntime(input: AgentRuntimeRecoveryJobData) {
   const [session] = await db.select({ id: spaceSessions.id }).from(spaceSessions)
     .where(and(eq(spaceSessions.id, input.sessionId), eq(spaceSessions.spaceId, input.spaceId))).limit(1);
   if (!session) throw new Error("Runtime recovery Session does not belong to Space");
+
+  // Needs no lock: a settled Turn stays settled, and the Session may already be running its next one.
+  const [reported] = await db.select({ status: sessionTurns.status, meta: sessionTurns.meta }).from(sessionTurns)
+    .where(and(eq(sessionTurns.id, input.expectedTurnId), eq(sessionTurns.sessionId, input.sessionId))).limit(1);
+  if (reported && (SETTLED_TURN_STATUSES as readonly string[]).includes(reported.status)) {
+    const recovery = readRuntimeRecovery(reported.meta);
+    if (recovery?.ownerUserId === input.expectedOwnerUserId) {
+      await announceSettled({ spaceId: input.spaceId, sessionId: input.sessionId, turnId: input.expectedTurnId, resolved: recovery.state === "confirmed_stopped" });
+    }
+    return { recovered: 0, attention: 0 };
+  }
 
   const lock = await acquireSessionLock(input.sessionId);
   if (!lock) throw new Error("Runtime recovery is waiting for the Session lock");

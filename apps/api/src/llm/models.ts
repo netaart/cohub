@@ -89,30 +89,24 @@ async function loadCachedModels(input: {
   }
 }
 
+export async function loadPlatformModelsConfig(): Promise<ModelsConfig | null> {
+  return loadCachedModels({ redisKey: PLATFORM_MODELS_REDIS_KEY, modelsPath: PLATFORM_MODELS_PATH, allowMissing: false });
+}
+
+export async function loadUserModelsConfig(userId: string): Promise<ModelsConfig | null> {
+  return loadCachedModels({ redisKey: getUserModelsRedisKey(userId), modelsPath: getUserModelsPath(userId), allowMissing: true });
+}
+
 export async function isPlatformProviderName(name: string): Promise<boolean> {
-  const platform = await loadCachedModels({
-    redisKey: PLATFORM_MODELS_REDIS_KEY,
-    modelsPath: PLATFORM_MODELS_PATH,
-    allowMissing: false,
-  });
+  const platform = await loadPlatformModelsConfig();
   return Object.hasOwn(platform?.providers ?? {}, name);
 }
 
 export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<ModelsConfig[]> {
-  const platform = await loadCachedModels({
-    redisKey: PLATFORM_MODELS_REDIS_KEY,
-    modelsPath: PLATFORM_MODELS_PATH,
-    allowMissing: false,
-  });
+  const platform = await loadPlatformModelsConfig();
   const trimmedUserId = userId?.trim();
   const [user, byok] = await Promise.all([
-    trimmedUserId
-      ? loadCachedModels({
-          redisKey: getUserModelsRedisKey(trimmedUserId),
-          modelsPath: getUserModelsPath(trimmedUserId),
-          allowMissing: true,
-        })
-      : null,
+    trimmedUserId ? loadUserModelsConfig(trimmedUserId) : null,
     trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : [],
   ]);
   return [withByokProviders(resolveRuntimeModelsConfig({ platform, user }), { platform, providers: byok })];

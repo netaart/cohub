@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { spaceMods, spaces } from "@cohub/db";
+import { spaceMods, spaceSandboxes, spaces } from "@cohub/db";
 import { parseModelsConfig, type ModelsConfigModLayer } from "@cohub/infra/config-runtime/models";
 
 export const SANDBOX_MODS_PATH = "/mods";
@@ -63,10 +63,11 @@ export function getSpaceModMountSignature(mods: Pick<SpaceModRecord, "modSpaceId
   );
 }
 
-export async function listSpaceMods(db: SpaceModsDb, spaceId: string): Promise<SpaceModListItem[]> {
+async function readSpaceMods(db: SpaceModsDb, spaceId: string) {
   const rows = await db
     .select({
       mod: spaceMods,
+      suspendedAt: spaces.suspendedAt,
       modSpaceName: spaces.name,
       modSpaceDescription: spaces.description,
     })
@@ -74,17 +75,49 @@ export async function listSpaceMods(db: SpaceModsDb, spaceId: string): Promise<S
     .leftJoin(spaces, eq(spaceMods.modSpaceId, spaces.id))
     .where(eq(spaceMods.spaceId, spaceId))
     .orderBy(asc(spaceMods.sortOrder), asc(spaceMods.createdAt));
-
-  return rows.map((row) => ({
+  const mods = rows.filter((row) => !row.suspendedAt).map((row) => ({
     ...row.mod,
     modSpaceName: row.modSpaceName,
     modSpaceDescription: row.modSpaceDescription,
     mountPath: getSpaceModMountPath(row.mod.mountSlug),
   }));
+  return { mods, suspendedModIds: rows.filter((row) => row.suspendedAt && row.mod.enabled).map((row) => row.mod.modSpaceId) };
+}
+
+export async function listSpaceMods(db: SpaceModsDb, spaceId: string): Promise<SpaceModListItem[]> {
+  return (await readSpaceMods(db, spaceId)).mods;
+}
+
+export async function sandboxModMountPlan(db: SpaceModsDb, spaceId: string) {
+  const { mods, suspendedModIds } = await readSpaceMods(db, spaceId);
+  return { enabledMods: mods.filter((mod) => mod.enabled), suspendedModIds };
+}
+
+// Compare the pod's actual mounts and omissions, not just the current Mod configuration.
+export function staleModSandboxes(db: SpaceModsDb, spaceId?: string) {
+  return db.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes)
+    .innerJoin(spaces, eq(spaces.id, spaceSandboxes.spaceId))
+    .where(and(
+      spaceId ? eq(spaceSandboxes.spaceId, spaceId) : undefined,
+      eq(spaceSandboxes.provider, "cloud"), isNull(spaces.suspendedAt),
+      or(
+        inArray(spaceSandboxes.status, ["ready", "running"]),
+        and(inArray(spaceSandboxes.status, ["error", "provisioning"]), sql`${spaceSandboxes.meta}->>'recoverySource' = 'mod_suspension'`),
+      ),
+      sql`(exists (
+        select 1 from jsonb_array_elements(${spaceSandboxes.meta}->'modMounts') mount
+        join v2.spaces source on source.id = (mount->>'modSpaceId')::uuid
+        where source.suspended_at is not null
+      ) or exists (
+        select 1 from v2.space_mods m join v2.spaces source on source.id = m.mod_space_id
+        where m.space_id = ${spaceSandboxes.spaceId} and m.enabled and source.suspended_at is null
+        and ${spaceSandboxes.meta}->'suspendedModIds' ? m.mod_space_id::text
+      ))`,
+    ));
 }
 
 export async function listEnabledSpaceMods(db: SpaceModsDb, spaceId: string): Promise<SpaceModListItem[]> {
-  return (await listSpaceMods(db, spaceId)).filter((mod) => mod.enabled);
+  return (await sandboxModMountPlan(db, spaceId)).enabledMods;
 }
 
 const MOD_MODEL_LAYERS_TTL_MS = 15_000;

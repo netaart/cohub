@@ -1,7 +1,8 @@
 import "./tracing.js";
 
 
-import { Worker, type Job, type Processor } from "bullmq";
+import { UnrecoverableError, Worker, type Job, type Processor } from "bullmq";
+import { isSpaceSuspended } from "@cohub/core/permissions";
 import {
   attachWorkerEventLogger,
   closeWorkerGracefully,
@@ -9,7 +10,8 @@ import {
   createQueueTelemetry,
 } from "@cohub/infra/bullmq";
 import { env } from "./env.js";
-import { AGENT_SANDBOX_BASH_JOB_NAME, AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, AGENT_RUN_COMMAND_JOB_NAME, AGENT_SESSION_FORK_JOB_NAME, AGENT_TURN_JOB_NAME, AGENT_TURN_QUEUE_NAME, AGENT_SANDBOX_FS_MUTATION_JOB_NAME, AGENT_SANDBOX_FS_INSTALL_JOB_NAME, type AgentJobData, type AgentTurnJobData, type AgentSessionForkJobData, type AgentSandboxBashUploadJobData, type AgentRunCommandJobData, type AgentSandboxFsMutationJobData, type AgentSandboxFsInstallJobData } from "./queue.js";
+import { refreshTurnLimits } from "./turn-limits.js";
+import { AGENT_SANDBOX_BASH_JOB_NAME, AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, AGENT_RUN_COMMAND_JOB_NAME, AGENT_SESSION_FORK_JOB_NAME, AGENT_TURN_JOB_NAME, AGENT_TURN_QUEUE_NAME, AGENT_SANDBOX_FS_MUTATION_JOB_NAME, AGENT_SANDBOX_FS_INSTALL_JOB_NAME, AGENT_PROMPT_HOOK_JOB_NAME, type AgentJobData, type AgentPromptHookJobData, type AgentTurnJobData, type AgentSessionForkJobData, type AgentSandboxBashUploadJobData, type AgentRunCommandJobData, type AgentSandboxFsMutationJobData, type AgentSandboxFsInstallJobData } from "./queue.js";
 import { processAgentTurnJob, disposeAllSessionHandles } from "./processor.js";
 import { AGENT_RUNTIME_RECOVERY_JOB_NAME, AGENT_SESSION_ARCHIVE_JOB_NAME, type AgentRuntimeRecoveryJobData, type AgentSessionArchiveJobData } from "@cohub/infra/agent-queue";
 import { recoverRuntime } from "./runtime/recovery.js";
@@ -18,10 +20,11 @@ import { evictArchivedSessionRuntime } from "./session-archive.js";
 import { processSandboxBashJob } from "./sandbox-bash.js";
 import { processSandboxFsInstallJob } from "./sandbox-fs-install.js";
 import { processSandboxFsMutationJob, redactSandboxFsMutationJobPayload } from "./sandbox-fs-mutation.js";
+import { processPromptHookJob } from "./prompt-hook.js";
 import { processRunCommandJob } from "./run-command.js";
 import { subscribeAbortEvents, closeAbortSubscriber } from "./abort.js";
 import { requestActiveTurnStop } from "./active-turns.js";
-import { closeDb } from "./db.js";
+import { closeDb, db } from "./db.js";
 import { closeOwnershipRedis } from "./ownership.js";
 import { closeRedisConnections } from "./redis.js";
 import { logger } from "./logger.js";
@@ -36,8 +39,11 @@ export const __test = {
 const connection = createBullmqRedisConnection(env.BULLMQ_REDIS_URL);
 
 const processor: Processor<AgentJobData> = async (job) => {
-  if (job.name === AGENT_RUNTIME_RECOVERY_JOB_NAME) return recoverRuntime(job.data as AgentRuntimeRecoveryJobData);
   if (job.name === AGENT_SESSION_ARCHIVE_JOB_NAME) return evictArchivedSessionRuntime(job.data as AgentSessionArchiveJobData);
+  if (await isSpaceSuspended(db, job.data.spaceId)) {
+    throw new UnrecoverableError("Space suspended");
+  }
+  if (job.name === AGENT_RUNTIME_RECOVERY_JOB_NAME) return recoverRuntime(job.data as AgentRuntimeRecoveryJobData);
   if (job.name === AGENT_SESSION_FORK_JOB_NAME) {
     return processSessionForkJob(job as Job<AgentSessionForkJobData>);
   }
@@ -56,8 +62,17 @@ const processor: Processor<AgentJobData> = async (job) => {
   if (job.name === AGENT_RUN_COMMAND_JOB_NAME) {
     return processRunCommandJob(job as Job<AgentRunCommandJobData>);
   }
+  if (job.name === AGENT_PROMPT_HOOK_JOB_NAME) {
+    return processPromptHookJob(job as Job<AgentPromptHookJobData>);
+  }
   throw new Error(`Unknown agent job: ${job.name}`);
 };
+
+async function watchTurnLimits() {
+  await refreshTurnLimits();
+  setTimeout(watchTurnLimits, 5000).unref();
+}
+await watchTurnLimits();
 
 const worker = new Worker<AgentJobData>(AGENT_TURN_QUEUE_NAME, processor, {
   connection,

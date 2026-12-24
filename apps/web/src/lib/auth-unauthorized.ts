@@ -9,7 +9,11 @@ export type UnauthorizedRecoveryDecision =
 	  }
 	| {
 			action: "ignore";
-			reason: "stale_generation" | "credential_mismatch";
+			reason:
+				| "stale_generation"
+				| "credential_mismatch"
+				| "signed_out_reader"
+				| "provider_unreachable";
 	  };
 
 /**
@@ -21,10 +25,23 @@ export function decideUnauthorizedRecovery(input: {
 	snapshot: AuthSessionSnapshot;
 	rejectedGeneration: number;
 	matchesRejectedToken(candidate: string | null | undefined): boolean;
+	readerView?: boolean;
 }): UnauthorizedRecoveryDecision {
 	const { snapshot, rejectedGeneration, matchesRejectedToken } = input;
 	if (snapshot.generation !== rejectedGeneration) {
 		return { action: "ignore", reason: "stale_generation" };
+	}
+
+	if (!snapshot.lastResolutionSucceeded && snapshot.lastResolutionUnavailable) {
+		return { action: "ignore", reason: "provider_unreachable" };
+	}
+
+	if (
+		input.readerView &&
+		snapshot.token === null &&
+		matchesRejectedToken(null)
+	) {
+		return { action: "ignore", reason: "signed_out_reader" };
 	}
 
 	if (matchesRejectedToken(snapshot.token)) {

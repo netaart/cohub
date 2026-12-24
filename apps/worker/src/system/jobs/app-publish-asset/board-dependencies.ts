@@ -1,4 +1,5 @@
-import { collectBoardAssetReferences, type BoardSnapshot } from "@cohub/protocol";
+import { posix } from "node:path";
+import { type AppBoardAsset, collectBoardAssetReferences, isBoardPath, type BoardSnapshot } from "@cohub/protocol";
 import { loadBoardScriptSources } from "@cohub/protocol/board-script-modules";
 import {
   GLB_HEADER_BYTES,
@@ -56,7 +57,8 @@ export async function collectBoardPublishReferences(
   maxFiles: number,
 ) {
   const references = collectBoardAssetReferences(board);
-  const files = new Set(references.files);
+  const boards = references.files.filter(isBoardPath).sort();
+  const files = new Set(references.files.filter((path) => !isBoardPath(path)));
   const checkLimit = () => {
     if (files.size > maxFiles) throw new RangeError(`Board references more than ${maxFiles} assets.`);
   };
@@ -81,5 +83,25 @@ export async function collectBoardPublishReferences(
   };
   for (const entry of references.scripts) await loadBoardScriptSources(entry, { module, asset });
   for (const path of references.files) await addModelSidecars(path, read, add);
-  return { files: [...files].sort(), urls: references.urls };
+  return { files: [...files].sort(), boards, urls: references.urls };
+}
+
+function spacePath(ref: string) {
+  const path = posix.normalize(ref.trim().replace(/^\/workspace(?=\/|$)/, "")).replace(/^\/+/, "");
+  return path === "." ? "" : path;
+}
+
+export function linkBoardApps(
+  paths: readonly string[],
+  published: readonly { ref: string; targetRef: string }[],
+): AppBoardAsset[] {
+  const byPath = new Map<string, string>();
+  for (const app of published) {
+    const path = spacePath(app.targetRef);
+    if (!byPath.has(path)) byPath.set(path, app.ref);
+  }
+  return paths.map((sourcePath) => {
+    const appRef = byPath.get(spacePath(sourcePath));
+    return appRef ? { sourcePath, status: "board", appRef } : { sourcePath, status: "board" };
+  });
 }

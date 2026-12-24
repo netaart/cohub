@@ -6,6 +6,7 @@ import { getCacheUserKey } from "#lib/cache/keys.ts";
 import {
 	type LocalSpaceSignals,
 	loadLocalSpaceSignals,
+	personalSpaceActivity,
 	rankOverviewSpaceItems,
 } from "#lib/command-palette/default-items.ts";
 import { searchLocalSpaceItems } from "#lib/command-palette/local-search.ts";
@@ -15,6 +16,7 @@ import {
 	mergeLocalOverviewIntoSnapshot,
 } from "#lib/command-palette/palette-overview-local.ts";
 import { searchRemoteCommandItems } from "#lib/command-palette/remote-search.ts";
+import { textMatchScore } from "#lib/command-palette/score.ts";
 import type { CommandPaletteItem } from "#lib/command-palette/types.ts";
 import { sdk } from "#lib/sdk.ts";
 import { getCachedSpaceList } from "#lib/stores/space-list-cache.ts";
@@ -161,8 +163,15 @@ export function searchLocalSpaceMentions(
 	const normalized = query.trim();
 	const items =
 		normalized.length < 2
-			? recentSpaceItems(corpus)
-			: searchLocalSpaceItems(corpus.spaces, normalized, corpus.viewerUserUuid);
+			? recentSpaceItems(corpus).filter(
+					(item) => !normalized || textMatchScore(item.title, normalized) > 0,
+				)
+			: searchLocalSpaceItems(
+					corpus.spaces,
+					normalized,
+					corpus.viewerUserUuid,
+					personalSpaceActivity(corpus.viewerActivityBySpace),
+				);
 	return toMentionSuggestions(items, currentSpaceId);
 }
 
@@ -203,16 +212,19 @@ export async function searchRemoteSpaceMentions(
 		currentSpaceId?: string | null;
 		limit?: number;
 	},
-): Promise<SpaceMentionSuggestion[]> {
+): Promise<{ items: SpaceMentionSuggestion[]; degraded: boolean }> {
 	const q = query.trim();
-	if (q.length < 2) return [];
-	const result = await searchRemoteCommandItems(q, {
+	if (q.length < 2) return { items: [], degraded: false };
+	const { items, degraded } = await searchRemoteCommandItems(q, {
 		signal: options?.signal,
 		limit: options?.limit ?? REMOTE_LIMIT,
 		types: ["space"],
 	});
-	return result
-		.map(remoteSearchToSuggestion)
-		.filter(isMentionSuggestion)
-		.filter((item) => item.spaceId !== options?.currentSpaceId);
+	return {
+		items: items
+			.map(remoteSearchToSuggestion)
+			.filter(isMentionSuggestion)
+			.filter((item) => item.spaceId !== options?.currentSpaceId),
+		degraded,
+	};
 }

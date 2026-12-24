@@ -2,10 +2,6 @@
  * Lets an agent drive the Cohub desktop that originated the app. Routing comes
  * from request provenance, never a caller-supplied target, so a command only
  * reaches the actor's own instances.
- *
- * The canonical command is `desktop.open`. The legacy `preview.show` shape is
- * accepted on input and normalized, so older clients keep working, but commands
- * are always stored and dispatched in the canonical form.
  */
 
 import type { RequestSource } from "./provenance.js";
@@ -127,14 +123,35 @@ export type DesktopCommandRecord = {
   source: RequestSource | null;
   result?: unknown;
   error?: DesktopCommandError | null;
+  reply?: DesktopCommandReply | null;
   createdAt: string;
   acceptedAt?: string | null;
   settledAt?: string | null;
 };
 
+export type DesktopCommandReply = { spaceId: string; sessionId: string; turnId: string; by: string };
+
+export const DESKTOP_COMMAND_REPLY_JOB = "desktop.command.reply";
+export type DesktopCommandReplyJobData = { commandId: string; trace?: Record<string, unknown> };
+
+export function formatDesktopCommandReply(record: DesktopCommandRecord): string {
+  const { target, call } = record.command;
+  const what = target.kind === "file" ? `open ${target.path}` : `open app ${target.label ?? target.appId}${call ? ` and call ${call.method}` : ""}`;
+  const lines = [`Desktop command ${record.commandId} (${what}): ${record.status}.`];
+  if (record.error) lines.push(`Error: ${record.error.message}`);
+  if (record.result !== undefined) lines.push(`Result: ${typeof record.result === "string" ? record.result : JSON.stringify(record.result)}`);
+  if (record.status === "timeout") lines.push(`It may still finish; check with \`cohub desktop get ${record.commandId}\`.`);
+  return lines.join("\n");
+}
+
 export const DESKTOP_UNREACHABLE_ERROR: DesktopCommandError = {
   code: "no_active_client",
   message: "The Cohub desktop that started this chat did not respond. It may be closed, asleep, or offline.",
+};
+
+export const DESKTOP_TIMEOUT_ERROR: DesktopCommandError = {
+  code: "timeout",
+  message: "No Cohub desktop reported a result before the timeout.",
 };
 
 export const defaultDesktopCommandTimeoutMs = (command: DesktopCommand): number =>
@@ -214,25 +231,17 @@ export type ParsedDesktopCommand =
   | { command: DesktopCommand; error: null }
   | { command: null; error: string };
 
-/**
- * Parse a desktop command from untrusted input.
- *
- * Accepts both the canonical `desktop.open` shape (`target` / `call`) and the
- * legacy `preview.show` shape (`preview` / `request`); the result is always
- * canonical so every later stage handles a single form.
- */
+/** Parse a desktop command from untrusted input. */
 export const parseDesktopCommand = (input: unknown): ParsedDesktopCommand => {
   if (!isRecord(input)) return { command: null, error: "command must be an object" };
-
-  const legacy = input.type === "preview.show";
-  if (input.type !== "desktop.open" && !legacy) {
+  if (input.type !== "desktop.open") {
     return { command: null, error: "command.type must be one of: desktop.open" };
   }
 
-  const target = isRecord(input.target) ? input.target : isRecord(input.preview) ? input.preview : null;
+  const target = isRecord(input.target) ? input.target : null;
   if (!target) return { command: null, error: "command.target is required" };
 
-  const kind = target.kind === "app" || (legacy && target.kind === "work") ? "app" : target.kind === "file" ? "file" : null;
+  const kind = target.kind === "app" ? "app" : target.kind === "file" ? "file" : null;
   if (!kind) return { command: null, error: "command.target.kind must be one of: app, file" };
 
   if (kind === "file") {
@@ -250,13 +259,10 @@ export const parseDesktopCommand = (input: unknown): ParsedDesktopCommand => {
     if (input.call !== undefined && input.call !== null) {
       return { command: null, error: "command.call is only supported for app targets" };
     }
-    if (legacy && input.request !== undefined && input.request !== null) {
-      return { command: null, error: "command.call is only supported for app targets" };
-    }
     return { command: { type: "desktop.open", target: { kind: "file", path } }, error: null };
   }
 
-  const appId = asTrimmed(target.appId ?? target.workId);
+  const appId = asTrimmed(target.appId);
   if (!appId) return { command: null, error: "command.target.appId is required" };
   if (!isUuid(appId)) {
     return { command: null, error: "command.target.appId must be an App id" };
@@ -283,7 +289,7 @@ export const parseDesktopCommand = (input: unknown): ParsedDesktopCommand => {
     }
   }
 
-  const callSource = input.call !== undefined ? input.call : input.request;
+  const callSource = input.call;
   let call: DesktopCall | undefined;
   if (callSource !== undefined && callSource !== null) {
     if (!isRecord(callSource)) {

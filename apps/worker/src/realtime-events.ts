@@ -1,5 +1,6 @@
 import { listSpaceAudienceUserIds } from "@cohub/core/permissions";
 import { createSessionSnapshotScheduler, publishSessionSnapshot, publishSessionTurnStates } from "@cohub/core/sessions";
+import { isGenerationTaskType } from "@cohub/protocol/generation";
 import { isSettledStatsTurn } from "@cohub/protocol/model";
 import { db } from "./db.js";
 import { randomUUID } from "node:crypto";
@@ -129,7 +130,7 @@ export const dispatchTaskUpdated = async (input: {
   changed: string[];
 }) => {
   const finished = input.task.status === "completed" || input.task.status === "failed";
-  if (finished && input.task.sessionId && input.task.taskType === "generation") {
+  if (finished && input.task.sessionId && isGenerationTaskType(input.task.taskType)) {
     void scheduleSessionSnapshot(input.task.sessionId);
   }
   if (finished) void syncFinishedTaskBoards(input.task).catch((error) => logger.warn("[BoardTasks] sync failed", { taskRunId: input.task.id, error }));

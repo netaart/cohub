@@ -55,6 +55,8 @@ export const HOST_BRIDGE_CAPABILITIES = [
   "share.fileUrl",
   "notifications.push",
   "navigation.open",
+  "billing.apple",
+  "app.update",
 ] as const;
 export type HostBridgeCapability = (typeof HOST_BRIDGE_CAPABILITIES)[number];
 export const hostBridgeCapabilitySchema = z.enum(HOST_BRIDGE_CAPABILITIES);
@@ -127,7 +129,7 @@ const sessionIdentitySchema = z.object({
   email: z.string().max(320).nullable(),
 });
 
-export const DEVICE_RUNTIME_ERRORS = ["signed_out", "forbidden", "conflict", "elevated", "offline", "folder_denied", "no_shell", "storage_denied"] as const;
+export const DEVICE_RUNTIME_ERRORS = ["signed_out", "forbidden", "conflict", "offline", "folder_denied", "no_shell", "storage_denied"] as const;
 export const DEVICE_RUNTIME_REFUSALS = ["space_in_use", "folder_in_use", "folder_unavailable", "folder_denied"] as const;
 export const DEVICE_RUNTIME_STOP_REFUSALS = ["unconfirmed_work"] as const;
 
@@ -371,8 +373,15 @@ export type CliAbout = {
   commit: string | null;
   node: string;
   path: { path: string; version: string | null } | null;
+  pathKnown: boolean;
   runtimes: { spaceId: string; root: string; version: string | null }[];
 };
+
+export const hostAppUpdateSchema = z.object({
+  current: z.string().min(1).max(64),
+  ready: z.string().min(1).max(64).nullable(),
+});
+export type HostAppUpdate = z.infer<typeof hostAppUpdateSchema>;
 
 /**
  * Methods the web surface may call. Both ends validate with these schemas, so
@@ -390,6 +399,18 @@ export const HOST_BRIDGE_METHODS = {
     }),
     result: z.boolean(),
   },
+  "billing.products": {
+    params: none,
+    result: z.array(z.object({
+      sku: z.string(), name: z.string(), description: z.string(), price: z.string(),
+      months: z.number().nullable(), purchasable: z.boolean(),
+    })),
+  },
+  "billing.purchase": {
+    params: z.object({ sku: z.string().min(1).max(256) }),
+    result: z.enum(["purchased", "pending", "canceled", "manage", "conflict", "rejected"]),
+  },
+  "billing.restore": { params: none, result: z.enum(["restored", "empty", "pending", "conflict", "rejected"]) },
   "auth.signOut": { params: none, result: z.boolean() },
   "notifications.register": { params: none, result: z.boolean() },
   "notifications.show": { params: hostNotificationSchema, result: z.boolean() },
@@ -416,6 +437,8 @@ export const HOST_BRIDGE_METHODS = {
   "app.launchAtLogin": { params: settingParams, result: z.boolean() },
   "app.globalShortcut": { params: settingParams, result: z.boolean() },
   "app.about": { params: z.object({ web: z.string().min(1).max(64) }), result: z.boolean() },
+  "app.update.status": { params: none, result: hostAppUpdateSchema },
+  "app.update.apply": { params: none, result: z.boolean() },
   "share.take": { params: none, result: hostIncomingShareSchema.nullable() },
   "share.readFile": {
     params: z.object({ id: identifier, index: z.number().int().nonnegative() }),
@@ -453,7 +476,7 @@ export const HOST_BRIDGE_METHODS = {
 } as const;
 export type HostBridgeMethod = keyof typeof HOST_BRIDGE_METHODS;
 
-export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT] as const;
+export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "billing.changed", "navigation.back", "navigation.open", "app.foreground", "app.background", "network.changed", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT, "app.update.changed"] as const;
 export type HostBridgeEventName = (typeof HOST_BRIDGE_EVENTS)[number];
 
 export const HOST_BRIDGE_ERROR = {

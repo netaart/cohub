@@ -51,7 +51,7 @@ const normalizedValue = $derived(
 		transform: scaleX(0);
 		transform-origin: left center;
 		background: var(--brand);
-		transition: transform 120ms ease-out;
+		transition: transform var(--motion-fast) var(--ease-out);
 	}
 
 	.indeterminate .upload-progress-indicator {
@@ -75,7 +75,9 @@ const normalizedValue = $derived(
 
 		.indeterminate .upload-progress-indicator {
 			animation: none;
-			transform: scaleX(0.45);
+			width: 100%;
+			opacity: 0.4;
+			transform: none;
 		}
 	}
 </style>

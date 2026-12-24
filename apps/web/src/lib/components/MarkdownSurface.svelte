@@ -7,6 +7,7 @@ import {
 	untrack,
 } from "svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.svelte.ts";
+import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { createLazyModuleLoader } from "#lib/lazy-module.ts";
 import { createMarkdownRegion } from "#lib/markdown-dom.ts";
@@ -54,7 +55,6 @@ let region: {
 	element: HTMLElement;
 	dom: ReturnType<typeof createMarkdownRegion>;
 } | null = null;
-let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 let workspaceAssets: {
 	load: ReturnType<typeof createWorkspaceAssetLoader>;
 	signal: AbortSignal;
@@ -184,15 +184,15 @@ $effect(() => {
 	if (!markdownEl) return;
 	if (region && region.element === regionEl) {
 		const { element, dom } = region;
-		const settled = (pre: HTMLPreElement) => !dom.isLive(pre);
+		const settled = (node: Node) => !dom.isLive(node);
 		highlightCode(element, settled);
-		enhanceCodeBlocks(element, settled);
+		enhanceCopyBlocks(element, settled);
 	}
 	// Sweep even while streaming: replaced blocks can drop mounted players.
 	sweepDisconnectedAudioPlayers();
 	renderDiagrams();
 	if (_streamingLive) return;
-	enhanceCodeBlocks(markdownEl, () => true);
+	enhanceCopyBlocks(markdownEl, () => true);
 	enhanceAudioPlayers();
 	checkVideoPosters();
 });
@@ -507,58 +507,65 @@ function renderDiagrams() {
 		});
 }
 
-function enhanceCodeBlocks(
+const copyLabel = $derived(m.copy({}, { locale: getLocale() }));
+
+const COPY_BLOCK_SELECTOR = "pre, table[data-markdown-source]";
+
+function wrapWithCopyButton(block: Element) {
+	const wrapper = document.createElement("div");
+	wrapper.className =
+		block instanceof HTMLTableElement
+			? "markdown-table-block"
+			: "markdown-code-block";
+	block.parentNode?.insertBefore(wrapper, block);
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "markdown-copy copy-feedback";
+	button.dataset.markdownCopy = "";
+	button.innerHTML = COPY_ICON + CHECK_ICON;
+	wrapper.append(block, button);
+	return button;
+}
+
+function enhanceCopyBlocks(
 	root: HTMLElement,
-	include: (pre: HTMLPreElement) => boolean,
+	include: (block: Node) => boolean,
 ) {
-	for (const pre of root.querySelectorAll("pre")) {
-		if (!include(pre)) continue;
-		if (pre.parentElement?.classList.contains("markdown-code-block")) continue;
-
-		const wrapper = document.createElement("div");
-		wrapper.className = "markdown-code-block";
-		pre.parentNode?.insertBefore(wrapper, pre);
-		wrapper.appendChild(pre);
-
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "markdown-code-copy";
-		button.dataset.codeCopy = "";
-		button.innerHTML = COPY_ICON;
-		button.setAttribute("aria-label", "Copy code");
-		button.title = "Copy code";
-		wrapper.appendChild(button);
+	for (const block of root.querySelectorAll(COPY_BLOCK_SELECTOR)) {
+		if (!include(block)) continue;
+		const button = block.parentElement?.matches(
+			".markdown-code-block, .markdown-table-block",
+		)
+			? block.nextElementSibling
+			: wrapWithCopyButton(block);
+		if (
+			!(button instanceof HTMLButtonElement) ||
+			button.dataset.copyLabel === copyLabel
+		)
+			continue;
+		button.dataset.copyLabel = copyLabel;
+		button.title = copyLabel;
+		button.setAttribute("aria-label", copyLabel);
 	}
 }
 
-async function copyText(text: string) {
-	if (navigator.clipboard?.writeText) {
-		await navigator.clipboard.writeText(text);
-		return;
-	}
-
-	const textArea = document.createElement("textarea");
-	textArea.value = text;
-	textArea.style.position = "fixed";
-	textArea.style.opacity = "0";
-	document.body.appendChild(textArea);
-	textArea.select();
-	document.execCommand("copy");
-	textArea.remove();
+function tableClipboardHtml(table: HTMLTableElement) {
+	const clone = table.cloneNode(true) as HTMLTableElement;
+	clone.removeAttribute("data-markdown-source");
+	for (const extra of clone.querySelectorAll(
+		".katex-html, [data-markdown-attached]",
+	))
+		extra.remove();
+	return clone.outerHTML;
 }
 
-function markCopied(button: HTMLButtonElement) {
-	button.innerHTML = CHECK_ICON;
-	button.classList.add("copied");
-	button.setAttribute("aria-label", "Code copied");
-	button.title = "Code copied";
-	if (copyResetTimer) clearTimeout(copyResetTimer);
-	copyResetTimer = setTimeout(() => {
-		button.innerHTML = COPY_ICON;
-		button.classList.remove("copied");
-		button.setAttribute("aria-label", "Copy code");
-		button.title = "Copy code";
-	}, 1400);
+function copyBlockContent(block: Element | null | undefined) {
+	if (block instanceof HTMLTableElement)
+		return {
+			text: block.dataset.markdownSource ?? "",
+			html: tableClipboardHtml(block),
+		};
+	return block?.querySelector("code")?.textContent ?? "";
 }
 
 onMount(() => {
@@ -676,12 +683,16 @@ onMount(() => {
 			}
 		}
 
-		const copyButton = target.closest<HTMLButtonElement>("[data-code-copy]");
+		const copyButton = target.closest<HTMLButtonElement>(
+			"[data-markdown-copy]",
+		);
 		if (copyButton) {
 			e.preventDefault();
 			e.stopPropagation();
-			const code = copyButton.parentElement?.querySelector("pre code");
-			void copyText(code?.textContent ?? "").then(() => markCopied(copyButton));
+			const block = copyButton.parentElement?.querySelector(
+				`:scope > :is(${COPY_BLOCK_SELECTOR})`,
+			);
+			void copyWithFeedback(copyButton, copyBlockContent(block));
 			return;
 		}
 
@@ -714,7 +725,6 @@ onMount(() => {
 
 onDestroy(() => {
 	region?.dom.dispose();
-	if (copyResetTimer) clearTimeout(copyResetTimer);
 	for (const { instance } of mountedAudioPlayers) {
 		unmountComponent(instance);
 	}

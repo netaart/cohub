@@ -10,19 +10,6 @@ const common = {
   model: "gpt-image-2",
 };
 
-test("legacy retry payload preserves its already accepted full-price amount", () => {
-  assert.deepEqual(parseGenerationBillingRetryData(common), {
-    schemaVersion: 2,
-    ...common,
-    adapterType: null,
-    officialCostUsd: 0.024,
-    modelDiscount: {
-      multiplier: 1,
-      resolvedAt: "1970-01-01T00:00:00.000Z",
-    },
-  });
-});
-
 test("version 2 retry payload preserves the accepted Pro pricing snapshot", () => {
   const data = {
     schemaVersion: 2,

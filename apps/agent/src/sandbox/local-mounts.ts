@@ -1,9 +1,10 @@
-import { createHash } from "node:crypto";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SpaceModListItem } from "@cohub/core/space-mods";
-import type { RpcMethod, RpcRequestMap, SandboxCapabilities } from "@cohub/protocol/sandbox";
+import type { MountsPutParams, RpcMethod, RpcRequestMap, SandboxCapabilities } from "@cohub/protocol/sandbox";
 import { logger } from "../logger.js";
+import { awaitPreparation } from "../turn-preparation.js";
 import {
   getAgentModSnapshotPath,
   getAgentPlatformAgentsPath,
@@ -13,10 +14,15 @@ import {
 } from "../runtime/paths.js";
 
 // A Local Runtime gets no Pod mounts, so the agent mirrors the same read-only
-// directories from its own copy into the Runtime's cache (mounts.sync/write).
-// One mount goes in one message, well under the sandbox's 50 MiB frame limit.
-const MAX_MOUNT_BYTES = 16 * 1024 * 1024;
-const MAX_MOUNT_FILES = 5_000;
+// directories from its own copy into the Runtime's cache. A mount is staged in
+// pieces (mounts.put) and swapped in whole (mounts.commit); each put stays well
+// under the 50 MiB relay frame limit. Older Runtimes take one mounts.write.
+const MAX_MOUNT_BYTES = 128 * 1024 * 1024;
+const MAX_MOUNT_FILES = 20_000;
+const PUT_BYTES = 8 * 1024 * 1024;
+const READ_CONCURRENCY = 16;
+const LEGACY_MAX_MOUNT_BYTES = 16 * 1024 * 1024;
+const LEGACY_MAX_MOUNT_FILES = 5_000;
 const SCAN_TTL_MS = 15_000;
 
 export type LocalMountSource = { path: string; dir: string };
@@ -76,19 +82,101 @@ function scanSource(dir: string): Promise<Scan> {
   return scan;
 }
 
-async function uploadMount(rpc: RpcCall, path: string, { revision, files }: Scan) {
+type Piece = { file: SourceFile; offset: number; length: number };
+
+function assertWithin(path: string, files: SourceFile[], maxFiles: number, maxBytes: number) {
   const bytes = files.reduce((sum, file) => sum + file.size, 0);
-  if (files.length > MAX_MOUNT_FILES || bytes > MAX_MOUNT_BYTES) {
-    throw new Error(`mount exceeds ${MAX_MOUNT_FILES} files or ${MAX_MOUNT_BYTES} bytes`);
+  if (files.length > maxFiles || bytes > maxBytes) {
+    throw new Error(`mount ${path} has ${files.length} files and ${bytes} bytes; the limit is ${maxFiles} files and ${maxBytes} bytes`);
   }
+}
+
+/** Groups file ranges into puts of at most PUT_BYTES; a larger file spans several puts. */
+function planPuts(files: SourceFile[]): Piece[][] {
+  const puts: Piece[][] = [];
+  let current: Piece[] = [];
+  let room = PUT_BYTES;
+  for (const file of files) {
+    let offset = 0;
+    do {
+      if (room === 0) {
+        puts.push(current);
+        current = [];
+        room = PUT_BYTES;
+      }
+      const length = Math.min(file.size - offset, room);
+      current.push({ file, offset, length });
+      offset += length;
+      room -= length;
+    } while (offset < file.size);
+  }
+  if (current.length > 0) puts.push(current);
+  return puts;
+}
+
+async function readPiece({ file, offset, length }: Piece): Promise<string> {
+  const handle = await open(file.absolute, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, offset);
+    if (bytesRead !== length) throw new Error(`${file.path} changed while uploading`);
+    return buffer.toString("base64");
+  } finally {
+    await handle.close();
+  }
+}
+
+// Overlap PVC round trips without opening a descriptor for every small file in the batch.
+async function readBatch<T, R>(items: T[], signal: AbortSignal, read: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  const pending = items.entries();
+  let failed = false;
+  const worker = async () => {
+    for (const [index, item] of pending) {
+      if (failed) return;
+      signal.throwIfAborted();
+      try {
+        results[index] = await read(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, items.length) }, worker));
+  signal.throwIfAborted();
+  return results;
+}
+
+async function uploadMountStaged(rpc: RpcCall, path: string, { revision, files }: Scan, signal: AbortSignal) {
+  assertWithin(path, files, MAX_MOUNT_FILES, MAX_MOUNT_BYTES);
+  const upload = randomUUID();
+  for (const pieces of planPuts(files)) {
+    const start = Date.now();
+    const batch: MountsPutParams["files"] = await readBatch(pieces, signal, async (piece) => ({
+      path: piece.file.path, contentBase64: await readPiece(piece), ...(piece.offset > 0 ? { offset: piece.offset } : {}),
+    }));
+    logger.debug(`[LocalMounts] read ${path} pieces=${pieces.length} elapsedMs=${Date.now() - start}`);
+    await rpc("mounts.put", { upload, files: batch });
+  }
+  await rpc("mounts.commit", {
+    upload,
+    path,
+    revision,
+    files: files.map((file) => ({ path: file.path, size: file.size, ...(file.executable ? { executable: true } : {}) })),
+  });
+}
+
+async function uploadMountLegacy(rpc: RpcCall, path: string, { revision, files }: Scan, signal: AbortSignal) {
+  assertWithin(path, files, LEGACY_MAX_MOUNT_FILES, LEGACY_MAX_MOUNT_BYTES);
   await rpc("mounts.write", {
     path,
     revision,
-    files: await Promise.all(files.map(async (file) => ({
+    files: await readBatch(files, signal, async (file) => ({
       path: file.path,
       contentBase64: (await readFile(file.absolute)).toString("base64"),
       ...(file.executable ? { executable: true } : {}),
-    }))),
+    })),
   });
 }
 
@@ -99,14 +187,19 @@ async function uploadMount(rpc: RpcCall, path: string, { revision, files }: Scan
  */
 export async function syncLocalMounts(input: {
   rpc: RpcCall;
+  signal: AbortSignal;
   capabilities: SandboxCapabilities | undefined;
   spaceId: string;
   sources: LocalMountSource[];
 }): Promise<LocalMounts | null> {
   if (!input.capabilities?.mounts) return null;
-  const scanned = await Promise.all(input.sources.map(async (source) => ({ path: source.path, scan: await scanSource(source.dir) })));
-  const { mounts } = await input.rpc("mounts.sync", { mounts: scanned.map(({ path, scan }) => ({ path, revision: scan.revision })) });
+  const { signal } = input;
+  const start = Date.now();
+  const scanned = await awaitPreparation(signal, () => Promise.all(input.sources.map(async ({ path, dir }) => ({ path, scan: await scanSource(dir) }))));
+  logger.debug(`[LocalMounts] scanned spaceId=${input.spaceId} elapsedMs=${Date.now() - start}`);
+  const { mounts } = await awaitPreparation(signal, () => input.rpc("mounts.sync", { mounts: scanned.map(({ path, scan }) => ({ path, revision: scan.revision })) }));
   const holding = new Map(mounts.map((mount) => [mount.path, mount]));
+  const uploadMount = input.capabilities.mountsStaged ? uploadMountStaged : uploadMountLegacy;
 
   const hostPaths: Record<string, string> = {};
   const revisions: Record<string, string> = {};
@@ -115,8 +208,10 @@ export async function syncLocalMounts(input: {
     const mount = holding.get(path);
     if (!mount) continue;
     if (mount.revision !== scan.revision) {
+      // Even after the upload budget expires, include later mounts already held at this revision.
+      if (signal.aborted) continue;
       try {
-        await uploadMount(input.rpc, path, scan);
+        await awaitPreparation(signal, () => uploadMount(input.rpc, path, scan, signal));
       } catch (error) {
         logger.warn(`[LocalMounts] failed to sync ${path} spaceId=${input.spaceId}`, error);
         continue;

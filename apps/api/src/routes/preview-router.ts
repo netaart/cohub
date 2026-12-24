@@ -1,7 +1,9 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
+import { PREVIEW_RELAY_PARAM } from "@cohub/protocol/relay";
 import { Hono, type Context } from "hono";
 import { setCookie } from "hono/cookie";
+import { fileRangeResponse } from "../lib/file-range.js";
 import type { PreviewSessionPrincipal } from "../preview-sessions.js";
 import type {
   resolveSpaceFileDownload,
@@ -21,24 +23,12 @@ export type PreviewRouterDependencies = {
     spaceId: string,
   ) => boolean;
   requireValidId: (value: string | null | undefined) => boolean;
+  machineSpacePreviewToken?: typeof import("../machine-preview.js").machineSpacePreviewToken;
   resolveSpaceFileDownload: typeof resolveSpaceFileDownload;
   spaceFsJsonError: typeof spaceFsJsonError;
   streamSpaceFile: typeof streamSpaceFile;
   verifyPreviewSessionToken: (token: string) => PreviewSessionPrincipal | null;
 };
-
-function parseRange(value: string | undefined, size: number) {
-  if (!value) return null;
-  const match = value.match(/^bytes=(\d*)-(\d*)$/);
-  if (!match || (!match[1] && !match[2])) return "invalid" as const;
-  const suffixLength = !match[1] && match[2] ? Number(match[2]) : null;
-  const start = suffixLength === null ? Number(match[1]) : Math.max(0, size - suffixLength);
-  const end = match[1] && match[2] ? Number(match[2]) : size - 1;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end >= size) {
-    return "invalid" as const;
-  }
-  return { start, end };
-}
 
 function normalizeNextPath(input: string | undefined, spaceId: string) {
   if (!input?.startsWith("/s/")) return null;
@@ -134,6 +124,18 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
     if (querySession) setPreviewSessionCookie(context, queryToken, querySession);
 
     try {
+      const ttl = session.exp - Math.floor(Date.now() / 1000);
+      const relayToken = context.req.query(PREVIEW_RELAY_PARAM) === undefined && ttl > 0
+        ? await dependencies.machineSpacePreviewToken?.(session.userUuid, spaceId, context.req.header("host") ?? "", ttl)
+        : null;
+      if (relayToken) {
+        const url = new URL(context.req.url);
+        url.searchParams.delete("token");
+        url.searchParams.set(PREVIEW_RELAY_PARAM, relayToken);
+        context.header("Cache-Control", "private, no-store");
+        context.header("Referrer-Policy", "no-referrer");
+        return context.redirect(`/m/${url.pathname.slice("/s/".length)}${url.search}`, 302);
+      }
       const download = await dependencies.resolveSpaceFileDownload(spaceId, path, {
         visibility: "full",
       });
@@ -143,62 +145,15 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
           "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals",
         "x-content-type-options": "nosniff",
       };
-      if (download.kind === "buffer") {
-        const range = parseRange(context.req.header("range"), download.buffer.length);
-        if (range === "invalid") {
-          return context.body(null, 416, {
-            ...headers,
-            "content-range": `bytes */${download.buffer.length}`,
-          });
-        }
-        if (range) {
-          return context.body(
-            new Uint8Array(download.buffer.subarray(range.start, range.end + 1)),
-            206,
-            {
-              ...headers,
-              "accept-ranges": "bytes",
-              "content-length": String(range.end - range.start + 1),
-              "content-range": `bytes ${range.start}-${range.end}/${download.buffer.length}`,
-              "content-type": download.mimeType ?? "application/octet-stream",
-            },
-          );
-        }
-        return context.body(new Uint8Array(download.buffer), 200, {
-          ...headers,
-          "accept-ranges": "bytes",
-          "content-length": String(download.buffer.length),
-          "content-type": download.mimeType ?? "application/octet-stream",
-        });
-      }
+      if (download.kind === "local") return fileRangeResponse(context, download, headers);
 
       const info = await dependencies.streamSpaceFile(spaceId, path, { visibility: "full" });
-      const range = parseRange(context.req.header("range"), info.size);
-      if (range === "invalid") {
-        return context.body(null, 416, {
-          ...headers,
-          "content-range": `bytes */${info.size}`,
-        });
-      }
-      if (range) {
-        const stream = Readable.toWeb(
-          createReadStream(info.target, { start: range.start, end: range.end }),
-        ) as ReadableStream;
-        return context.body(stream, 206, {
-          ...headers,
-          "accept-ranges": "bytes",
-          "content-length": String(range.end - range.start + 1),
-          "content-range": `bytes ${range.start}-${range.end}/${info.size}`,
-          "content-type": info.mimeType ?? "application/octet-stream",
-        });
-      }
-      const stream = Readable.toWeb(createReadStream(info.target)) as ReadableStream;
-      return context.body(stream, 200, {
-        ...headers,
-        "accept-ranges": "bytes",
-        "content-length": String(info.size),
-        "content-type": info.mimeType ?? "application/octet-stream",
-      });
+      return fileRangeResponse(context, {
+        ...info,
+        open: (start, length) => Readable.toWeb(
+          createReadStream(info.target, { start, end: start + length - 1 }),
+        ) as ReadableStream<Uint8Array>,
+      }, headers);
     } catch (error) {
       const { status, body } = dependencies.spaceFsJsonError(error);
       return context.json(body, status as never);

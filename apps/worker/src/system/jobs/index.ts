@@ -1,5 +1,6 @@
 import "./byok-refresh/index.js";
 import "./checkpoint-compact/index.js";
+import "./connections-renew/index.js";
 import "./checkpoint-storage-backfill/index.js";
 import "./fs-cdn-cache/index.js";
 import "./index-references/index.js";
@@ -17,5 +18,8 @@ import "./app-rtc-sweep/index.js";
 import "./app-domain-check/index.js";
 import "./board-session-sync/index.js";
 import "./session-turn-reply/index.js";
+import "./session-asks/index.js";
+import "./desktop-command-reply/index.js";
 import "./workspace-usage/index.js";
 import "./space-wallet-transfer-recover/index.js";
+import "./gift-recover/index.js";

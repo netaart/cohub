@@ -6,14 +6,26 @@ import { webUrl } from "../web.js";
 
 function describe(item: InboxItem) {
   const actor = item.actors[0]?.displayName ?? "Someone";
-  const where = item.payload.sessionTitle || item.payload.spaceTitle || "";
   const repeated = item.count > 1 ? ` (${item.count}×)` : "";
+  if (item.kind === "gift") {
+    const amount = `$${item.payload.amountUsd}`;
+    return {
+      received: `${actor} sent you ${amount}`,
+      claimed: `${actor} claimed your ${amount} gift card`,
+      delivered: `Your ${amount} gift reached ${actor}`,
+      refunded: `Your ${amount} gift couldn't be completed and was returned`,
+    }[item.payload.event];
+  }
+  const where = item.payload.sessionTitle || item.payload.spaceTitle || "";
   switch (item.kind) {
     case "mention":
       if (item.payload.byokProvider) return `${actor} shared ${item.payload.byokProvider} with you${repeated}`;
+      if (item.payload.machine) return `${actor} shared the machine ${item.payload.machine} with you${repeated}`;
       return `${actor} mentioned you${where ? ` in ${where}` : ""}${repeated}`;
     case "turn.finished":
       return `${where || "Your task"} ${item.payload.status === "failed" ? "failed" : "finished"}${repeated}`;
+    case "input.requested":
+      return item.payload.held ? `Confirm your message in ${where || "a chat"}` : `${where || "A chat"} needs your answer${item.payload.title ? `: ${item.payload.title}` : ""}`;
   }
 }
 
@@ -38,7 +50,7 @@ export function registerInbox(program: Command): void {
           id: item.id,
           state: item.readAt ? "" : "●",
           what: describe(item),
-          preview: item.payload.preview ?? "",
+          preview: ("preview" in item.payload ? item.payload.preview : "message" in item.payload ? item.payload.message : item.payload.title) ?? "",
           when: formatLocalDateTime(item.updatedAt),
           link: webUrl(notificationPath(item)),
         })), [

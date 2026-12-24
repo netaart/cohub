@@ -108,3 +108,67 @@ func TestMountsSyncWriteAndFence(t *testing.T) {
 		t.Fatalf("invalid mount path: got %q", code)
 	}
 }
+
+func TestMountsStagedUpload(t *testing.T) {
+	d, cfg := newMountsDispatcher(t)
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	put := func(upload string, files ...mountPutFile) string {
+		return failureCode(t, d.handleMountsPut(mutationRequest(t, "mounts.put", mountPutParams{Upload: upload, Files: files})))
+	}
+	commit := func(upload, revision string, files ...mountManifestFile) string {
+		return failureCode(t, d.handleMountsCommit(mutationRequest(t, "mounts.commit", mountCommitParams{Upload: upload, Path: "/mods/demo", Revision: revision, Files: files})))
+	}
+	revision := func() string {
+		return syncedRevision(t, d.handleMountsSync(mutationRequest(t, "mounts.sync", mountSyncParams{Mounts: []mountSpec{{Path: "/mods/demo"}}})), "/mods/demo")
+	}
+	big := filepath.Join(cfg.ModsDir, "demo", "assets", "big.bin")
+
+	if code := put("../../escape", mountPutFile{Path: "a", ContentBase64: b64("x")}); code != "BAD_REQUEST" {
+		t.Fatalf("escaping upload id: got %q", code)
+	}
+
+	// Two interleaved uploads of the same mount; a file spans several puts.
+	const first, second = "11111111-aaaa", "22222222-bbbb"
+	if code := put(first, mountPutFile{Path: "assets/big.bin", ContentBase64: b64("hello ")}, mountPutFile{Path: "empty", ContentBase64: ""}); code != "" {
+		t.Fatalf("put: %s", code)
+	}
+	put(second, mountPutFile{Path: "assets/big.bin", ContentBase64: b64("other")})
+	put(first, mountPutFile{Path: "assets/big.bin", ContentBase64: b64("world"), Offset: 6}, mountPutFile{Path: "run.sh", ContentBase64: b64("echo")})
+	if code := put(first, mountPutFile{Path: "assets/big.bin", ContentBase64: b64("world"), Offset: 6}); code != "" {
+		t.Fatalf("repeating a piece must be harmless: %s", code)
+	}
+	if code := put(first, mountPutFile{Path: "assets/big.bin", ContentBase64: b64("gap"), Offset: 20}); code != "BAD_REQUEST" {
+		t.Fatalf("a piece past the end must be rejected: got %q", code)
+	}
+	if got := revision(); got != "" {
+		t.Fatalf("an uncommitted upload must not be held, got %q", got)
+	}
+	manifest := []mountManifestFile{{Path: "assets/big.bin", Size: 11}, {Path: "empty"}, {Path: "run.sh", Size: 4, Executable: true}}
+	if code := commit(first, "r1", manifest...); code != "" {
+		t.Fatalf("commit: %s", code)
+	}
+	if content, err := os.ReadFile(big); err != nil || string(content) != "hello world" {
+		t.Fatalf("split file: %q %v", content, err)
+	}
+	if info, err := os.Stat(filepath.Join(cfg.ModsDir, "demo", "run.sh")); err != nil || info.Mode().Perm() != mountExecMode {
+		t.Fatalf("executable mode: %v %v", info, err)
+	}
+	if got := revision(); got != "r1" {
+		t.Fatalf("revision: got %q", got)
+	}
+
+	// An upload that does not match its manifest leaves the held mount untouched.
+	if code := commit(second, "r2", manifest...); code != "BAD_REQUEST" {
+		t.Fatalf("mismatched manifest: got %q", code)
+	}
+	if code := commit(first, "r2", manifest...); code != "BAD_REQUEST" {
+		t.Fatalf("a committed upload cannot commit again: got %q", code)
+	}
+	if content, _ := os.ReadFile(big); string(content) != "hello world" || revision() != "r1" {
+		t.Fatalf("failed commits must keep the held mount, got %q", content)
+	}
+	d.handleMountsWrite(mutationRequest(t, "mounts.write", mountWriteParams{Path: "/mods/demo", Revision: "r3", Files: []mountFile{{Path: "../escape", ContentBase64: b64("x")}}}))
+	if entries, _ := os.ReadDir(filepath.Join(cfg.CacheDir, mountStagingDir)); len(entries) != 0 {
+		t.Fatalf("spent uploads must be removed, got %d", len(entries))
+	}
+}

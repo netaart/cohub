@@ -137,6 +137,7 @@ export const CURRENT_SANDBOX_FS_FEATURES: Required<SandboxFsFeatures> = {
 export type SandboxSpaceFsOptions = {
   call: SandboxFsCall;
   features: () => Promise<SandboxFsFeatures | null | undefined>;
+  streamUrls?: (path: string, version: string) => { url: string; downloadUrl: string; urlExpiresAt: number };
   pageLegacy?: (tree: SpaceFsTreeResponse, options: SpaceFsListOptions, truncated: boolean) => SpaceFsTreePage;
 };
 
@@ -221,18 +222,40 @@ export function createSandboxSpaceFs(options: SandboxSpaceFsOptions) {
 
   const tooLarge = () => new SpaceFsError(413, "file_too_large", "This file is larger than 10MB and cannot be opened in the web viewer.");
 
-  async function statFile(path: string) {
+  async function statFile(path: string): Promise<{ inlineBytes: number; file?: SpaceFsFileResponse }> {
     const stat = await call("fs.stat", { path });
     if (!stat.exists) throw new SpaceFsError(404, "path_not_found", "File or directory not found.");
-    if (stat.isDirectory) throw new SpaceFsError(400, "not_a_file", "The selected path is not a file.");
-    const size = typeof stat.size === "number" ? stat.size : 0;
+    if (stat.isDirectory || stat.isFile === false) throw new SpaceFsError(400, "not_a_file", "The selected path is not a file.");
+    const size = stat.size ?? 0;
+    const mimeType = mimeTypeForPath(path);
+    if (stat.readVersion && options.streamUrls && (size > MAX_FILE_BYTES || /^(audio|video)\//.test(mimeType ?? ""))) {
+      const text = isTextMime(mimeType);
+      const file: SpaceFsFileResponse = {
+        path,
+        name: baseName(path),
+        size,
+        mimeType,
+        mtimeMs: stat.mtimeMs ?? 0,
+        ctimeMs: stat.ctimeMs,
+        kind: text ? "text" : "binary",
+        encoding: text ? "utf-8" : "base64",
+        content: "",
+        delivery: "url",
+        readVersion: stat.readVersion,
+        ...options.streamUrls(path, stat.readVersion),
+      };
+      return { inlineBytes: 0, file };
+    }
     if (size > MAX_FILE_BYTES) throw tooLarge();
-    return size;
+    return { inlineBytes: size };
+  }
+
+  async function readBody(path: string, file?: SpaceFsFileResponse) {
+    return file ?? fileResponse(path, await call("fs.read", { path, binary: true }));
   }
 
   async function readFile(path: string) {
-    await statFile(path);
-    return fileResponse(path, await call("fs.read", { path, binary: true }));
+    return readBody(path, (await statFile(path)).file);
   }
 
   async function missingDirectories(targetDir: string) {
@@ -334,6 +357,21 @@ export function createSandboxSpaceFs(options: SandboxSpaceFsOptions) {
 
     read: (path: string) => run(() => readFile(path)),
 
+    stat: (path: string) => run(async (): Promise<SpaceFsEntry | null> => {
+      const safePath = assertSafeRelativePath(path);
+      const result = await call("fs.stat", { path: safePath });
+      if (!result.exists) return null;
+      const type = result.isDirectory ? "dir" : "file";
+      return {
+        name: safePath.slice(safePath.lastIndexOf("/") + 1),
+        path: safePath,
+        type,
+        size: result.size ?? 0,
+        mimeType: type === "file" ? mimeTypeForPath(safePath) : null,
+        mtimeMs: result.mtimeMs ?? 0,
+      };
+    }),
+
     readMany: (paths: string[]) => run(async (): Promise<SpaceFsReadFilesResponse> => {
       if (paths.length === 0) throw new SpaceFsError(400, "paths_required", "paths are required.");
       if (paths.length > MAX_BATCH_READ_FILES) {
@@ -354,27 +392,27 @@ export function createSandboxSpaceFs(options: SandboxSpaceFsOptions) {
       };
       const stats = await mapWithConcurrency(paths, MAX_BATCH_READ_CONCURRENCY, async (path) => {
         try {
-          return { ok: true as const, path, size: await statFile(path) };
+          return { ok: true as const, path, ...(await statFile(path)) };
         } catch (error) {
           return { ok: false as const, error: readError(path, error) };
         }
       });
-      const toRead: string[] = [];
+      const toRead: { path: string; file?: SpaceFsFileResponse }[] = [];
       let totalBytes = 0;
       for (const result of stats) {
         if (!result.ok) {
           errors.push(result.error);
           continue;
         }
-        if (totalBytes + result.size > MAX_BATCH_READ_TOTAL_BYTES) {
+        totalBytes += result.inlineBytes;
+        if (totalBytes > MAX_BATCH_READ_TOTAL_BYTES) {
           throw new SpaceFsError(413, "batch_too_large", "Total inline file size exceeds 20MB.");
         }
-        totalBytes += result.size;
-        toRead.push(result.path);
+        toRead.push(result);
       }
-      const reads = await mapWithConcurrency(toRead, MAX_BATCH_READ_CONCURRENCY, async (path) => {
+      const reads = await mapWithConcurrency(toRead, MAX_BATCH_READ_CONCURRENCY, async ({ path, file }) => {
         try {
-          return { ok: true as const, file: fileResponse(path, await call("fs.read", { path, binary: true })) };
+          return { ok: true as const, file: await readBody(path, file) };
         } catch (error) {
           return { ok: false as const, error: readError(path, error) };
         }

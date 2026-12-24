@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { sessionMessages, sessionTurns, sessionTurnSegments, spaceSessions } from "@cohub/db";
-import { findLatestCompactionIndex, harnessArchiveIndexSchema, isLocalHarness, LOCAL_HARNESSES, selectRuntimeContextMessages, type HarnessKind, type RuntimeContext, type RuntimeContextMessage } from "@cohub/protocol";
+import { findLatestCompactionIndex, harnessArchiveIndexSchema, isLocalHarness, LOCAL_HARNESSES, selectRuntimeContextMessages, SYSTEM_PROMPT_MESSAGE_KIND, type HarnessKind, type RuntimeContext, type RuntimeContextMessage } from "@cohub/protocol";
 import type { db } from "../db.js";
 
-type ContextInput = { spaceId: string; sessionId: string; beforeSequence?: number; throughTurnId?: string; harness?: HarnessKind; headOnly?: boolean; pendingTurnIds?: string[] };
+type ContextInput = { spaceId: string; sessionId: string; beforeSequence?: number; throughTurnId?: string; harness?: HarnessKind; headOnly?: boolean; pendingTurnIds?: string[];
+  resumingTurnId?: string };
 type ContextDatabase = Pick<typeof db, "select">;
 type ContextReaderDatabase = Pick<typeof db, "select" | "transaction">;
 type TurnRange = { sourceSessionId: string; fromSequence: number; toSequence: number | null };
@@ -73,12 +75,22 @@ async function loadTurnPage(database: ContextDatabase, sessionId: string, turns:
     .sort((left, right) => (turnSequence(left.turnId) - turnSequence(right.turnId)) || left.sequence - right.sequence);
   const present = new Set(rows.map((row) => row.turnId));
   const missing = turns.filter((turn) => !present.has(turn.id) && turn.status !== "cancelled").map((turn) => turn.id);
+  // A stopped batch retains its Turn records, but its unsent inputs are not fallback messages.
+  const owner = alias(sessionTurns, "batch_owner");
   const fallback = missing.length ? await database.select({
-    id: sessionTurns.id, sequence: sessionTurns.sequence, intent: sessionTurns.intent, userContent: sessionTurns.userContent,
+    id: sessionTurns.id, sequence: sessionTurns.sequence, intent: sessionTurns.intent, executionKind: sessionTurns.executionKind, userContent: sessionTurns.userContent,
     assistantContent: sessionTurns.assistantContent, provider: sessionTurns.provider, model: sessionTurns.model, createdAt: sessionTurns.createdAt,
     userMessageId: sql<unknown>`${sessionTurns.meta}->'userMessageId'`.mapWith(sessionTurns.meta),
     compaction: sql<unknown>`${sessionTurns.meta}->'compaction'`.mapWith(sessionTurns.meta),
-  }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, sessionId), inArray(sessionTurns.id, missing))).orderBy(asc(sessionTurns.sequence)) : [];
+    filename: sql<string | null>`${sessionTurns.meta}->>'filename'`,
+  }).from(sessionTurns).leftJoin(owner, and(
+    eq(owner.sessionId, sessionTurns.sessionId),
+    eq(owner.id, sql`case when ${sessionTurns.status} = 'merged' then (${sessionTurns.summary}->>'mergedIntoTurnId')::uuid end`),
+  )).where(and(
+    eq(sessionTurns.sessionId, sessionId), inArray(sessionTurns.id, missing),
+    sql`${sessionTurns.summary}->>'abortedBeforeDispatch' is distinct from 'true'`,
+    sql`${owner.summary}->>'abortedBeforeDispatch' is distinct from 'true'`,
+  )).orderBy(asc(sessionTurns.sequence)) : [];
   return { turns, rows, fallback };
 }
 
@@ -88,6 +100,10 @@ function appendTurnPage(messages: RuntimeContextMessage[], { turns, rows, fallba
   const turnSequence = (turnId: string) => sequenceOf.get(turnId) ?? 0;
   let fallbackIndex = 0;
   const appendFallback = (turn: typeof fallback[number]) => {
+    if (turn.executionKind === "system_prompt") {
+      messages.push({ id: `${turn.id}:system`, turnId: turn.id, role: "system", content: turn.userContent, meta: { messageKind: SYSTEM_PROMPT_MESSAGE_KIND, filename: turn.filename } });
+      return;
+    }
     if (turn.userContent.length) messages.push({ id: typeof turn.userMessageId === "string" ? turn.userMessageId : `${turn.id}:user`, turnId: turn.id, role: "user", content: turn.userContent });
     if (turn.assistantContent?.length) messages.push({ id: `${turn.id}:assistant`, turnId: turn.id, role: turn.intent === "compact" ? "system" : "assistant", content: turn.assistantContent, provider: turn.provider, model: turn.model, meta: { compaction: turn.compaction ?? undefined, createdAt: turn.createdAt?.toISOString() } });
   };
@@ -101,7 +117,7 @@ function appendTurnPage(messages: RuntimeContextMessage[], { turns, rows, fallba
       provider: message.provider, model: message.model, usage: message.usage, stopReason: message.stopReason, errorMessage: message.errorMessage,
       meta: { agentSessionEntryId: meta.agentSessionEntryId ?? null, messageKind: shellResult ? "shell_command_result" : meta.messageKind,
         compaction: meta.compaction, nativeApi: meta.nativeApi, generationTaskId: meta.generationTaskId, generationStatus: meta.generationStatus,
-        command: meta.command, llmContextText: meta.llmContextText, createdAt: message.createdAt?.toISOString(),
+        command: meta.command, llmContextText: meta.llmContextText, filename: meta.filename, createdAt: message.createdAt?.toISOString(),
       },
     });
   }
@@ -134,7 +150,7 @@ export function createRuntimeContextReader(database: ContextReaderDatabase) {
       return head ?? null;
     }));
     const lastTurn = heads.filter((head) => head !== null).at(-1) ?? null;
-    if (hasUnsettledTurn(heads.map((head) => head?.status))) throw new Error("Cannot resume before an earlier turn has settled");
+    if (hasUnsettledTurn(heads.map((head) => head?.id === input.resumingTurnId ? null : head?.status))) throw new Error("Cannot resume before an earlier turn has settled");
     const revision = createHash("sha256").update(JSON.stringify(ranges.map((range, index) => [range.sourceSessionId, range.fromSequence, range.toSequence, heads[index]?.id, heads[index]?.sequence, heads[index]?.updatedAt]))).digest("hex");
     const result: RuntimeContext = { complete: !input.headOnly, revision, throughTurnId: lastTurn?.id ?? null, messages: [], resolvedTurnIds: [], settledTurnIds: [] };
     if (input.pendingTurnIds?.length) {
@@ -161,7 +177,8 @@ export function createRuntimeContextReader(database: ContextReaderDatabase) {
     await database.transaction(async (tx) => {
       // Literal statuses keep the active partial index provable; covers history before the compaction start too.
       const unsettled = await Promise.all(ranges.map((range) => tx.select({ id: sessionTurns.id }).from(sessionTurns)
-        .where(and(predicate(range), sql`${sessionTurns.status} in ('running', 'abort_requested')`)).limit(1)));
+        .where(and(predicate(range), sql`${sessionTurns.status} in ('running', 'abort_requested')`,
+          input.resumingTurnId ? ne(sessionTurns.id, input.resumingTurnId) : undefined)).limit(1)));
       if (unsettled.some((rows) => rows.length)) throw new Error("Cannot resume before an earlier turn has settled");
       const start = await findCompactionStart(tx, ranges, predicate);
       for (const [rangeIndex, range] of ranges.entries()) {

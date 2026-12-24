@@ -41,6 +41,7 @@ export type Product = {
   description: string | null;
   status: string;
   visibility: string;
+  billing_channel?: "billing" | "store" | string;
   billing_type?: string;
   billing_period?: string | null;
   billing_interval_count?: number | null;
@@ -115,7 +116,7 @@ type BenefitCreateInput = {
 export interface CommerceSdk {
   admin: {
     businesses: {
-      create(input: { key: string; name: string; status: "active" }): Promise<unknown>;
+      create(input: { key: string; name: string; status?: "active" }): Promise<unknown>;
     };
     products: {
       list(input: PageInput): Promise<CommercePage<Product>>;
@@ -152,7 +153,7 @@ export interface CommerceSdk {
         created_at: string;
       }>;
       unbindBenefit(input: ProductRef & { benefit_key: string }): Promise<unknown>;
-      listBenefits(input: ProductRef): Promise<Array<{ benefit_key: string }>>;
+      listBenefits(input: ProductRef): Promise<Array<{ benefit_key: string; benefit: Benefit }>>;
       listProductsByBenefit(input: BenefitRef): Promise<Array<{ product: Pick<Product, "meta"> }>>;
       http: {
         request(input: {

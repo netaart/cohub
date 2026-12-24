@@ -5,7 +5,7 @@ export interface DiscordDeliveryPlan {
   mode: "send" | "upsert";
   primaryText: string;
   continuationChunks: string[];
-  files: string[];
+  attachments: GatewayMediaItem[];
   replyToExternalMessageId?: string;
   turnAnchorMessageId?: string | null;
   preferredEditExternalMessageId?: string | null;

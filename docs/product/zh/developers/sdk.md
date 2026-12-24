@@ -106,7 +106,7 @@ await demo.prompt({
 | --- | --- |
 | `spaces` | 列出、创建、读取 Space，`ensureHome()` |
 | `space(id)` | 单个 Space：文件、会话、Checkpoint、成员、Board、屏幕等 |
-| `channels` | 已接入的消息渠道 |
+| `connections` | 你接入的第三方账号与机器人及其动作（Space 的渠道在 `space(id).channels` 下） |
 | `user` | 当前登录用户：资料、会话、App、定时任务 |
 | `users` | 按 UUID 或用户名查其他用户 |
 | `billing` | 额度、配额、余额流水、商品目录、订阅 |

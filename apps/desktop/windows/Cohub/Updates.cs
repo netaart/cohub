@@ -18,6 +18,8 @@ internal sealed class Updates(string feed, Action ready, Action<string> log, Upd
     private FileStream? held;
 
     public bool Ready => downloaded is not null;
+    public bool Installed => manager.IsInstalled;
+    public string? ReadyVersion => downloaded?.TargetFullRelease.Version.ToString();
 
     public async Task RunAsync(CancellationToken stopping)
     {

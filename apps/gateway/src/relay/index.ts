@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { gatewayConfig } from "../config.js";
 import { redisCommandClient, REALTIME_OUTBOUND_CHANNEL } from "../redis.js";
-import { parseRuntimeRegistration, runtimeDisplaysKey, runtimeHandoffKey, runtimeRegistrationKey, runtimeWorkspaceKey } from "@cohub/protocol";
+import { parseRuntimeRegistration, runtimeDisplaysKey, runtimeHandoffKey, runtimeRegistrationKey, runtimeWorkspaceKey, sandboxWatcherEvent } from "@cohub/protocol";
 import { publishRuntimeChanged } from "./status.js";
 import { authorizeLocalSandbox, reportLocalSandboxStatus } from "../api-client.js";
 import { enqueueSpaceHookFromEvent } from "../space-hooks.js";
@@ -13,34 +13,9 @@ import { createSandboxRelay, CHANNEL_HINT_TTL_SECONDS, DATA_FORWARD_DIAL_TIMEOUT
 // provider-agnostic. In local mode these events arrive on the control channel
 // (not data sessions), so this is the sole publish path.
 async function publishRelayWatcherEvent(spaceId: string, frameType: string, payload: unknown) {
-  if (!payload || typeof payload !== "object") return;
-  const record = payload as Record<string, unknown>;
-  const seq = typeof record.seq === "number" ? record.seq : undefined;
-  const resync = record.resync === true;
-
-  let type: string;
-  let eventPayload: Record<string, unknown>;
-  if (frameType === "fs.changed") {
-    const changes = Array.isArray(record.changes) ? record.changes : [];
-    type = "space.fs.changed";
-    eventPayload = {
-      source: resync && changes.length === 0 ? "sandbox-watch-started" : "sandbox-watch",
-      seq,
-      resync,
-      changes,
-    };
-  } else if (frameType === "ports.changed") {
-    const ports = Array.isArray(record.ports) ? record.ports : [];
-    type = "space.ports.changed";
-    eventPayload = {
-      source: resync && ports.length === 0 ? "sandbox-port-watch-started" : "sandbox-port-watch",
-      seq,
-      resync,
-      ports,
-    };
-  } else {
-    return;
-  }
+  const event = sandboxWatcherEvent(frameType, payload);
+  if (!event) return;
+  const { type, payload: eventPayload } = event;
 
   // Publish realtime for UI and enqueue hooks concurrently.
   const id = randomUUID();
@@ -90,7 +65,7 @@ const sandboxRelay = createSandboxRelay({
   nodeId: gatewayConfig.nodeId,
   selfEndpoint: `${hostHeader(gatewayConfig.podIp)}:${gatewayConfig.port}`,
   peerEndpoint: (spaceId) => `ws://${hostHeader(gatewayConfig.podIp)}:${gatewayConfig.port}/internal/sandbox-relay/${spaceId}`,
-  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId }),
+  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId, purpose: "files" }),
   renewWorkspace: renewWorkspaceLease,
   releaseWorkspace: releaseWorkspaceLease,
   handingOff: async (spaceId, runtimeId) => await redisCommandClient.get(runtimeHandoffKey(spaceId)) === runtimeId,

@@ -1,4 +1,11 @@
 export type {
+  Gift,
+  GiftCatalog,
+  GiftCreateInput,
+  GiftPage,
+  GiftState,
+  GiftTier,
+  GiftUser,
   SpaceWalletSummary,
   SpaceWalletActivity,
   SpaceWalletActivityPage,
@@ -12,8 +19,8 @@ export type {
   ModelOffer,
   ModelQuotaOffer,
 } from "@cohub/protocol";
-import type { ModelOffer, WorkspaceUsage } from "@cohub/protocol";
-import type { UsageAttributionRanking, UsageAttributionSubject } from "@cohub/protocol/model-usage";
+import type { ChatSystemMessage, ModelOffer, PromptCacheControl, SystemPromptInput, WorkspaceUsage } from "@cohub/protocol";
+import type { UsageAttributionRanking, UsageAttributionSubject, UsageChargeModel, UsageChargePricing } from "@cohub/protocol/model-usage";
 export type {
   AppModelUsageStats,
   ModelCategory,
@@ -23,6 +30,8 @@ export type {
   UsageAttributionKind,
   UsageAttributionRanking,
   UsageAttributionSubject,
+  UsageChargeModel,
+  UsageChargePricing,
 } from "@cohub/protocol/model-usage";
 import type { AppRecord } from "./apis/apps.js";
 export type { SessionArchiveFilter, SessionStats, ExecutionStats, TurnMetrics, RequestMetric } from "@cohub/protocol/model";
@@ -50,16 +59,14 @@ import type {
   ModelStatusResponse,
 } from "@cohub/protocol/model/status";
 import type {
-  ChannelConfig,
-  ChannelHealth,
-} from "@cohub/protocol/gateway/types";
-import type {
   ContentBlock,
   Usage,
 } from "@cohub/protocol/core";
 import type {
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  EstimateGenerationRequest,
+  EstimateGenerationResponse,
   GenerationContentBlock,
   GenerationPolicy,
   GenerationResult,
@@ -69,11 +76,11 @@ import type {
   PublicGenerationDeclaration,
 } from "@cohub/protocol/generation";
 import type { MessageRecord, SessionTurnReplyMode } from "@cohub/protocol/model";
-import type { ApprovalMode, HarnessKind, ModelThinkingLevel, SearchTextRange, UsageCredential } from "@cohub/protocol";
+import type { ApprovalMode, HarnessKind, ModelThinkingLevel, SearchTextRange, SpaceChannelInput, UsageCredential } from "@cohub/protocol";
 import type { TaskRunBoard } from "@cohub/protocol/task";
 export type { TaskRunBoard } from "@cohub/protocol/task";
 
-export type { SearchTextRange } from "@cohub/protocol";
+export type { SearchTextRange, SpaceChannel, SpaceChannelInput } from "@cohub/protocol";
 
 export type {
   BoardAnimation,
@@ -113,6 +120,9 @@ export type {
   ChannelHealthReasonCode,
   ChannelRuntimeState,
   DiscordChannelConfig,
+  DiscordCommand,
+  DiscordCommandOption,
+  DiscordCommandOptionType,
   FeishuChannelConfig,
 } from "@cohub/protocol/gateway/types";
 
@@ -332,6 +342,7 @@ export type BillingCatalogProduct = {
   description: string | null;
   status: string;
   visibility: string;
+  billingChannel?: "billing" | "store";
   billingType: string;
   billingPeriod: string;
   billingIntervalCount: number;
@@ -490,9 +501,10 @@ export type BillingSubscriptionHistoryStatus = {
   productName: string;
   status: string;
   amountMinor: number;
-  amountUsd: number;
+  amountUsd: number | null;
+  currencyExponent?: number;
   paidAmountMinor: number;
-  paidAmountUsd: number;
+  paidAmountUsd: number | null;
   currency: string;
   billingPeriod: string;
   billingIntervalCount: number;
@@ -628,6 +640,9 @@ export type BillingBalanceActivity = {
   /** Usage paid entirely from a quota balance, in its raw units; `amountUsd` is then 0. */
   quota?: { tokenType: string; units: number } | null;
   attribution?: UsageAttributionSubject | null;
+  model?: UsageChargeModel | null;
+  pricing?: UsageChargePricing | null;
+  counterparty?: string | null;
 };
 
 export type BillingBalanceActivityFilter = "usage" | "grant" | "refund";
@@ -666,6 +681,8 @@ export type {
   SessionTurnSegmentRecord,
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  EstimateGenerationRequest,
+  EstimateGenerationResponse,
   GenerationContentBlock,
   GenerationPolicy,
   GenerationResult,
@@ -704,6 +721,10 @@ export type SpaceFsFileResponse = {
   content: string;
   delivery?: "inline" | "url";
   url?: string;
+  /** Opaque Runtime file version, independent of the stream URL's lifetime. */
+  readVersion?: string;
+  /** Expiration of a temporary file URL, in epoch milliseconds. */
+  urlExpiresAt?: number;
   /** Same bytes as `url`, served as an attachment under `name`. */
   downloadUrl?: string;
   media?: MediaFacts;
@@ -943,6 +964,7 @@ export type SpaceRecord = {
   name: string | null;
   slug: string | null;
   description: string | null;
+  suspendedAt?: string | null;
   baseCheckpointId?: string | null;
   headCheckpointId?: string | null;
   title: string | null;
@@ -1016,6 +1038,8 @@ export type CreateSpaceInput = {
   mods?: CreateSpaceModInput[];
   bootstrapSource?: SpaceBootstrapSource;
   config?: SpaceConfigInput;
+  /** Serve the new Space from a folder on a machine, in the same request that creates it. */
+  machine?: { name: string; root: string };
 };
 
 export type SpaceConfigResponse = {
@@ -1036,7 +1060,7 @@ export type SpaceConfigUpdateResponse = {
 
 export type SpaceCreateResponse = {
   space: SpaceRecord;
-  taskRunId: string;
+  taskRunId: string | null;
 };
 
 export type SpaceDefaultResponse = {
@@ -1064,6 +1088,7 @@ export type SessionMessagesPaginatedResponse = {
 
 export type SessionTurnsPaginatedResponse = {
   session: SessionRecord;
+  access?: SpaceAccess;
   turns: SessionTurnRecord[];
   hasMore: boolean;
   nextCursor: number | undefined;
@@ -1180,30 +1205,15 @@ export type SkillCatalogResponse = {
   skills: SkillCatalogEntry[];
 };
 
-export type Channel = {
-  id: string;
-  userUuid: string;
-  provider: string;
-  name: string;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  boundSpace: {
-    id: string;
-    title: string | null;
-    status: string;
-  } | null;
-  health?: ChannelHealth | null;
-};
-
 export type SpaceEnvInput = {
   name: string;
   value: string;
+  /** Hidden from the output of commands the Agent runs. Left out, an existing env keeps its kind and a new one is plain. */
+  secret?: boolean;
 };
 
-export type SpaceChannelBindingInput = {
-  channelId: string;
-  config?: ChannelConfig | null;
+export type SpaceChannelBindingInput = SpaceChannelInput & {
+  connectionId: string;
 };
 
 export type GlobalSearchType = "chat" | "space" | "label";
@@ -1239,6 +1249,9 @@ export type GlobalSearchResult = {
   recencyScore: number;
   typePriorityScore: number;
   membershipPriorityScore?: number;
+  /** Spaces only: the viewer's own Pinned / Archived labels. */
+  isPinned?: boolean;
+  isArchived?: boolean;
   labelRef?: string | null;
   labelName?: string | null;
   labelResourceType?: LabelResourceType | null;
@@ -1330,8 +1343,22 @@ export type UserSessionsResponse = {
 export type PromptAccessMode = "read_only" | "full_access";
 
 export type CreateSpacePromptInput = {
-  /** `note` records `content` without a reply and cannot be scheduled. */
-  mode?: "agent" | "create" | "note";
+  /**
+   * `note` records `content` without a reply and cannot be scheduled. `chat` runs the model on
+   * the cohub harness without tools, under the Session's System prompt instead of the agent prompt.
+   */
+  mode?: "agent" | "chat" | "create" | "note";
+  /**
+   * Chat only: set the Session's System prompt before this message. `{ path }` reads a Space text
+   * file once, `{ text, filename? }` takes it as given; omit to keep the current one.
+   */
+  systemPrompt?: SystemPromptInput;
+  /** Chat only. */
+  systemMessage?: ChatSystemMessage | null;
+  /** Chat only, this Turn only. */
+  temperature?: number | null;
+  maxTokens?: number | null;
+  cacheControl?: PromptCacheControl | null;
   /**
    * Deliver this Turn's final result back to the calling Turn's Chat: `note` records it,
    * `prompt` also runs that Chat's Agent. Needs an immediate prompt sent from a Cohub Turn.
@@ -1342,6 +1369,8 @@ export type CreateSpacePromptInput = {
     content: GenerationContentBlock[];
     parameters?: Record<string, unknown>;
     meta?: Record<string, unknown>;
+    /** Independent tasks under this one Turn, each billed on its own. Defaults to 1. */
+    count?: number;
   } | null;
   sessionId?: string | null;
   title?: string | null;
@@ -1377,7 +1406,12 @@ export type CreateSpacePromptInput = {
 };
 
 export type CreateSpacePromptResponse =
-  | (SessionTurnResponse & { mode: "immediate"; execution?: { kind: "direct_generation"; taskRunId: string } })
+  | (SessionTurnResponse & {
+      mode: "immediate";
+      execution?: { kind: "direct_generation"; taskRunId: string; taskRunIds?: string[] };
+      /** Chat only: the System prompt Turn written just before `turn`, or `null` when it was unchanged. */
+      systemPromptTurnId?: string | null;
+    })
   | {
       mode: "delay" | "at";
       taskRunId: string;
@@ -1390,15 +1424,21 @@ export type CreateSpacePromptResponse =
       nextRunAt: string;
       timezone: string;
       sessionId: string | null;
-    };
+    }
+  | import("@cohub/protocol").HeldPromptResponse;
 
 export type {
+  SystemPrompt,
+  SystemPromptInput,
+  ChatSystemMessage,
+  PromptCacheControl,
+  PromptCacheTtl,
+  SystemMessageClearAt,
   CompletionAssistantMessage,
   CompletionImageInput,
   CompletionMessage,
   CompletionMessageInput,
   CompletionMessageRole,
-  CompletionThinkingLevel,
   CompletionUsage,
   CreateSpaceCompletionInput,
   CreateSpaceDecisionInput,
@@ -2002,13 +2042,14 @@ export type SpaceOverview = {
 
 // ─── Referral types ───
 
-export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "capped";
+export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "ineligible" | "capped";
 
 export type ReferralReward = {
   inviterUsd: number;
   inviteeUsd: number;
   /** Days after claiming within which the invitee's first payment qualifies the referral. */
   paymentWindowDays: number;
+  minFirstPaymentUsd: number;
 };
 
 export type PublicReferral = {
@@ -2185,6 +2226,3 @@ export type ReferenceAggregateResponse = {
   groupBy: ReferenceAggregateGroupBy;
   groups: ReferenceAggregateGroup[];
 };
-
-/** @deprecated Use `PublicUserAppItem`. */
-export type PublicUserWorkItem = PublicUserAppItem;

@@ -1,4 +1,4 @@
-import type { SpaceHookableEvent } from "@cohub/protocol";
+import type { PromptHookField, PromptHookOnError, PromptHookRunStatus, PromptHookScope, SpaceHookableEvent } from "@cohub/protocol";
 
 export type SpaceHookPromptDefinition = {
   text: string;
@@ -45,6 +45,14 @@ export type SpaceHookDefinition = {
   sources?: string[];
   /** Session label ref filters for `session.turn.finalized`. */
   labels?: SpaceHookLabelFilter;
+  /** Connection ids or connector names for `connection.message` and `connection.event`. Omit = every connection the Space listens on. */
+  connections?: string[];
+  /** Chat ids for `connection.message` and `connection.event`. Omit = every chat. */
+  chats?: string[];
+  /** Case-insensitive text fragments for `connection.message`. Omit = every message. */
+  contains?: string[];
+  /** Event types for `connection.event`, such as `reaction.added`. Omit = every type. */
+  types?: string[];
   /** Optional shared secret for `webhook`; omit to accept any caller. */
   secret?: string;
   action: SpaceHookAction;
@@ -56,6 +64,8 @@ export type SpaceHookDefinition = {
   /** User-declared env for both run and prompt. Cannot override system COHUB_* keys. */
   env?: Record<string, string> | null;
   timeoutSecs?: number;
+  onError?: PromptHookOnError;
+  passEnv?: string[];
 };
 
 export type SpaceHookRunResult = {
@@ -72,6 +82,10 @@ export type SpaceHookRunResult = {
   turnId?: string | null;
   userMessageId?: string | null;
   taskRunId?: string | null;
+  outcome?: PromptHookRunStatus;
+  scope?: PromptHookScope;
+  changed?: PromptHookField[];
+  stdout?: string;
 };
 
 export type SpaceHookTaskResult = {
@@ -86,6 +100,8 @@ export type SpaceHookTaskResult = {
   cache?: "hit" | "miss";
   /** Present when the task exits before matching hooks. */
   skipped?: string;
+  blocked?: { path: string; reason: string } | null;
+  durationMs?: number;
 };
 
 /** Internal dispatch job result — never written to task_runs. */

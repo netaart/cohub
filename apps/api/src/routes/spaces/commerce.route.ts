@@ -34,6 +34,8 @@ import {
   CohubBalanceValidationError,
   collectManagedBalanceBenefitKeys,
   isCohubBalanceBenefitValid,
+  isCohubBalanceProductValid,
+  isGlobalBalanceBenefit,
   readCohubBalanceDescriptor,
   resolveBalanceProductCreateState,
   resolveCohubBalanceSpec,
@@ -119,6 +121,26 @@ async function syncProductBenefitMeta(input: {
   }
 }
 
+async function canActivateProduct(sdk: SpaceCommerceSdk, businessKey: string, product: Product) {
+  const balance = readCohubBalanceDescriptor(product);
+  const bindings = await sdk.admin.products.listBenefits({ business_key: businessKey, product_key: product.key });
+  if (!balance) {
+    const isBalanceKey = (key: string) => /_cb_\d+_[0-9a-f]{8}$/.test(key);
+    return product.meta?.[COHUB_BALANCE_META_KEY] == null &&
+      !metaBenefitKeys(product).some(isBalanceKey) &&
+      !bindings.some(({ benefit_key, benefit }) => isBalanceKey(benefit_key) || isGlobalBalanceBenefit(benefit));
+  }
+  const benefit = bindings.find((binding) => binding.benefit_key === balance.benefitKey)?.benefit;
+  return isCohubBalanceProductValid({
+    productKey: product.key,
+    productAmountMinor: Number(product.amount ?? 0),
+    productCurrency: product.currency,
+    balance,
+    benefit: benefit?.type === "credits" ? benefit : null,
+    boundBenefitKeys: bindings.map((binding) => binding.benefit_key),
+  });
+}
+
 async function compensateFailedBalanceProvision(input: {
   sdk: SpaceCommerceSdk;
   businessKey: string;
@@ -126,53 +148,62 @@ async function compensateFailedBalanceProvision(input: {
   benefitKey: string;
   benefitCreated: boolean;
 }) {
-  const compensations: Array<{ resource: string; run: () => Promise<unknown> }> = [];
-  if (input.benefitCreated) {
-    compensations.push({
-      resource: "benefit",
-      run: () => input.sdk.admin.benefits.update({
-        benefit_key: input.benefitKey,
-        patch: { business_key: input.businessKey, status: "archived" },
-      }),
+  const { sdk, businessKey, productKey, benefitKey } = input;
+  try {
+    const product = await sdk.admin.products.get({ business_key: businessKey, product_key: productKey });
+    if (product.status === "archived") return;
+    if (product.status === "active" && readCohubBalanceDescriptor(product) &&
+      await canActivateProduct(sdk, businessKey, product)) return;
+  } catch (error) {
+    logger.error("[space-commerce] could not verify Balance product before compensation", {
+      businessKey, productKey, benefitKey, error,
     });
+    return;
   }
-  compensations.push({
-    resource: "product",
-    run: () => input.sdk.admin.products.update({
-      product_key: input.productKey,
-      patch: { business_key: input.businessKey, status: "archived" },
-    }),
-  });
 
-  for (const compensation of compensations) {
+  async function compensate(resource: string, run: () => Promise<unknown>) {
     try {
-      await compensation.run();
+      await run();
     } catch (error) {
+      if (resource === "binding" && isBillingApiError(error) && error.status === 404) return;
       logger.error("[space-commerce] failed to compensate Balance provisioning", {
-        resource: compensation.resource,
-        businessKey: input.businessKey,
-        productKey: input.productKey,
-        benefitKey: input.benefitKey,
+        resource, businessKey, productKey, benefitKey,
         error,
       });
     }
   }
+
+  await compensate("binding", () => sdk.admin.products.unbindBenefit({
+    business_key: businessKey,
+    product_key: productKey,
+    benefit_key: benefitKey,
+  }));
+  await compensate("product", () => sdk.admin.products.update({
+    product_key: productKey,
+    patch: { business_key: businessKey, status: "archived" },
+  }));
+  if (input.benefitCreated) {
+    await compensate("benefit", () => sdk.admin.benefits.update({
+      benefit_key: benefitKey,
+      patch: { business_key: businessKey, status: "archived" },
+    }));
+  }
 }
 
-/** True when a Benefit is the platform-managed Balance of a product in this business. */
-async function isManagedBalanceBenefit(input: {
+async function getEditableBenefit(input: {
   sdk: SpaceCommerceSdk;
   businessKey: string;
   benefitKey: string;
-}): Promise<boolean> {
-  const bindings = await input.sdk.admin.products.listProductsByBenefit({
+}): Promise<Benefit | null> {
+  const ref = {
     business_key: input.businessKey,
     benefit_key: input.benefitKey,
-  });
-  return bindings.some((binding: { product: Pick<Product, "meta"> }) => {
-    const descriptor = readCohubBalanceDescriptor(binding.product);
-    return descriptor?.benefitKey === input.benefitKey;
-  });
+  };
+  const benefit = await input.sdk.admin.benefits.get(ref);
+  if (isGlobalBalanceBenefit(benefit)) return null;
+  const bindings = await input.sdk.admin.products.listProductsByBenefit(ref);
+  if (bindings.some(({ product }) => readCohubBalanceDescriptor(product)?.benefitKey === input.benefitKey)) return null;
+  return benefit;
 }
 
 type SerializedProductBenefitBinding = {
@@ -415,10 +446,6 @@ router.post("/:id/commerce/products", async (c) => {
   try {
     const mapping = await requireSpaceCommerceBusiness(spaceId);
     const sdk = await createSpaceCommerceSdk();
-    // Balance products are provisioned private-then-published: Billing rejects
-    // binding a Benefit to a draft product, so the product must already be
-    // active while we bind. Private visibility keeps it out of the public
-    // resolve and checkout paths until provisioning completes.
     const createState = resolveBalanceProductCreateState({
       hasBalance: Boolean(balanceSpec),
       requestedStatus: status,
@@ -468,6 +495,7 @@ router.post("/:id/commerce/products", async (c) => {
     if (balanceSpec) {
       const benefitKey = buildCohubBalanceBenefitKey(product.key, balanceSpec.amountUsd);
       let benefitCreated = false;
+      let finalPatchStarted = false;
       try {
         let balanceBenefit: Benefit;
         try {
@@ -500,6 +528,7 @@ router.post("/:id/commerce/products", async (c) => {
           benefit_key: benefitKey,
         });
         const boundKeys = [...metaBenefitKeys(product), benefitKey].sort();
+        finalPatchStarted = true;
         product = await sdk.admin.products.update({
           product_key: product.key,
           patch: {
@@ -515,6 +544,22 @@ router.post("/:id/commerce/products", async (c) => {
         });
         balanceDescriptor = readCohubBalanceDescriptor(product);
       } catch (error) {
+        const deterministicFinalPatchRejection =
+          isBillingApiError(error) &&
+          [400, 401, 403, 404, 409, 422].includes(error.status);
+        const indeterminateFinalPatch =
+          finalPatchStarted && !deterministicFinalPatchRejection;
+        if (indeterminateFinalPatch) {
+          logger.error("[space-commerce] Cohub Balance final activation outcome indeterminate; skipping destructive compensation", {
+            businessKey: mapping.billingBusinessKey,
+            productKey: product.key,
+            benefitKey,
+            benefitCreated,
+            billingStatus: isBillingApiError(error) ? error.status : undefined,
+            error,
+          });
+          throw error;
+        }
         logger.error("[space-commerce] Cohub Balance provisioning failed", {
           businessKey: mapping.billingBusinessKey,
           productKey: product.key,
@@ -566,6 +611,14 @@ router.patch("/:id/commerce/products/:productKey", async (c) => {
   try {
     const mapping = await requireSpaceCommerceBusiness(spaceId);
     const sdk = await createSpaceCommerceSdk();
+    if (patch.status === "active" || patch.status === undefined) {
+      const existing = await sdk.admin.products.get({ business_key: mapping.billingBusinessKey, product_key: productKey });
+      const checkBalance = patch.status === "active" ||
+        (existing.status === "active" && existing.meta?.[COHUB_BALANCE_META_KEY] != null);
+      if (checkBalance && !await canActivateProduct(sdk, mapping.billingBusinessKey, existing)) {
+        return c.json({ message: "Cohub Balance benefit is missing or invalid" }, 409);
+      }
+    }
     const product = await sdk.admin.products.update({
       product_key: productKey,
       patch: {
@@ -610,7 +663,7 @@ router.get("/:id/commerce/benefits", async (c) => {
     const managedBenefitKeys = collectManagedBalanceBenefitKeys(products);
     return c.json({
       benefits: result.items
-        .filter((item: Benefit) => !managedBenefitKeys.has(item.key))
+        .filter((item: Benefit) => !isGlobalBalanceBenefit(item) && !managedBenefitKeys.has(item.key))
         .map((item: Benefit) => serializeBenefit(item)),
       businessKey: mapping.billingBusinessKey,
     });
@@ -717,23 +770,16 @@ router.patch("/:id/commerce/benefits/:benefitKey", async (c) => {
   try {
     const mapping = await requireSpaceCommerceBusiness(spaceId);
     const sdk = await createSpaceCommerceSdk();
-    if (await isManagedBalanceBenefit({
+    const existing = await getEditableBenefit({
       sdk,
       businessKey: mapping.billingBusinessKey,
       benefitKey,
-    })) {
+    });
+    if (!existing) {
       return c.json({ message: "Cohub Balance benefits are platform-managed" }, 403);
     }
-    // Credits benefits have an immutable config (amount, token, scope).
-    // Only feature benefits accept metadata updates.
-    if (patch.config) {
-      const existing = await sdk.admin.benefits.get({
-        benefit_key: benefitKey,
-        business_key: mapping.billingBusinessKey,
-      });
-      if (existing.type !== "feature") {
-        return c.json({ message: "metadata can only be updated for feature benefits" }, 400);
-      }
+    if (patch.config && existing.type !== "feature") {
+      return c.json({ message: "metadata can only be updated for feature benefits" }, 400);
     }
     const benefit = await sdk.admin.benefits.update({
       benefit_key: benefitKey,
@@ -793,7 +839,7 @@ router.post("/:id/commerce/product-benefits", async (c) => {
   try {
     const mapping = await requireSpaceCommerceBusiness(spaceId);
     const sdk = await createSpaceCommerceSdk();
-    if (await isManagedBalanceBenefit({
+    if (!await getEditableBenefit({
       sdk,
       businessKey: mapping.billingBusinessKey,
       benefitKey,
@@ -835,7 +881,7 @@ router.delete("/:id/commerce/product-benefits", async (c) => {
   try {
     const mapping = await requireSpaceCommerceBusiness(spaceId);
     const sdk = await createSpaceCommerceSdk();
-    if (await isManagedBalanceBenefit({
+    if (!await getEditableBenefit({
       sdk,
       businessKey: mapping.billingBusinessKey,
       benefitKey,

@@ -16,6 +16,10 @@ export function formatUsageCost(n: number, locale?: Locale): string {
 	return formatCurrency(n, "USD", { locale });
 }
 
+/** Cost Cohub estimated but never charged, such as a Local Harness Turn's. */
+export const markEstimatedCost = (cost: string, estimated: boolean) =>
+	estimated && cost ? `≈${cost}` : cost;
+
 export function getUsageCostTotal(
 	usage: Usage | null | undefined,
 ): number | null {
@@ -67,11 +71,13 @@ export function formatUsageBreakdown(
 export function formatUsageDetail(
 	usage: Usage | null | undefined,
 	locale: Locale,
+	local = false,
 ): string {
 	if (!usage) return "";
 	const options = { locale };
 	const fresh = (usage.input ?? 0) + (usage.cacheWrite ?? 0);
 	const cost = getUsageCostTotal(usage);
+	const costText = cost == null ? "" : formatUsageCost(cost, locale);
 	return [
 		usage.cacheRead &&
 			`${m.stats_cached({}, options)} ${formatTokenCount(usage.cacheRead)}`,
@@ -80,8 +86,9 @@ export function formatUsageDetail(
 			`${m.stats_output({}, options)} ${formatTokenCount(usage.output)}`,
 		usage.totalTokens &&
 			`${m.stats_tokens({}, options)} ${formatTokenCount(usage.totalTokens)}`,
-		cost != null &&
-			`${m.stats_cost({}, options)} ${formatUsageCost(cost, locale)}`,
+		costText &&
+			`${m.stats_cost({}, options)} ${markEstimatedCost(costText, local)}`,
+		costText && local && m.stats_cost_local_estimate({}, options),
 	]
 		.filter(Boolean)
 		.join(" · ");

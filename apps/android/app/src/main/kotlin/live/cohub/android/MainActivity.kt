@@ -8,9 +8,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +74,7 @@ import live.cohub.android.host.IncomingShare
 import live.cohub.android.host.LastPage
 import live.cohub.android.host.LaunchFailure
 import live.cohub.android.host.LauncherShortcuts
+import live.cohub.android.host.NetworkChanges
 import live.cohub.android.host.PageDialog
 import live.cohub.android.host.PageDialogs
 import live.cohub.android.host.ScreenCaptureGrant
@@ -116,6 +114,7 @@ class MainActivity :
     private lateinit var customTabs: ActivityResultLauncher<Intent>
     private lateinit var authTab: ActivityResultLauncher<Intent>
     private lateinit var allFilesAccess: ActivityResultLauncher<Intent>
+    private lateinit var installAccess: ActivityResultLauncher<Intent>
     private lateinit var screenCapture: ActivityResultLauncher<Intent>
     private var pendingCapture: CompletableDeferred<ScreenCaptureGrant?>? = null
     private lateinit var hostPermissions: HostPermissions
@@ -145,7 +144,14 @@ class MainActivity :
     private var revealDue = false
     private var crashedBeforeReady = false
     private var retryPath = "/"
-    private var networkWatch: ConnectivityManager.NetworkCallback? = null
+    private val networkChanges by lazy {
+        NetworkChanges(this) { usable ->
+            runOnUiThread {
+                bridge.emit(HostProtocol.Events.NETWORK_CHANGED)
+                if (usable) retryOffline()
+            }
+        }
+    }
 
     private val revealTimeout = Runnable {
         revealDue = true
@@ -231,6 +237,7 @@ class MainActivity :
             display = app.display,
             workspaces = runtime?.takeIf { it.available }?.let { app.workspaces },
             pushToken = if (Push.configured) ({ Push.token(applicationContext) }) else null,
+            updates = app.updates,
         )
         fileChooser = FileChooser(this)
         mediaCapture = MediaCapture(this)
@@ -256,6 +263,9 @@ class MainActivity :
         allFilesAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             pendingResult?.complete(Unit)
         }
+        installAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            pendingResult?.complete(Unit)
+        }
         screenCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             pendingCapture?.complete(result.data?.takeIf { result.resultCode == RESULT_OK }?.let { ScreenCaptureGrant(result.resultCode, it) })
         }
@@ -274,6 +284,14 @@ class MainActivity :
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 app.display?.opens?.collect { bridge.emit(HostProtocol.Events.DISPLAY_OPEN, it.toJson()) }
+            }
+        }
+        app.updates?.let { updates ->
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    launch { updates.checkPeriodically() }
+                    updates.status.collect { bridge.emit(HostProtocol.Events.APP_UPDATE_CHANGED, it.toJson()) }
+                }
             }
         }
 
@@ -341,31 +359,11 @@ class MainActivity :
         stopWaiting()
         retryPath = path
         cover.show(LaunchCover.State.Failed(failure))
-        if (failure == LaunchFailure.OFFLINE) watchNetwork()
     }
 
     private fun stopWaiting() {
         cover.removeCallbacks(revealTimeout)
         cover.removeCallbacks(slowTimeout)
-        networkWatch?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
-        networkWatch = null
-    }
-
-    private fun watchNetwork() {
-        val connectivity = getSystemService(ConnectivityManager::class.java)
-        val failed = connectivity.activeNetwork
-        val watch = object : ConnectivityManager.NetworkCallback() {
-            private var validated: Boolean? = null
-
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val was = validated
-                val now = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                validated = now
-                if (now && (network != failed || was == false)) runOnUiThread { retryOffline() }
-            }
-        }
-        connectivity.registerDefaultNetworkCallback(watch)
-        networkWatch = watch
     }
 
     private fun retryOffline() {
@@ -415,6 +413,7 @@ class MainActivity :
         if (surfaceLost) start(startPath) else retryOffline()
         surface?.resume()
         app.display?.phone?.multiWindow = isInMultiWindowMode
+        networkChanges.start()
         bridge.emit(HostProtocol.Events.APP_FOREGROUND)
     }
 
@@ -432,6 +431,7 @@ class MainActivity :
     override fun onStop() {
         if (signIn.stage == SignInFlow.Stage.BROWSER) leftForBrowser = true
         surface?.pause()
+        networkChanges.stop()
         bridge.emit(HostProtocol.Events.APP_BACKGROUND)
         super.onStop()
     }
@@ -607,12 +607,44 @@ class MainActivity :
         val version = listOf(BuildConfig.VERSION_NAME, BuildConfig.COMMIT).filter { it.isNotEmpty() }.joinToString(" · ")
         val strings = strings
         val cli = if (runtime?.cli?.bundled == true) BuildConfig.CLI_VERSION else strings.getString(R.string.about_cli_unavailable)
-        AlertDialog.Builder(this)
+        val ready = app.updates?.status?.value?.ready
+        val about = strings.getString(R.string.about_message, version, web.orEmpty(), cli)
+        val builder = AlertDialog.Builder(this)
             .setTitle(strings.getString(R.string.about_title))
-            .setMessage(strings.getString(R.string.about_message, version, web.orEmpty(), cli))
-            .setPositiveButton(strings.getString(R.string.dialog_ok), null)
+            .setMessage(if (ready == null) about else about + "\n\n" + strings.getString(R.string.update_ready, ready))
             .setNeutralButton(strings.getString(R.string.about_source)) { _, _ -> openExternally(REPOSITORY.toUri()) }
-            .show()
+        if (ready == null) {
+            builder.setPositiveButton(strings.getString(R.string.dialog_ok), null)
+        } else {
+            builder.setNegativeButton(strings.getString(R.string.dialog_close), null)
+            builder.setPositiveButton(strings.getString(R.string.update_install)) { _, _ -> installUpdate() }
+        }
+        builder.show()
+    }
+
+    private fun installUpdate() {
+        lifecycleScope.launch {
+            val started = runCatching { applyUpdate() }.getOrElse {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Could not install the update", it)
+                false
+            }
+            if (!started) toast(R.string.update_failed)
+        }
+    }
+
+    override suspend fun applyUpdate(): Boolean = preparing.withLock {
+        val updates = app.updates ?: return@withLock false
+        if (updates.status.value.ready == null) return@withLock false
+        if (!packageManager.canRequestPackageInstalls()) {
+            try {
+                awaitResult(installAccess, Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
+            } catch (_: ActivityNotFoundException) {
+                return@withLock false
+            }
+            if (!packageManager.canRequestPackageInstalls()) return@withLock false
+        }
+        updates.install()
     }
 
     override fun performHaptic(kind: HostValues.Haptic): Boolean {

@@ -15,6 +15,7 @@ import {
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
 import { config, assertRequiredConfig } from "./config.js";
+import { publishPrewarmTargets } from "./sandbox-prewarm-targets.js";
 import { createTaskWorkerTelemetry } from "./task-worker-telemetry.js";
 import { getTaskHandler, getRegisteredTasks, markTaskRunFailed } from "./tasks/registry.js";
 import { markCreateSpaceJobFailed } from "./tasks/create-space-task.js";
@@ -70,6 +71,14 @@ const taskWorker = new Worker(COHUB_TASKS_QUEUE, processor, {
 });
 
 attachTaskWorkerEventLogger(taskWorker);
+
+if (config.platformSpaceId && process.env.KUBERNETES_SERVICE_HOST) {
+  const syncTargets = () => publishPrewarmTargets().catch((error) => {
+    logger.warn("[Worker] sandbox-prewarm-targets sync failed; retrying in 5 minutes", error);
+  });
+  void syncTargets();
+  setInterval(syncTargets, 5 * 60_000).unref();
+}
 
 taskWorker.on("failed", (job, error) => {
   if (!job) return;

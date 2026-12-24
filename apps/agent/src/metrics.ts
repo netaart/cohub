@@ -25,6 +25,16 @@ export async function persistRequestMetric(turnId: string | undefined, request: 
   }
 }
 
+export async function persistTurnRequests(turnId: string, requests: readonly RequestMetric[]) {
+  try {
+    const receipts = Object.fromEntries(requests.map((request) => [request.id, request]));
+    await updateTurnMetrics(turnId, sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || jsonb_build_object('metrics',
+      coalesce(${sessionTurns.meta}->'metrics', '{}'::jsonb) || jsonb_build_object('version', 1, 'requests', ${JSON.stringify(receipts)}::jsonb))`);
+  } catch (error) {
+    logger.warn("[Metrics] failed to persist harness requests", { turnId, count: requests.length, error });
+  }
+}
+
 export function createRequestMetric(provider: string, model: string): RequestMetric {
   return { id: randomUUID(), provider, model, startedAt: Date.now(), status: "running" };
 }

@@ -1,0 +1,26 @@
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 214">
+ <defs>
+  <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(18)"><circle r="1.8" cx="3" cy="3" fill="#090909"/></pattern>
+  <pattern id="hatch" width="5" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(-26)"><path stroke="#fff4db" stroke-width="2" d="M0 0H5"/></pattern>
+ </defs>
+ <circle cx="325" cy="109" r="96" fill="#ff4809"/>
+ <path fill="url(#dots)" d="M268 32a96 96 0 1 1-3 151l122-60-47 9 82-68-95 49 39-54-86 34Z"/>
+ <path fill="#ff4809" d="m1 179 250-70-54-5 123-25-39 62-161 41 38-21Zm59 17 182-43-101 35ZM135 87l112-22-23 12Z"/>
+ <path fill="#fff5dd" d="m15 143 184-42-47 18Zm131 57 149-44-80 31Zm236-52 147-65-119 41 75-38-104 31Z"/>
+ <path fill="#090909" stroke="#fff5dd" stroke-width="6" stroke-linejoin="round" d="m72 182 124-49-74-5 102-13-45-8 72-9L144 56l57 8-37-32 78 22-24-27 75 35-5-26 38 40 16 30 25-38 23-10-6-13 19 9 19-5 17 8 12 15 41 4-45 14-25-1-23 16-21 31-45 25-65-2-64 26 28-26-87 20 47-29Z"/>
+ <path fill="#fff5dd" d="m185 47 99 38-77-42 65 25 46 46-83-40 45 10Zm86 7 40 31 13 20Zm-99 81 106-22-63 20 79-17-44 19-31 1 15-5Zm69 34 52-23 28 3-42 4ZM361 103l22-31 28-10-32 19Zm33 0 24-21 26-2-28 8-23 19-35 34Z"/>
+ <path fill="url(#hatch)" d="m197 55 85 42-25 3Zm58 56-46 14 96-16Zm63 36 34-33 47-16-43 39Z"/>
+ <path fill="#ffcf31" d="m442 74 40 3-39 6-15-4Zm-56 6 36-17-10 15-15 3Z"/>
+ <path fill="#090909" d="m400 73 5-5 4 4-4 7Z"/>
+ <path fill="#fff5dd" d="m415 71 7-14 1 10 8 1-9 4-6 11 1-10-8 2Z"/>
+ <path fill="#ff4809" d="m355 104 42-13-19 14 13 1-35 9-34 35 8-30-52 14 42-29 22 7Z"/>
+ <path fill="#ffcf31" d="m302 150 26-28-9 21-16 18-9-2Zm24-5 19-22-3 12-11 10Z"/>
+ <g transform="rotate(-13 349 166)" stroke="#090909" stroke-width="4" stroke-linejoin="round">
+  <path fill="#fff4d6" d="M297 143h89v49h-89Z"/>
+  <path fill="#ffcf31" d="m297 192 44-36 45 36Z"/>
+  <path fill="#fff4d6" d="m297 143 43 33 46-33Z"/>
+  <path fill="#ff4809" d="m340 158 3 8 10 2-8 5 2 8-7-5-9 5 4-9-7-5 9-1Z" stroke-width="2"/>
+ </g>
+ <path fill="#ffcf31" d="m453 22 10 13 26-15-17 22 23 8-26 2-6 13-4-15-18-4 15-7Zm-322 57 7 8 14-3-10 10 1 12-8-8-13 4 8-12Zm280 61 7 9 18-7-11 14 9 9-16-1-8 11 1-15-13-5 12-3Z"/>
+ <path fill="#fff5dd" d="m242 17 4-12 4 11 14 1-13 5-5 9-3-10-10-2Zm238 102 10 1 4-6-1 8 7 4-9 1-5 12v-12Z"/>
+</svg>

@@ -29,6 +29,7 @@ internal sealed class ShellApp : Application, IDisposable
     private Updates? updates;
     private Task<CoreWebView2Environment>? environment;
     private GlobalShortcut? shortcut;
+    private Network? network;
     private ImageSource? badge;
 
     public ShellApp(ShellConfig config, SingleInstance instance, string? startArgument)
@@ -66,6 +67,7 @@ internal sealed class ShellApp : Application, IDisposable
         try { Registration.Register(Config); }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException) { Log($"Could not register {Config.UrlScheme}://: {error.Message}"); }
         StartService();
+        updates = new Updates(Config.FeedUrl, () => Dispatcher.BeginInvoke(() => UpdateReady()), Log);
         _ = new Toasts(path => Dispatcher.BeginInvoke(() => Open(path)));
         tray = new TrayIcon(TrayIconImage(), new TrayIcon.Actions(
             ShowCohub: ShowPrimary,
@@ -79,12 +81,12 @@ internal sealed class ShellApp : Application, IDisposable
             RestartToUpdate: () => updates?.RestartNow(),
             Quit: Quit));
         instance.Listen(Config.InstanceName, argument => Dispatcher.BeginInvoke(() => Handle(argument)));
+        network = new Network(() => Dispatcher.BeginInvoke(NetworkChanged));
         shortcut = new GlobalShortcut(ShowPrimary);
         shortcut.Set(State.GlobalShortcut);
         Restore();
         if (PathOf(startArgument) is { } path) Open(path);
         UpdateJumpList();
-        updates = new Updates(Config.FeedUrl, () => Dispatcher.BeginInvoke(() => tray?.UpdateReady()), Log);
         _ = updates.RunAsync(stopping.Token);
     }
 
@@ -102,6 +104,7 @@ internal sealed class ShellApp : Application, IDisposable
         service?.Dispose();
         tray?.Dispose();
         shortcut?.Dispose();
+        network?.Dispose();
     }
 
     private void Restore()
@@ -358,6 +361,17 @@ internal sealed class ShellApp : Application, IDisposable
                 return Ok();
             },
         };
+        if (updates is { Installed: true } installed)
+        {
+            capabilities.Add(HostProtocol.Capabilities.AppUpdate);
+            handlers[HostProtocol.Methods.AppUpdateStatus] = _ => Task.FromResult<JsonNode?>(UpdateStatus());
+            handlers[HostProtocol.Methods.AppUpdateApply] = _ =>
+            {
+                if (!installed.Ready) return Task.FromResult<JsonNode?>(false);
+                Dispatcher.BeginInvoke(() => installed.RestartNow());
+                return Ok();
+            };
+        }
         if (service is { } host)
         {
             capabilities.Add(HostProtocol.Capabilities.RuntimePicker);
@@ -391,6 +405,30 @@ internal sealed class ShellApp : Application, IDisposable
             Log);
         WorkspaceFiles = new WorkspaceFiles(service);
         service.Start();
+        _ = SetUpCommandLineAsync(service);
+    }
+
+    private async Task SetUpCommandLineAsync(HostService host)
+    {
+        if (Config.IsDevelopment || State.CommandLineOffered) return;
+        if (CommandLineSetup.ShouldInstall(await CliAbout.FetchAsync(host, CommandLineSetup.ProbeTimeout)) is not { } install) return;
+        try
+        {
+            State.CommandLineOffered = true;
+            State.Save();
+            if (!install || !File.Exists(Path.Combine(Config.CommandLineTool, "cohub.cmd"))) return;
+            var added = await Task.Run(() =>
+            {
+                if (Registration.IsOnPath(Config.CommandLineTool)) return false;
+                Registration.SetOnPath(Config.CommandLineTool, true);
+                return true;
+            });
+            if (added) Log($"Added {Config.CommandLineTool} to the user PATH");
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            Log($"Could not add cohub to the user PATH: {error.Message}");
+        }
     }
 
     private void ServiceEvent(string name, JsonNode? payload)
@@ -414,6 +452,11 @@ internal sealed class ShellApp : Application, IDisposable
                 break;
         }
         foreach (var tab in AllTabs) tab.Emit(name, payload);
+    }
+
+    private void NetworkChanged()
+    {
+        foreach (var tab in AllTabs) tab.NetworkChanged();
     }
 
     private IEnumerable<ShellTab> AllTabs => windows.SelectMany(window => window.Tabs).ToList();
@@ -507,6 +550,15 @@ internal sealed class ShellApp : Application, IDisposable
 
     private AboutWindow? about;
 
+    private JsonObject UpdateStatus() => new() { ["current"] = CliAbout.AppVersion(typeof(ShellApp).Assembly).Version, ["ready"] = updates?.ReadyVersion };
+
+    private void UpdateReady()
+    {
+        tray?.UpdateReady();
+        about?.ShowUpdate(updates?.ReadyVersion, () => updates?.RestartNow());
+        foreach (var tab in AllTabs) tab.Emit(HostProtocol.Events.AppUpdateChanged, UpdateStatus());
+    }
+
     private async void ShowAbout(string? web)
     {
         if (about is not null)
@@ -516,6 +568,7 @@ internal sealed class ShellApp : Application, IDisposable
         }
         var (version, commit) = CliAbout.AppVersion(typeof(ShellApp).Assembly);
         var window = about = new AboutWindow(EdgeColor(null), WindowIcon, commit is null ? $"Cohub {version}" : $"Cohub {version} ({commit})", web);
+        window.ShowUpdate(updates?.ReadyVersion, () => updates?.RestartNow());
         window.Closed += (_, _) => about = null;
         window.Owner = windows.FirstOrDefault(item => item.IsVisible);
         window.WindowStartupLocation = window.Owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;

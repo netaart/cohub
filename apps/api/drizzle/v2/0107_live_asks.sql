@@ -1,0 +1,2 @@
+DROP INDEX "v2"."v2_uidx_session_asks_turn_call";--> statement-breakpoint
+CREATE UNIQUE INDEX "v2_uidx_session_asks_turn_call" ON "v2"."session_asks" USING btree ("turn_id","tool_call_id") WHERE "v2"."session_asks"."continuation" in ('suspend', 'live');

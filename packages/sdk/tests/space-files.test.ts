@@ -101,15 +101,12 @@ test("space files resolve preview and playback URLs with distinct delivery rules
 });
 
 test("space file URL resolution respects a zero preparation timeout", async () => {
+  const video = { path: "video.mp4", name: "video.mp4", size: 100, mimeType: "video/mp4", mtimeMs: 1 };
+  let reads = 0;
   const fetch: Fetch = async () =>
-    jsonResponse({
-      path: "video.mp4",
-      name: "video.mp4",
-      size: 100,
-      mimeType: "video/mp4",
-      mtimeMs: 1,
-      retryAfterMs: 2_000,
-    });
+    jsonResponse(reads++ === 0
+      ? { ...video, retryAfterMs: 2_000 }
+      : { ...video, kind: "binary", encoding: "base64", content: "", delivery: "url", url: "https://cdn.example/video.mp4" });
   const files = new CohubHttpClient({ baseUrl: "https://api.example.test", fetch })
     .space("space-1")
     .files;

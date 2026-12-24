@@ -7,11 +7,13 @@ import type {
 	PublicAppVersionSummary,
 } from "@neta-art/cohub";
 import { onMount, untrack } from "svelte";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import { buildAppPageMeta } from "#lib/app-page-meta.ts";
 import {
 	reportAppPromotionReady,
 	startAppPromotion,
 } from "#lib/app-promotion.ts";
+import AccessStateView from "#lib/components/AccessStateView.svelte";
 import AppPageHead from "#lib/components/app/AppPageHead.svelte";
 import AppSurface from "#lib/components/app/AppSurface.svelte";
 import AppVersionBar from "#lib/components/app/AppVersionBar.svelte";
@@ -28,6 +30,7 @@ import {
 	offerAppOpen,
 	openAppFromPage,
 } from "#lib/features/app/cohub-host.ts";
+import { publicSlugRedirectLocation } from "#lib/public-slug-redirect.ts";
 import { sdk } from "#lib/sdk.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
@@ -79,6 +82,7 @@ let selectedVersion = $state<number | null>(
 
 let clientDetail = $state<AppDetailResponse | null>(null);
 let clientError = $state("");
+let suspended = $state(false);
 let clientLoading = $state(false);
 /** Client-side version override, set when the switcher changes the URL. */
 let versionDetail = $state<AppDetailResponse | null>(null);
@@ -346,6 +350,7 @@ $effect(() => {
 // Initial detail for the auth-gated client shell. The version switcher handles
 // later changes through the override effect below, so this runs once per load.
 $effect(() => {
+	suspended = false;
 	if (props.data.mode !== "client") {
 		clientDetail = null;
 		clientError = "";
@@ -367,14 +372,22 @@ $effect(() => {
 			version: version ?? undefined,
 		})
 		.then((detail) => {
-			if (!cancelled) {
-				clientDetail = detail;
-				clientLoading = false;
+			if (cancelled) return;
+			const location = publicSlugRedirectLocation(detail.redirectTo, page.url);
+			if (location) {
+				void goto(location, { replaceState: true });
+				return;
 			}
+			clientDetail = detail;
+			clientLoading = false;
 		})
 		.catch((err: unknown) => {
 			if (cancelled) return;
 			clientLoading = false;
+			if (spaceSuspension(err)) {
+				suspended = true;
+				return;
+			}
 			const status =
 				err && typeof err === "object" && "status" in err
 					? Number((err as { status?: unknown }).status)
@@ -458,7 +471,9 @@ function handleSelectVersion(version: number | null) {
 	/>
 {/snippet}
 
-{#if ready && surfaceReady}
+{#if suspended}
+	<main class="flex min-h-dvh"><AccessStateView state={{ kind: "suspended" }} /></main>
+{:else if ready && surfaceReady}
 	<AppSurface
 		app={ready.app}
 		space={ready.space}

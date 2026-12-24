@@ -13,7 +13,7 @@ A Space can have at most **one active Local Runtime connection** at a time. Coll
 | Aspect | Local Runtime | Cloud Sandbox |
 | --- | --- | --- |
 | Workspace files | Your local folder on disk (bridged by `sandboxd`) | Persistent cloud `/workspace` volume |
-| Execution user | Your local OS user (non-elevated terminal required on Windows) | Isolated cloud container user |
+| Execution user | Your local OS user, with its privileges | Isolated cloud container user |
 | Available Harnesses | Built-in `cohub` Harness plus locally installed Harnesses (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) | Built-in `cohub` Harness |
 | `.cohub/sandbox.json` (image, compute spec) | Ignored | Applied on create/resume/restart |
 | `.cohub/setup.sh` startup scripts | **Never runs automatically** (including user and Mod scripts) | Runs on each new Sandbox process |
@@ -23,8 +23,8 @@ A Space can have at most **one active Local Runtime connection** at a time. Coll
 
 Requirements on a computer:
 
-- Node.js 24 or newer and an authenticated CLI session (`cohub auth login`).
-- On Windows: Git for Windows (or `COHUB_BASH` pointing to `bash.exe`) and a **non-elevated** terminal. Because Space collaborators execute as your OS user, administrator terminals are refused.
+- Node.js 22.21+ (22.x) or 24+ and an authenticated CLI session (`cohub auth login`).
+- On Windows: Git for Windows (or `COHUB_BASH` pointing to `bash.exe`). Space collaborators execute as your OS user, so an elevated Runtime gives them administrator rights.
 
 Start a Local Runtime from the directory you want to connect (or pass `[dir]` explicitly):
 
@@ -107,7 +107,7 @@ cohub prompt "Refactor parser" --harness codex --service-tier priority
 | `full_access` | Full access | `danger-full-access`, `never` | `--permission-mode bypassPermissions` (refused by Claude Code as root) |
 | `read_only` | Read only | `read-only`, `on-request` | `plan` mode restricted to Read, Glob, and Grep with no MCP servers |
 
-- When Codex or Claude Code requests permission during a Cohub Turn, the web composer displays an approval card (**Allow**, **Allow for this chat**, or **Decline**). Answering requires `session.prompt.fullaccess`. Unanswered cards expire and decline after 30 minutes, and Cohub never auto-grants escalations.
+- When Codex or Claude Code requests permission during a Cohub Turn, the web composer displays an approval card (**Allow**, **Allow for this chat**, or **Decline**). Answering requires `session.prompt.fullaccess`. Unanswered cards expire and decline after 30 minutes, and Cohub never auto-grants escalations. From a terminal, `cohub spaces sessions approvals ls <sessionId>` lists open requests and `cohub spaces sessions approvals decide <sessionId> <approvalId> accept|accept_for_session|decline` answers one.
 - **Fast tier (`--service-tier priority`):** for Codex models whose catalog declares the `priority` service tier, the composer shows a **Fast** toggle next to the thinking level. It applies only to that Turn and does not alter later Turns or local terminal defaults.
 
 ### Harness commands and usage limits
@@ -179,7 +179,7 @@ On the same machine whose Local Runtime serves a Space, file operations (`cohub 
 
 ### Desktop app (macOS, Windows, Linux)
 
-The Cohub desktop apps bundle the CLI and connect folders as standard `cohub runtime up -d` instances sharing the same login session file:
+The Cohub desktop apps ([download](/download)) bundle the CLI and connect folders as standard `cohub runtime up -d` instances sharing the same login session file:
 
 - Folders connected in the desktop app appear in `cohub runtime status`, `logs`, and `down` from any terminal, and terminal-started Runtimes appear in the desktop app.
 - Connected folders reconnect automatically when the desktop app restarts unless stopped with `cohub runtime down`. Quitting the desktop app leaves running Runtimes alive; signing out stops all of that account's Runtimes while keeping folder bindings for the next sign-in.
@@ -203,7 +203,7 @@ The Android app serves phone folders using the same Runtime relay and `sandboxd`
 - **Read-only prompt rejected on `pi` or `cursor`:** `pi` and `cursor` cannot enforce read-only execution and reject read-only prompts. Use `cohub`, `codex`, `claude`, `workbuddy`, or `antigravity` for read-only runs.
 - **`status` or `logs` failed with no target Space:** `cohub runtime status` and `cohub runtime logs` rely on the current directory binding or `-s <space>` and never silently fall back to your Home Space.
 - **Root directory moved or replaced:** moving or replacing the bound folder puts file monitoring into a degraded state; restart the Local Runtime on the new path.
-- **Windows startup refused or Codex sync read-only:** run `cohub runtime up` from a non-elevated terminal with Git for Windows (or `COHUB_BASH`). On Windows, terminal Codex chats sync read-only because Node cannot reach Codex's AF_UNIX socket.
+- **Windows startup refused or Codex sync read-only:** install Git for Windows (or set `COHUB_BASH`). On Windows, terminal Codex chats sync read-only because Node cannot reach Codex's AF_UNIX socket.
 
 ## Next steps
 

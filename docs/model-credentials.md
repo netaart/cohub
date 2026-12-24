@@ -26,6 +26,8 @@ Users can also connect a subscription as a [BYOK provider](byok.md). Its OAuth c
 
 Every resolved model carries a runtime-only `credential`: `platform` when it calls through platform configuration (the platform catalog, a parameter-only override, a platform task model), `user` for a user-owned provider. Local Harness Turns are always `user`. Only `platform` calls spend Cohub credits; `user` calls are neither charged nor gated on the Cohub balance, whether a chat Turn, scheduled prompt, compaction, image-to-text call or raw completion. A prompt without a model keeps the Session's current one (its latest Cohub agent Turn's, skipping compaction), so the gate checks that model, or the default when the user can no longer run it. Generation and decision calls always run on platform credentials.
 
+A Local Harness Turn's cost is an estimate that is never charged: the server prices its token counts at the platform catalog's rate for the same model ID (`claude-opus-5-5`, `gpt-6.2-sol`), on messages and request receipts alike. What the harness reports is never kept, and a model without a platform price records tokens only. Web shows these amounts as `≈$…`, explained as estimated and not charged.
+
 Messages record it in `meta.credential` and, for user connections, `meta.host`: the base URL's hostname, never its port or path. Hourly usage keeps `harness`, `credential`, the provider as its source names it, and `host`, so owners see where their usage went. Public views (Trending, and Space activity for viewers without `member.view`) mask a `user` provider and host: a name longer than seven characters keeps its first and last two (`gateway.example.com` becomes `ga***om`), a shorter one only its first (`openai` becomes `o***`). Messages written before credentials were recorded count as `platform`.
 
 ## Model parameter overrides
@@ -51,6 +53,8 @@ This keeps the platform model's API, destination, key, headers, and remaining pa
 A non-positive or non-integer value fails schema validation: an invalid user file fails clearly, while an invalid mod file is ignored with a warning.
 
 Inspect the configured value and its source with `cohub -s <space> models ls` or `GET /api/models?spaceId=<spaceId>`. Each model reports `contextWindow`, `contextWindowSource` (`platform`, `mod`, `user`, or `default`), and `contextWindowSourceRef` (for example the mod mount slug). A prompt value belongs to its session, so it shows on each Turn's meta instead: `contextWindow` with `contextWindowSource: "prompt"`.
+
+`GET /api/models` also answers without a token, with the platform catalog only: no user file, no BYOK providers, no hidden models. For every caller it returns an allowlist of model fields (`toPublicModelCatalogEntry`; `toPublicGenerationDeclaration` does the same for generation declarations), so connection declarations and unknown extensions never leave the server. A new model field that clients need must be added there.
 
 Allowed fields are `id`, `name`, `reasoning`, `defaultThinkingLevel`, `thinkingLevelMap`, `hidden`, `input`, `contextWindow`, and `maxTokens`. `thinkingLevelMap` merges its supplied entries; arrays such as `input` replace the previous array. Explicit `false` and thinking-level `null` values are preserved. An empty `models` list leaves the catalog intact.
 

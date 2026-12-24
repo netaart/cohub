@@ -3,6 +3,7 @@ import type { ContentBlock } from "../core/content.js";
 import type { Usage } from "../core/usage.js";
 import type { HarnessKind } from "../runtime/harnesses.js";
 import type { SessionInitiator } from "../session-attribution.js";
+import type { SessionAwaitingInput } from "../ask.js";
 
 export type SessionForkRecord = {
   id: string;
@@ -141,7 +142,7 @@ export type SessionUserProfile = {
 export type SessionActiveTurn = {
   id: string;
   sequence: number;
-  status: "queued" | "running" | "abort_requested";
+  status: "queued" | "running" | "abort_requested" | "suspended";
   provider: string | null;
   model: string | null;
   startedAt: string | null;
@@ -157,19 +158,17 @@ export type SessionTurnIssue = {
   errorMessage: string | null;
 };
 
-export type SessionPendingApproval = {
-  turnId: string;
-  requestedAt: string;
-  expiresAt: string;
-};
+export type { SessionAwaitingInput };
 
-export const sessionAwaitsApproval = (
-  session: Pick<SessionRecord, "activeTurn" | "pendingApproval">,
+export const sessionAwaitingInput = (
+  session: Pick<SessionRecord, "activeTurn" | "awaitingInput">,
   now = Date.now(),
-): boolean => {
-  const pending = session.pendingApproval;
+): "approval" | "ask" | null => {
+  const approval = session.awaitingInput?.approval;
   const turn = session.activeTurn;
-  return Boolean(pending && turn && turn.id === pending.turnId && turn.status !== "queued" && Date.parse(pending.expiresAt) > now);
+  if (approval && turn && turn.id === approval.turnId && turn.status !== "queued" && Date.parse(approval.expiresAt) > now) return "approval";
+  const asks = session.awaitingInput?.asks;
+  return asks && asks.count > 0 && (asks.expiresAt === null || Date.parse(asks.expiresAt) > now) ? "ask" : null;
 };
 
 export const SESSION_ARCHIVED_LABEL_SYSTEM_KEY = "session:archived";
@@ -186,12 +185,13 @@ export type SessionRecord = {
   title: string | null;
   source: string | null;
   initiator?: SessionInitiator;
+  originInitiator?: SessionInitiator;
   status: string | null;
   activeTurn?: SessionActiveTurn | null;
   activeTurnSequence?: number;
   lastTurnIssue?: SessionTurnIssue | null;
-  pendingApproval?: SessionPendingApproval | null;
-  pendingApprovalReadAt?: string;
+  awaitingInput?: SessionAwaitingInput | null;
+  awaitingInputReadAt?: string;
   externalSessionId: string | null;
   meta: Record<string, unknown> | null;
   latestMessageText: string | null;

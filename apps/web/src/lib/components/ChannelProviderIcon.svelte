@@ -1,9 +1,12 @@
 <script lang="ts">
 import {
+	Hash,
 	MessageCircle,
 	MessageSquare,
 	MonitorPlay,
+	Send,
 	Webhook,
+	Zap,
 } from "lucide-svelte";
 
 type Size = "xxs" | "xs";
@@ -28,6 +31,15 @@ const toneClass = $derived.by(() => {
 	if (normalized === "feishu") {
 		return "bg-provider-feishu-bg text-provider-feishu border-provider-feishu-border";
 	}
+	if (normalized === "dingtalk") {
+		return "bg-provider-dingtalk-bg text-provider-dingtalk border-provider-dingtalk-border";
+	}
+	if (normalized === "slack") {
+		return "bg-provider-slack-bg text-provider-slack border-provider-slack-border";
+	}
+	if (normalized === "telegram") {
+		return "bg-provider-telegram-bg text-provider-telegram border-provider-telegram-border";
+	}
 	if (normalized === "wechat") {
 		return "bg-provider-wechat-bg text-provider-wechat border-provider-wechat-border";
 	}
@@ -42,6 +54,12 @@ const toneClass = $derived.by(() => {
 >
 	{#if normalized === "discord"}
 		<MessageSquare class={iconClass} />
+	{:else if normalized === "dingtalk"}
+		<Zap class={iconClass} />
+	{:else if normalized === "slack"}
+		<Hash class={iconClass} />
+	{:else if normalized === "telegram"}
+		<Send class={iconClass} />
 	{:else if normalized === "wechat" || normalized === "qq"}
 		<MessageCircle class={iconClass} />
 	{:else if normalized === "web"}

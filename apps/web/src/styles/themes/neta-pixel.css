@@ -160,6 +160,9 @@
 		var(--provider-wechat) 42%,
 		transparent
 	);
+	--provider-telegram: oklch(52% 0.14 235);
+	--provider-dingtalk: oklch(52% 0.14 260);
+	--provider-slack: oklch(52% 0.14 330);
 
 	--shadow-subtle: rgb(22 23 24 / 0.06);
 	--shadow-medium: rgb(22 23 24 / 0.12);
@@ -418,7 +421,9 @@
 
 		&:active:not(:disabled) {
 			--pixel-key-depth-size: 2px;
-			transform: translateY(2px);
+			@media (prefers-reduced-motion: no-preference) {
+				transform: translateY(2px);
+			}
 		}
 
 		&:disabled {
@@ -532,7 +537,7 @@
 		}
 
 		@media (prefers-reduced-motion: no-preference) {
-			transition: translate 340ms var(--ease-out);
+			transition: translate var(--motion-standard) var(--ease-out);
 		}
 	}
 
@@ -559,7 +564,7 @@
 		scale: none;
 		transition: transform 80ms steps(1);
 
-		@media (hover: hover) {
+		@media (hover: hover) and (prefers-reduced-motion: no-preference) {
 			&:hover {
 				transform: translateY(-2px);
 			}
@@ -672,7 +677,9 @@
 		@media (prefers-reduced-motion: no-preference) {
 			& .toggle-thumb::before,
 			& .toggle-thumb::after {
-				transition: all 0s 120ms;
+				transition-property: top, left, width, height, background-color, transform;
+				transition-duration: 0s;
+				transition-delay: var(--motion-fast);
 			}
 		}
 	}
@@ -708,15 +715,15 @@
 		}
 	}
 
-	& [role="switch"]:active:not(:disabled) .toggle-thumb {
-		width: 24px;
-	}
-
-	& [role="switch"][aria-checked="true"]:active:not(:disabled) .toggle-thumb {
-		transform: translateX(16px);
-	}
-
 	@media (prefers-reduced-motion: no-preference) {
+		& [role="switch"]:active:not(:disabled, :focus-visible) .toggle-thumb {
+			width: 24px;
+		}
+
+		& [role="switch"][aria-checked="true"]:active:not(:disabled, :focus-visible) .toggle-thumb {
+			transform: translateX(16px);
+		}
+
 		& [role="switch"][aria-checked="true"]:not(:disabled) .toggle-thumb::before,
 		& [role="switch"][aria-checked="true"]:not(:disabled) .toggle-thumb::after {
 			animation: toggle-blink 4s steps(1) 600ms infinite;

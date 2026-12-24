@@ -4,7 +4,6 @@ import {
 	CreditCard,
 	Gift,
 	KeyRound,
-	Network,
 	NotebookPen,
 	Settings,
 } from "lucide-svelte";
@@ -19,7 +18,6 @@ export const SETTINGS_SECTION_ICONS = {
 	referrals: Gift,
 	billing: CreditCard,
 	rules: NotebookPen,
-	channels: Network,
 	byok: KeyRound,
 } as const satisfies Record<SettingsSection, typeof Settings>;
 
@@ -38,8 +36,6 @@ export function settingsSectionLabel(section: SettingsSection, locale: Locale) {
 			return m.nav_billing({}, options);
 		case "rules":
 			return m.nav_user_rules({}, options);
-		case "channels":
-			return m.nav_channels({}, options);
 		case "byok":
 			return m.nav_byok({}, options);
 	}
@@ -60,8 +56,6 @@ export function settingsSectionTitle(section: SettingsSection, locale: Locale) {
 			return m.page_title_billing({}, options);
 		case "rules":
 			return m.page_title_rules({}, options);
-		case "channels":
-			return m.page_title_channels({}, options);
 		case "byok":
 			return m.page_title_byok({}, options);
 	}

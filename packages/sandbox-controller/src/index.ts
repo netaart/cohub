@@ -26,7 +26,7 @@ export const SANDBOX_RUNTIME_STATUSES = [
 ] as const;
 export type SandboxRuntimeStatus = (typeof SANDBOX_RUNTIME_STATUSES)[number];
 
-export const SANDBOX_STOP_REASONS = ["idle", "manual", "replaced", "cleanup", "disconnected"] as const;
+export const SANDBOX_STOP_REASONS = ["idle", "manual", "replaced", "cleanup", "disconnected", "suspended"] as const;
 export type SandboxStopReason = (typeof SANDBOX_STOP_REASONS)[number];
 
 export type SandboxActivityReason = "rpc" | "manual" | "resume";
@@ -459,14 +459,13 @@ export function createSandboxLifecycleController(input: {
     const shouldRefreshReport = Boolean(reportedImageVersion || heartbeat.capabilities || heartbeat.filesystem || heartbeat.metadata);
 
     const [sandbox] = await db.update(spaceSandboxes).set({
-      status: lifecycleStatus === "running" ? "running" : lifecycleStatus,
+      // A local sandbox is up while its computer is connected, which the relay or Gateway reports.
+      ...(isLocalSandboxProvider(existing?.provider) ? {} : { status: lifecycleStatus, stoppedAt: null, stopReason: null }),
       podName: heartbeat.metadata?.podName ?? existing?.podName ?? `sandbox-${input.spaceId}`,
       runtimeStatus,
       reportedImageVersion: reportedImageVersion ?? existing?.reportedImageVersion ?? null,
       ...(shouldRefreshReport ? { reportedAt: at } : {}),
       lastHeartbeatAt: at,
-      stoppedAt: null,
-      stopReason: null,
       meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) || ${JSON.stringify(reportMeta)}::jsonb`,
       updatedAt: at,
     }).where(eq(spaceSandboxes.spaceId, input.spaceId)).returning();
@@ -497,7 +496,8 @@ export function createSandboxLifecycleController(input: {
   }
 
   async function ensureRunning(input: { spaceId: string; reason: SandboxResumeReason }) {
-    const sandbox = await getSandbox(input.spaceId);
+    const [space, sandbox] = await Promise.all([getSpace(input.spaceId), getSandbox(input.spaceId)]);
+    if (space?.suspendedAt) return { ok: false as const, status: sandbox?.status ?? null, resumed: false, message: "Space suspended" };
     if (sandbox && isLocalSandboxProvider(sandbox.provider)) {
       // Local sandboxes are provided by the user's machine; they cannot be
       // resumed server-side. Usable only while the local runner is connected.
@@ -531,10 +531,14 @@ export function createSandboxLifecycleController(input: {
     const sandbox = await getSandbox(input.spaceId);
     if (!sandbox) return { ok: false as const, status: null, message: "sandbox not found" };
     if (sandbox.status === "stopped") return { ok: true as const, status: "stopped", skipped: true };
-    if (!isSandboxUsableStatus(sandbox.status)) return { ok: true as const, status: sandbox.status, skipped: true };
+    if (isLocalSandboxProvider(sandbox.provider)) return { ok: true as const, status: sandbox.status, skipped: true };
+    if (!isSandboxUsableStatus(sandbox.status) && input.reason !== "suspended") return { ok: true as const, status: sandbox.status, skipped: true };
     const podName = input.podName ?? sandbox.podName ?? `sandbox-${input.spaceId}`;
 
     const result = await withLock(`sandbox:stop:${input.spaceId}`, async () => {
+      if (input.reason === "suspended" && !(await getSpace(input.spaceId))?.suspendedAt) {
+        return { ok: true as const, status: sandbox.status, skipped: true };
+      }
       const stoppingAt = at.toISOString();
       await db.update(spaceSandboxes).set({
         status: "stopping",

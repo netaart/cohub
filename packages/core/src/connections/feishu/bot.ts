@@ -1,0 +1,331 @@
+import type { ConnectionEventType } from "@cohub/protocol";
+import * as z from "zod";
+import {
+  capabilityOf,
+  defineAction,
+  requireUpload,
+  scopesOf,
+  uploadBlob,
+  type ConnectorActionDefinition,
+  type ConnectorContext,
+  type ConnectorDefinition,
+  type ConnectorEventDefinition,
+  type ConnectorUpload,
+  type ListedChat,
+} from "../connector.js";
+import { APP_SCOPES_SCOPE, appScopes, FEISHU_APP_FIELDS, feishuCall, feishuData, issueTenantToken, pageOf } from "./api.js";
+import { downloadResource, getMessage, historyInput, listMessages, message, messageId, RECEIVER_TYPES, resourceInput, sent, withMessage } from "./im.js";
+
+type BotInfo = { app_name?: string; avatar_url?: string; open_id?: string };
+
+const CHAT_PAGES = 5;
+const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+const FILE_TYPES: Record<string, string> = { opus: "opus", mp4: "mp4", pdf: "pdf", doc: "doc", docx: "doc", xls: "xls", xlsx: "xls", ppt: "ppt", pptx: "ppt" };
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "heic"]);
+
+type UploadedMedia = { type: "image"; imageKey: string } | { type: "media" | "audio" | "file"; fileKey: string };
+
+async function uploadMedia(context: ConnectorContext, file: ConnectorUpload, as: "auto" | "image" | "file"): Promise<UploadedMedia> {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const image = as === "image" || (as === "auto" && (file.mediaType.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) && file.bytes.byteLength <= IMAGE_MAX_BYTES);
+  const form = new FormData();
+  if (image) {
+    form.set("image_type", "message");
+    form.set("image", uploadBlob(file), file.name);
+    const data = await feishuData(context, "/im/v1/images", { method: "POST", body: form });
+    return { type: "image", imageKey: data.image_key as string };
+  }
+  const fileType = FILE_TYPES[extension] ?? "stream";
+  form.set("file_type", fileType);
+  form.set("file_name", file.name);
+  form.set("file", uploadBlob(file), file.name);
+  const data = await feishuData(context, "/im/v1/files", { method: "POST", body: form });
+  return { type: fileType === "opus" ? "audio" : fileType === "mp4" ? "media" : "file", fileKey: data.file_key as string };
+}
+
+const mediaMessage = (media: UploadedMedia) => ({
+  msg_type: media.type,
+  content: JSON.stringify(media.type === "image" ? { image_key: media.imageKey } : { file_key: media.fileKey }),
+});
+
+const uploadAs = z.enum(["auto", "image", "file"]).default("auto");
+
+const EVENTS = {
+  message: {
+    description: "A message someone sent the bot: a direct message, or one that mentions it in a group (all group messages with im:message.group_msg). Feishu event im.message.receive_v1.",
+    scopes: ["im:message.p2p_msg:readonly", "im:message.group_at_msg:readonly"],
+  },
+  "message.deleted": {
+    description: "A message in a chat the bot is in was recalled. Feishu event im.message.recalled_v1.",
+    scopes: ["im:message:readonly"],
+  },
+  "reaction.added": {
+    description: "Someone reacted to a message in a chat the bot is in. Feishu event im.message.reaction.created_v1.",
+    scopes: ["im:message.reactions:read"],
+  },
+  "reaction.removed": {
+    description: "Someone took a reaction back. Feishu event im.message.reaction.deleted_v1.",
+    scopes: ["im:message.reactions:read"],
+  },
+  interaction: {
+    description: "Someone pressed a button or picked an option on a card the bot sent; data.value is the element's value. Feishu callback card.action.trigger.",
+    scopes: [],
+  },
+  "bot.added": {
+    description: "The bot was added to a group. Feishu event im.chat.member.bot.added_v1.",
+    scopes: ["im:chat:read"],
+  },
+  "bot.removed": {
+    description: "The bot was removed from a group. Feishu event im.chat.member.bot.deleted_v1.",
+    scopes: ["im:chat:read"],
+  },
+  "member.joined": {
+    description: "People joined a group the bot is in; data.users lists them. Feishu event im.chat.member.user.added_v1.",
+    scopes: ["im:chat.members:read"],
+  },
+  "member.left": {
+    description: "People left or were removed from a group the bot is in. Feishu events im.chat.member.user.deleted_v1 and im.chat.member.user.withdrawn_v1.",
+    scopes: ["im:chat.members:read"],
+  },
+  "direct.opened": {
+    description: "Someone opened a direct chat with the bot. Feishu event im.chat.access_event.bot_p2p_chat_entered_v1.",
+    scopes: [],
+  },
+  "document.edited": {
+    description: "A document someone subscribed to with the Feishu connection's subscribe_document_events was edited or renamed. Feishu events drive.file.edit_v1 and drive.file.title_updated_v1.",
+    scopes: [],
+  },
+  "base.records_changed": {
+    description: "Records changed in a Base someone subscribed to with subscribe_document_events; data.actions lists them. Feishu event drive.file.bitable_record_changed_v1.",
+    scopes: [],
+  },
+  "calendar.changed": {
+    description: "Events changed in a calendar someone subscribed to with the Feishu connection's subscribe_calendar_events. Feishu event calendar.calendar.event.changed_v4.",
+    scopes: [],
+  },
+} satisfies Record<ConnectionEventType<"feishu_bot">, ConnectorEventDefinition>;
+
+const actions = {
+  send_message: defineAction({
+    description: "Send a message as the bot to a chat it is in, or to a user in its organization. Use text for plain text, or msgType with content for rich text (post) and cards (interactive).",
+    effect: "write",
+    scopes: ["im:message:send_as_bot"],
+    input: withMessage({
+      receiveIdType: z.enum(RECEIVER_TYPES).default("chat_id"),
+      receiveId: z.string().min(1).describe("The chat id (oc_…), or the user's id or email per receiveIdType"),
+      uuid: z.string().min(1).max(50).optional().describe("Idempotency key: the same uuid within an hour sends once"),
+    }),
+    async run(context, input) {
+      return sent(await feishuData(context, "/im/v1/messages", {
+        method: "POST",
+        query: { receive_id_type: input.receiveIdType },
+        body: { receive_id: input.receiveId, ...message(input), uuid: input.uuid },
+      }));
+    },
+  }),
+  reply_message: defineAction({
+    description: "Reply to a message as the bot, optionally in its thread.",
+    effect: "write",
+    scopes: ["im:message:send_as_bot"],
+    input: withMessage({
+      messageId: z.string().min(1).describe("The message id (om_…)"),
+      inThread: z.boolean().optional(),
+      uuid: z.string().min(1).max(50).optional(),
+    }),
+    async run(context, input) {
+      return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reply`, {
+        method: "POST",
+        body: { ...message(input), reply_in_thread: input.inThread, uuid: input.uuid },
+      }));
+    },
+  }),
+  list_chats: defineAction({
+    description: "Chats the bot is in.",
+    effect: "read",
+    scopes: ["im:chat:read"],
+    input: z.object({ pageSize: z.number().int().min(1).max(100).optional(), pageToken: z.string().min(1).optional() }),
+    async run(context, input) {
+      return pageOf(await feishuData(context, "/im/v1/chats", { query: { page_size: input.pageSize, page_token: input.pageToken } }));
+    },
+  }),
+  get_chat: defineAction({
+    description: "A chat's name, description, owner and member counts.",
+    effect: "read",
+    scopes: ["im:chat:read"],
+    input: z.object({ chatId: z.string().min(1).describe("The chat id (oc_…)") }),
+    async run(context, input) {
+      return feishuData(context, `/im/v1/chats/${encodeURIComponent(input.chatId)}`);
+    },
+  }),
+  list_messages: defineAction({
+    description: "Messages in a chat the bot is in, newest first by default, with parsed content. Times are Unix seconds.",
+    effect: "read",
+    scopes: ["im:message:readonly", "im:message.group_msg"],
+    input: historyInput,
+    async run(context, input) {
+      return listMessages(context, input);
+    },
+  }),
+  get_message: defineAction({
+    description: "A message as Feishu gives it, with content parsed. For a merged forward, forwarded lists the messages it carries.",
+    effect: "read",
+    scopes: ["im:message:readonly"],
+    input: z.object({ messageId }),
+    async run(context, input) {
+      return getMessage(context, input.messageId);
+    },
+  }),
+  edit_message: defineAction({
+    description: "Edit a message the bot sent. Text and post change in place; an interactive card's content is replaced (cards need update_multi or a shared card).",
+    effect: "write",
+    scopes: ["im:message:update"],
+    input: withMessage({ messageId }),
+    async run(context, input) {
+      const body = message(input);
+      const path = `/im/v1/messages/${encodeURIComponent(input.messageId)}`;
+      if (body.msg_type === "interactive") await feishuData(context, path, { method: "PATCH", body: { content: body.content } });
+      else await feishuData(context, path, { method: "PUT", body });
+      return { messageId: input.messageId };
+    },
+  }),
+  recall_message: defineAction({
+    description: "Recall (delete) a message the bot sent.",
+    effect: "write",
+    scopes: ["im:message:recall"],
+    input: z.object({ messageId }),
+    async run(context, input) {
+      await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}`, { method: "DELETE" });
+      return { messageId: input.messageId };
+    },
+  }),
+  add_reaction: defineAction({
+    description: "React to a message as the bot. emoji is a Feishu emoji type such as THUMBSUP, OK, DONE or SMILE. Keep reactionId to take it back.",
+    effect: "write",
+    scopes: ["im:message.reactions:write_only"],
+    input: z.object({ messageId, emoji: z.string().min(1).max(64) }),
+    async run(context, input) {
+      const data = await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reactions`, {
+        method: "POST",
+        body: { reaction_type: { emoji_type: input.emoji } },
+      });
+      return { reactionId: data.reaction_id ?? null };
+    },
+  }),
+  remove_reaction: defineAction({
+    description: "Take back a reaction the bot added.",
+    effect: "write",
+    scopes: ["im:message.reactions:write_only"],
+    input: z.object({ messageId, reactionId: z.string().min(1) }),
+    async run(context, input) {
+      await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reactions/${encodeURIComponent(input.reactionId)}`, { method: "DELETE" });
+      return { reactionId: input.reactionId };
+    },
+  }),
+  list_chat_members: defineAction({
+    description: "People in a chat the bot is in (bots are not listed).",
+    effect: "read",
+    scopes: ["im:chat.members:read"],
+    input: z.object({ chatId: z.string().min(1).describe("The chat id (oc_…)"), pageSize: z.number().int().min(1).max(100).optional(), pageToken: z.string().min(1).optional() }),
+    async run(context, input) {
+      const data = await feishuData(context, `/im/v1/chats/${encodeURIComponent(input.chatId)}/members`, {
+        query: { member_id_type: "open_id", page_size: input.pageSize, page_token: input.pageToken },
+      });
+      return { ...pageOf(data), memberTotal: data.member_total ?? null };
+    },
+  }),
+  send_file: defineAction({
+    description: "Send a file as the bot. Images show inline, .opus as voice, .mp4 as video, anything else as a file. Up to 30 MB (images 10 MB). Send to a chat or user, or reply to a message.",
+    effect: "write",
+    scopes: ["im:message:send_as_bot", "im:resource"],
+    file: "upload",
+    input: z.object({
+      receiveIdType: z.enum(RECEIVER_TYPES).default("chat_id"),
+      receiveId: z.string().min(1).optional().describe("The chat id (oc_…), or the user's id or email per receiveIdType; omit when replying"),
+      replyTo: z.string().min(1).optional().describe("A message to reply to instead"),
+      inThread: z.boolean().optional(),
+      as: uploadAs,
+    }).refine((input) => Boolean(input.receiveId) !== Boolean(input.replyTo), "Pass receiveId or replyTo"),
+    async run(context, input, file) {
+      const media = mediaMessage(await uploadMedia(context, requireUpload(file), input.as));
+      if (input.replyTo) {
+        return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.replyTo)}/reply`, {
+          method: "POST",
+          body: { ...media, reply_in_thread: input.inThread },
+        }));
+      }
+      return sent(await feishuData(context, "/im/v1/messages", {
+        method: "POST",
+        query: { receive_id_type: input.receiveIdType },
+        body: { receive_id: input.receiveId, ...media },
+      }));
+    },
+  }),
+  upload_file: defineAction({
+    description: "Upload a file without sending it, to use its key in a message: imageKey for img in post content or an image message, fileKey for media in post content or a media, audio or file message. Same types and limits as send_file.",
+    effect: "write",
+    scopes: ["im:resource"],
+    file: "upload",
+    input: z.object({ as: uploadAs }),
+    async run(context, input, file) {
+      return uploadMedia(context, requireUpload(file), input.as);
+    },
+  }),
+  download_resource: defineAction({
+    description: "Download an image, file, voice or video from a message. Pass its key (image_key or file_key in the message content). Files the bot sent itself cannot be downloaded this way.",
+    effect: "read",
+    scopes: ["im:resource"],
+    file: "download",
+    input: resourceInput,
+    async run(context, input) {
+      return downloadResource(context, input);
+    },
+  }),
+} satisfies Record<string, ConnectorActionDefinition>;
+
+const pick = <T extends Record<string, unknown>, K extends keyof T>(from: T, ...keys: K[]) =>
+  Object.fromEntries(keys.map((key) => [key, from[key]])) as Pick<T, K>;
+
+const CAPABILITIES = {
+  chat: {
+    actions: pick(actions, "send_message", "reply_message", "send_file", "upload_file", "get_message", "download_resource", "list_chats", "get_chat"),
+    events: pick(EVENTS, "message", "message.deleted", "interaction", "bot.added", "bot.removed", "direct.opened", "document.edited", "base.records_changed", "calendar.changed"),
+  },
+  group_messages: { actions: pick(actions, "list_messages"), events: {} },
+  members: { actions: pick(actions, "list_chat_members"), events: pick(EVENTS, "member.joined", "member.left") },
+  reactions: { actions: pick(actions, "add_reaction", "remove_reaction"), events: pick(EVENTS, "reaction.added", "reaction.removed") },
+  edits: { actions: pick(actions, "edit_message", "recall_message"), events: {} },
+};
+
+const capabilities = Object.entries(CAPABILITIES).map(([id, group]) => capabilityOf(id, group.actions, group.events));
+
+export const feishuBotConnector: ConnectorDefinition = {
+  id: "feishu_bot",
+  name: "Feishu Bot",
+  fields: FEISHU_APP_FIELDS,
+  auth: { type: "credentials", issue: issueTenantToken },
+  scopes: scopesOf([APP_SCOPES_SCOPE], capabilities, { chat: "write", reactions: "read" }),
+  capabilities,
+  enabledScopes: (context) => appScopes(context, "tenant"),
+  exclusive: false,
+  app: (settings) => settings.appId || null,
+  events: EVENTS,
+  async identify(context) {
+    const bot = (await feishuCall(context, "/bot/v3/info")).bot as BotInfo | undefined;
+    return { accountId: context.settings.appId as string, label: bot?.app_name || (context.settings.appId as string), avatarUrl: bot?.avatar_url || null };
+  },
+  async chats(context) {
+    const chats: ListedChat[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < CHAT_PAGES; page += 1) {
+      const data = await feishuData(context, "/im/v1/chats", { query: { page_size: 100, page_token: pageToken } });
+      for (const item of pageOf(data).items as Array<{ chat_id?: string; name?: string }>) {
+        if (item.chat_id) chats.push({ id: item.chat_id, name: item.name || null, direct: false });
+      }
+      pageToken = typeof data.page_token === "string" && data.has_more === true ? data.page_token : undefined;
+      if (!pageToken) break;
+    }
+    return chats;
+  },
+  actions,
+};

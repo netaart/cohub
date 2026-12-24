@@ -1,5 +1,6 @@
+import { DURATION_FAST } from "#lib/motion.ts";
+
 const FADE_ATTRIBUTE = "data-markdown-fade";
-const FADE_MS = 180;
 
 function parseHtml(html: string) {
 	const template = document.createElement("template");
@@ -102,6 +103,7 @@ export function createMarkdownRegion(root: HTMLElement) {
 	const fading: { node: HTMLElement; until: number }[] = [];
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let animate = false;
+	let initialized = false;
 
 	function settleFades(all = false) {
 		timer = null;
@@ -131,8 +133,8 @@ export function createMarkdownRegion(root: HTMLElement) {
 	}
 
 	function track(node: HTMLElement) {
-		fading.push({ node, until: performance.now() + FADE_MS });
-		timer ??= setTimeout(settleFades, FADE_MS + 16);
+		fading.push({ node, until: performance.now() + DURATION_FAST });
+		timer ??= setTimeout(settleFades, DURATION_FAST + 16);
 	}
 
 	function appendText(parent: Node, text: string, before: Node | null) {
@@ -260,7 +262,8 @@ export function createMarkdownRegion(root: HTMLElement) {
 			blocks = kept;
 		},
 		setTail(html: string, streaming: boolean) {
-			animate = streaming && !motion.matches;
+			animate = initialized && streaming && !motion.matches;
+			initialized = true;
 			if (!animate && fading.length > 0) settleFades(true);
 			const incoming = parseHtml(html);
 			dropPromotedTail(incoming);

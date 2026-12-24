@@ -14,6 +14,9 @@ export type RuntimeExchangeOptions = {
   event: (event: RuntimeExecutionEvent, send: (command: RuntimeCommand) => void, requestId: string) => Promise<void>;
   requestId?: string;
   recovery?: boolean;
+  persisted?: () => number[] | undefined;
+  /** The Runtime reported a recovered Turn as still running; the exchange now waits for its result. */
+  onRunning?: () => Promise<void>;
   onAcknowledgementError?: (error: unknown) => void;
   handshakeMs?: number;
   heartbeatMs?: number;
@@ -21,6 +24,8 @@ export type RuntimeExchangeOptions = {
   reconnectMs?: number;
   dispatchRetryMs?: number;
 };
+
+const RECONNECT_MS = 60_000;
 
 /** A reconnect can only observe/replay a known execution, never restart model or tool work. */
 export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Promise<void> {
@@ -30,9 +35,11 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
   const ackMs = options.ackMs ?? 15_000;
   let started = false;
   let completed = false;
+  let reconnectMs = options.reconnectMs ?? RECONNECT_MS;
   let disconnectedAt: number | null = null;
   let undispatchedSince: number | null = null;
   let finalError: unknown = null;
+  const received = new Set<number>();
   for (;;) {
     let acknowledged = false;
     let socket: WebSocket | null = null;
@@ -52,6 +59,7 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
       const connection = socket;
       const expectedConnectionId = new URL(endpoint).searchParams.get("connection");
       let ready = false;
+      let running = false;
       await new Promise<void>((resolve, reject) => {
         const finish = (error?: unknown) => {
           if (settled) return;
@@ -69,17 +77,30 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
             phaseTimer = setTimeout(() => finish(new Error("Runtime acknowledgement timed out")), ackMs);
           }
         };
+        const awaitProgress = () => {
+          if (!options.recovery || running || completed) return;
+          clearTimeout(phaseTimer);
+          phaseTimer = setTimeout(() => finish(new RuntimeExecutionUncertainError("Runtime result is not available yet")), ackMs);
+        };
+        const awaitCancellation = () => {
+          clearTimeout(abortTimer);
+          abortTimer = setTimeout(() => finish(new Error("Runtime cancellation acknowledgement timed out")), ackMs);
+        };
         onAbort = () => {
           if (!started) { finish(new Error("Runtime execution cancelled before dispatch")); return; }
           if (connection.readyState === WebSocket.OPEN && !completed) {
             try { send({ type: "turn.abort", requestId }); } catch { /* Reconnect will send cancellation again. */ }
-            abortTimer ??= setTimeout(() => finish(new Error("Runtime cancellation acknowledgement timed out")), ackMs);
+            awaitCancellation();
           }
         };
         options.signal.addEventListener("abort", onAbort, { once: true });
         phaseTimer = setTimeout(() => finish(new Error("Runtime handshake timed out")), handshakeMs);
         let alive = true;
-        connection.on("pong", () => { alive = true; });
+        connection.on("pong", () => {
+          alive = true;
+          // Only a link that has held renews the budget; one that drops after every reconnect must still run out.
+          if (ready && !options.recovery && !options.signal.aborted) disconnectedAt = null;
+        });
         pingTimer = setInterval(() => {
           if (!alive) { connection.terminate(); return; }
           alive = false;
@@ -95,11 +116,12 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
               if (ready) return;
               ready = true;
               clearTimeout(phaseTimer);
+              const persistedOrdinals = options.persisted?.();
               if (options.recovery) {
                 const { spaceId, sessionId, turnId, harness } = options.input;
-                send({ type: "turn.recover", requestId, execution: { spaceId, sessionId, turnId, harness }, traceContext: options.input.traceContext });
-                phaseTimer = setTimeout(() => finish(new RuntimeExecutionUncertainError("Runtime result is not available yet")), ackMs);
-              } else send({ type: "turn.start", requestId, resumeOnly: started, input: options.input });
+                send({ type: "turn.recover", requestId, persistedOrdinals, execution: { spaceId, sessionId, turnId, harness }, traceContext: options.input.traceContext });
+                awaitProgress();
+              } else send({ type: "turn.start", requestId, persistedOrdinals, resumeOnly: started, input: options.input });
               started = true;
               if (options.signal.aborted) onAbort();
               return;
@@ -107,9 +129,19 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
             if (!ready) throw new Error("Runtime handshake is incomplete");
             if (frame.type !== "runtime.event" || frame.requestId !== requestId) throw new Error("Runtime event identity mismatch");
             const event = runtimeEventSchema.parse(frame.event);
+            awaitProgress();
             if (event.type === "turn.error") {
               finalError = event.notStarted ? new RuntimeNotStartedError(event.message) : event.uncertain ? new RuntimeResultUnavailableError(event.message) : new Error(event.message);
               finish(finalError);
+              return;
+            }
+            if (event.type === "turn.running") {
+              if (!options.recovery) throw new Error("Unexpected Runtime recovery event");
+              running = true;
+              clearTimeout(phaseTimer);
+              await options.onRunning?.();
+              reconnectMs = RECONNECT_MS;
+              disconnectedAt = null;
               return;
             }
             if (event.type === "turn.acknowledged") {
@@ -118,6 +150,12 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
             }
             await options.event(event, send, requestId);
             if (event.type === "turn.end") completed = true;
+            else if (event.type === "message.commit") {
+              if (!received.has(event.message.ordinal)) disconnectedAt = null;
+              received.add(event.message.ordinal);
+              if (abortTimer) awaitCancellation();
+              awaitProgress();
+            }
           }).catch((error) => finish(error));
         });
         connection.once("error", (error) => { unreachable ||= !ready; finish(error); });
@@ -136,13 +174,14 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
         }
         throw finalError;
       }
+      if (options.recovery && options.signal.aborted) throw error;
       if (notForwarded) started = startedBefore;
       if (!started) {
         undispatchedSince ??= Date.now();
         if (!unreachable || options.signal.aborted || Date.now() - undispatchedSince >= (options.dispatchRetryMs ?? 10_000)) throw error;
       } else {
         disconnectedAt ??= Date.now();
-        if (Date.now() - disconnectedAt >= (options.reconnectMs ?? 60_000)) {
+        if (Date.now() - disconnectedAt >= reconnectMs) {
           if (completed) return; // Durable completion must not be downgraded because an ack was lost.
           throw new RuntimeExecutionUncertainError("Runtime disconnected; original execution is not replayed and requires reconciliation", { cause: error });
         }
@@ -155,6 +194,6 @@ export async function exchangeRuntimeTurn(options: RuntimeExchangeOptions): Prom
       await chain.catch(() => undefined);
     }
     if (acknowledged) return;
-    await delay(Math.min(500, options.reconnectMs ?? 500));
+    await delay(Math.min(500, reconnectMs));
   }
 }

@@ -1,7 +1,7 @@
-import { type BillingBalanceActivityFilter, isSessionInitiator, isSessionSourceKey, SESSION_INITIATORS, SESSION_SOURCE_KEYS } from "@neta-art/cohub";
+import { type BillingBalanceActivity, type BillingBalanceActivityFilter, isSessionInitiator, isSessionSourceKey, SESSION_INITIATORS, SESSION_SOURCE_KEYS } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
-import { ATTRIBUTION_COLUMN, printAttributionRankings } from "../model-usage.js";
+import { activityDetail, ATTRIBUTION_COLUMN, printAttributionRankings } from "../model-usage.js";
 import { formatLocalDateTime, handleHttp, json as outJson, jsonRequested, table } from "../output.js";
 import { SESSION_INITIATOR_COLUMN, SESSION_STATUS_COLUMN, sessionArchiveFilter } from "../session-status.js";
 
@@ -36,15 +36,20 @@ export function registerMe(program: Command): void {
     .description("List sessions you created across all spaces (archived sessions are hidden by default)")
     .option("--limit <n>", "Maximum number of sessions (default 20)")
     .option("--cursor <cursor>", "Pagination cursor from a previous result")
-    .option("--initiator <kinds>", `Only sessions started by these, comma-separated: ${SESSION_INITIATORS.join(", ")}`)
+    .option("--initiator <kinds>", `Only sessions of these initiators, comma-separated (a session a human joined is human): ${SESSION_INITIATORS.join(", ")}`)
     .option("--source <kinds>", "Only sessions from these sources, comma-separated, e.g. web,desktop,cli")
     .option("--archived", "List only archived sessions")
     .option("--all", "Include archived sessions")
+    .option("--pinned", "List only your pinned sessions, in pin order")
     .option("--json", "Output as JSON")
-    .action(async (opts: { limit?: string; cursor?: string; initiator?: string; source?: string; archived?: boolean; all?: boolean; json?: boolean }) => {
+    .action(async (opts: { limit?: string; cursor?: string; initiator?: string; source?: string; archived?: boolean; all?: boolean; pinned?: boolean; json?: boolean }) => {
+      if (opts.pinned && (opts.limit || opts.cursor || opts.initiator || opts.source || opts.archived || opts.all)) {
+        process.stderr.write("\n  ✗ --pinned cannot be combined with other filters or pagination\n\n");
+        process.exit(1);
+      }
       const client = createClient();
       try {
-        const result = await client.user.listSessions({
+        const result = opts.pinned ? await client.user.pins.listSessions() : await client.user.listSessions({
           limit: opts.limit ? parseInteger(opts.limit, "limit", 1) : undefined,
           cursor: opts.cursor ?? null,
           initiator: parseKinds(opts.initiator, "initiator", SESSION_INITIATORS, isSessionInitiator),
@@ -73,10 +78,20 @@ export function registerMe(program: Command): void {
   meCmd
     .command("billing")
     .description("Show your balance, current plan, and credits expiring soon")
+    .option("--apple-products", "List App Store product mappings and availability")
     .option("--json", "Output as JSON")
-    .action(async (opts: { json?: boolean }) => {
+    .action(async (opts: { json?: boolean; appleProducts?: boolean }) => {
       const client = createClient();
       try {
+        if (opts.appleProducts) {
+          const { products } = await client.billing.getAppleCatalog();
+          if (jsonRequested(opts)) return outJson({ products });
+          return table(products, [
+            { key: "sku", label: "App Store ID" },
+            { key: "months", label: "Months" },
+            { key: "purchasable", label: "Purchasable" },
+          ]);
+        }
         const [credits, { catalog }] = await Promise.all([client.billing.getCredits(), client.billing.getCatalog()]);
         const plan =
           catalog.currentSubscriptions.find((item) => item.status === "active" || item.status === "trialing") ??
@@ -124,7 +139,7 @@ export function registerMe(program: Command): void {
         if (jsonRequested(opts)) return outJson(activities);
         table(activities.items, [
           { key: "title", label: "Activity" },
-          { key: "description", label: "Detail" },
+          { key: "description", label: "Detail", format: (_, row) => activityDetail(row as BillingBalanceActivity) },
           { key: "amountUsd", label: "Amount (USD)" },
           ATTRIBUTION_COLUMN,
           { key: "createdAt", label: "Date" },

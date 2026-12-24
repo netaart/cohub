@@ -50,7 +50,7 @@ const {
 		width: var(--d);
 		height: var(--d);
 		color: var(--glyph-color);
-		transition: color 200ms ease-out;
+		transition: color var(--motion-fast) var(--ease-out);
 	}
 
 	.status-glyph[data-tone="activity"] {
@@ -86,11 +86,9 @@ const {
 		border-radius: var(--indicator-radius);
 		background: currentColor;
 		transition:
-			translate 240ms var(--glyph-ease),
-			scale 240ms var(--glyph-ease),
-			opacity 160ms ease-out,
-			background-color 200ms ease-out,
-			box-shadow 200ms ease-out;
+			translate var(--motion-standard) var(--glyph-ease),
+			scale var(--motion-standard) var(--glyph-ease),
+			opacity var(--motion-fast) var(--glyph-ease);
 	}
 
 	.status-glyph:not([data-shape="dots"]) > span:not(:first-child) {

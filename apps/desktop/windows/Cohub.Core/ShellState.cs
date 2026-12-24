@@ -17,6 +17,7 @@ public sealed class ShellState
     public List<Shortcut> Shortcuts { get; set; } = [];
     public bool GlobalShortcut { get; set; }
     public string? Locale { get; set; }
+    public bool CommandLineOffered { get; set; }
 
     [JsonInclude] internal string? LastPath { get; set; }
     [JsonInclude] internal Placement? Window { get; set; }

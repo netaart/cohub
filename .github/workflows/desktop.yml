@@ -8,7 +8,7 @@ on:
       - 'apps/sandbox/**'
       - 'scripts/stage-runtime.mjs'
       - 'packages/protocol/src/host-bridge.ts'
-      - 'packages/protocol/host-bridge.json'
+      - 'packages/protocol/fixtures/host-bridge.json'
       - 'apps/.swift-format'
       - '.github/workflows/desktop.yml'
       # Bot PRs (Version Packages, binary pins) change only versions; prepublishOnly verifies pinned binaries.
@@ -26,7 +26,7 @@ on:
       - 'apps/sandbox/**'
       - 'scripts/stage-runtime.mjs'
       - 'packages/protocol/src/host-bridge.ts'
-      - 'packages/protocol/host-bridge.json'
+      - 'packages/protocol/fixtures/host-bridge.json'
       - 'apps/.swift-format'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
@@ -48,6 +48,7 @@ jobs:
   test:
     name: Test shells
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v5
@@ -103,6 +104,7 @@ jobs:
     name: macOS (${{ matrix.arch }})
     needs: [test, plan]
     runs-on: macos-15
+    timeout-minutes: 60
     environment: ${{ needs.plan.outputs.env == 'prod' && 'desktop-release' || '' }}
     strategy:
       matrix:
@@ -113,7 +115,9 @@ jobs:
       ENVIRONMENT: ${{ needs.plan.outputs.env }}
       VERSION: ${{ needs.plan.outputs.version }}
       CHANNEL: ${{ needs.plan.outputs.channel }}
-      PUBLISH: ${{ needs.plan.outputs.publishable == 'true' && secrets.MACOS_CERTIFICATE_P12 != '' && secrets.PUBLIC_ASSET_OSS_ACCESS_KEY_ID != '' }}
+      PUBLISH: ${{ needs.plan.outputs.publishable == 'true' && secrets.PUBLIC_ASSET_OSS_ACCESS_KEY_ID != '' }}
+      SIGN: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+      SPARKLE: ${{ vars.SPARKLE_PUBLIC_KEY != '' && secrets.SPARKLE_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/setup@v3
@@ -128,7 +132,7 @@ jobs:
           cache-dependency-path: apps/sandbox/go.sum
 
       - name: Import signing certificate
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && env.SIGN == 'true'
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -148,18 +152,18 @@ jobs:
 
       - name: Bundle
         env:
-          CODESIGN_IDENTITY: ${{ env.PUBLISH == 'true' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
+          CODESIGN_IDENTITY: ${{ env.PUBLISH == 'true' && env.SIGN == 'true' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
           NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
-          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PUBLIC_KEY: ${{ env.SPARKLE == 'true' && vars.SPARKLE_PUBLIC_KEY || '' }}
         run: |
-          if [[ "$PUBLISH" == true && -z "$SPARKLE_PUBLIC_KEY" ]]; then
-            echo "::error::vars.SPARKLE_PUBLIC_KEY is required to publish macOS builds"; exit 1
+          if [[ "$PUBLISH" == true && "$SPARKLE" != true ]]; then
+            echo "::warning::Publishing macOS without an updater: set vars.SPARKLE_PUBLIC_KEY and secrets.SPARKLE_PRIVATE_KEY to enable Sparkle"
           fi
           apps/desktop/macos/scripts/bundle.sh --arch ${{ matrix.arch }} --version "$VERSION" --env "$ENVIRONMENT" --build "${{ github.run_number }}"
 
       - name: Appcast
-        if: env.PUBLISH == 'true' && !startsWith(env.CHANNEL, 'pr/')
+        if: env.PUBLISH == 'true' && env.SPARKLE == 'true' && !startsWith(env.CHANNEL, 'pr/')
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         working-directory: apps/desktop/macos
@@ -198,7 +202,7 @@ jobs:
           put "$dmg" "$dmg" "$immutable"
           put "$dmg.sha256" "$dmg.sha256" "$immutable" text/plain
           put "$dmg" Cohub.dmg no-cache
-          if [[ "$CHANNEL" != pr/* ]]; then
+          if [[ "$CHANNEL" != pr/* && "$SPARKLE" == true ]]; then
             zip=$(ls Cohub-*.zip)
             put "$zip" "$zip" "$immutable"
             put appcast.xml appcast.xml no-cache application/xml
@@ -209,6 +213,7 @@ jobs:
     name: Windows (x64)
     needs: [test, plan]
     runs-on: windows-latest
+    timeout-minutes: 60
     environment: ${{ needs.plan.outputs.env == 'prod' && 'desktop-release' || '' }}
     outputs:
       published: ${{ steps.publish.outputs.published }}
@@ -216,7 +221,8 @@ jobs:
       ENVIRONMENT: ${{ needs.plan.outputs.env }}
       VERSION: ${{ needs.plan.outputs.version }}
       CHANNEL: ${{ needs.plan.outputs.channel }}
-      PUBLISH: ${{ needs.plan.outputs.publishable == 'true' && secrets.AZURE_CLIENT_ID != '' && secrets.PUBLIC_ASSET_OSS_ACCESS_KEY_ID != '' }}
+      PUBLISH: ${{ needs.plan.outputs.publishable == 'true' && secrets.PUBLIC_ASSET_OSS_ACCESS_KEY_ID != '' }}
+      SIGN: ${{ secrets.AZURE_CLIENT_ID != '' }}
     steps:
       # Keep LF endings: pnpm refuses to pack a bin whose shebang ends with CRLF.
       - run: git config --global core.autocrlf false
@@ -237,7 +243,7 @@ jobs:
       - run: dotnet tool install -g vpk --version 1.2.161
 
       - name: Trusted Signing
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && env.SIGN == 'true'
         shell: pwsh
         env:
           ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
@@ -299,6 +305,7 @@ jobs:
     name: Linux (x64)
     needs: [test, plan]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     environment: ${{ needs.plan.outputs.env == 'prod' && 'desktop-release' || '' }}
     outputs:
       published: ${{ steps.publish.outputs.published }}
@@ -430,6 +437,28 @@ jobs:
             const existing = comments.find((comment) => comment.body?.includes(marker));
             if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
             else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+      - name: Verify download links
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          MACOS_PUBLISHED: ${{ needs.macos.outputs.published }}
+          WINDOWS_PUBLISHED: ${{ needs.windows.outputs.published }}
+          LINUX_PUBLISHED: ${{ needs.linux.outputs.published }}
+        run: |
+          set -euo pipefail
+          base="$CDN_ORIGIN/desktop"
+          urls=()
+          if [[ "$MACOS_PUBLISHED" == true ]]; then urls+=("$base/macos/$CHANNEL/arm64/Cohub.dmg" "$base/macos/$CHANNEL/x64/Cohub.dmg"); fi
+          if [[ "$WINDOWS_PUBLISHED" == true ]]; then urls+=("$base/windows/$CHANNEL/x64/Cohub-Setup.exe"); fi
+          if [[ "$LINUX_PUBLISHED" == true ]]; then urls+=("$base/linux/$CHANNEL/x64/Cohub.AppImage"); fi
+          failed=0
+          for url in "${urls[@]}"; do
+            if ! curl -fsSI --retry 3 --retry-all-errors "$url" > /dev/null; then
+              echo "::error::$url was published but does not download"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   release:
     name: Attach to GitHub Release

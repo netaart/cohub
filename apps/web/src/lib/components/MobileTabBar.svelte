@@ -21,7 +21,7 @@ function onTabClick(event: MouseEvent, href: string) {
 </script>
 
 <nav
-  class="flex h-[calc(52px+env(safe-area-inset-bottom,0px))] shrink-0 items-stretch border-t border-border-subtle/70 bg-bg-primary pb-[env(safe-area-inset-bottom,0px)] lg:hidden"
+  class="mobile-tab-bar flex h-[calc(52px+env(safe-area-inset-bottom,0px))] shrink-0 items-stretch border-t border-border-subtle/70 bg-bg-primary pb-[env(safe-area-inset-bottom,0px)] min-[680px]:hidden"
   aria-label={m.nav_tabs_aria({}, { locale })}
 >
   {#each APP_AREAS as area (area)}
@@ -44,4 +44,14 @@ function onTabClick(event: MouseEvent, href: string) {
     </a>
   {/each}
 </nav>
+
+<style>
+  :global(html[data-short-viewport]) .mobile-tab-bar {
+    height: calc(42px + env(safe-area-inset-bottom, 0px));
+  }
+
+  :global(html[data-ultra-short-viewport]) .mobile-tab-bar {
+    display: none;
+  }
+</style>
 

@@ -45,9 +45,9 @@ A durable local creation receipt prevents replay after an ambiguous remote respo
 If creation succeeded but its ID was not received, inspect your Spaces and use `--space <id>`;
 do not automatically create a replacement. 原始创建回执会保留，结果未知时不会自动重建。
 
-It supervises the workspace bridge and the Harness connection. Node.js 24+ is required.
-On Windows, install Git for Windows (or set `COHUB_BASH` to `bash.exe`) and run `runtime up` from a
-non-elevated terminal: collaborators execute as your OS user, so an administrator terminal is refused.
+It supervises the workspace bridge and the Harness connection. Node.js 22.21+ (22.x) or 24+ is required.
+On Windows, install Git for Windows (or set `COHUB_BASH` to `bash.exe`). Collaborators execute as your
+OS user with its privileges, including administrator rights when the Runtime starts elevated.
 The Pi extension connects over a private named pipe. Codex's shared app-server listens on an AF_UNIX
 socket Node cannot reach on Windows, so terminal Codex chats sync read-only there.
 Cancelling a turn on Windows stops Pi/Codex/Cursor tools by process tree; a detached background job whose parent
@@ -301,14 +301,18 @@ Use local settings replaces it, which then runs the Runtime's defaults.
 **Approval cards.** When Codex asks to run a command or change files during a Cohub Turn
 (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`), the Runtime sends an
 `approval` native event through the Gateway; the API keeps it in Redis (`runtime:approvals:*`) and
-publishes the Session's `pendingApproval` (Turn and times only) in a `session.updated` event. Chat
-lists show the Chat as needing approval, and the composer shows a card with the command or files,
-its reason and working directory. Allow, Allow for this chat (where Codex offers
-it) and Decline need `session.prompt.fullaccess`; the first answer wins and reaches the Runtime as
+publishes the Session's `awaitingInput.approval` (Turn and times only) in a `session.updated` event
+(`changed: ["awaitingInput"]`, see [Asks](asks.md#sessions-and-notifications)). Chat lists show the
+Chat as needing approval, and the composer shows a card with the command or files, its reason and
+working directory, sharing the card with the chat's open Asks. `cohub spaces sessions approvals ls
+<sessionId>` lists the same requests and `cohub spaces sessions approvals decide <sessionId>
+<approvalId> accept|accept_for_session|decline` answers one. Allow, Allow for this chat (where Codex offers
+it) and Decline need `session.prompt.fullaccess` and a person: an agent, App or hook token gets 403
+`approval_requires_person`. The first answer wins and reaches the Runtime as
 a `runtime.approval.decision` push from whichever Gateway holds its connection. A card nobody
 answers within 30 minutes, a Turn that ends or is stopped, and a Runtime that loses its connection
 decline the request. Platform read-only Turns are never widened: their requests are declined
-without a card. Other requests (permission profiles, tool input, MCP elicitation) are refused as
+without a card. Codex's `request_user_input` becomes an Ask (below); other requests (permission profiles, MCP elicitation) are refused as
 before. Gateways announce the `approvals` feature in `runtime.ready`; against an older Gateway or
 API the Runtime declines at once, as before.
 
@@ -331,6 +335,23 @@ Turn is a new process, so Allow for this chat is kept by the Runtime per Cohub c
 or file path, at most 200 per chat for 200 chats, forgotten after a day unused or when the Runtime
 restarts); Claude Code's own settings are never written. A Claude Code without the flag offers no modes
 and keeps today's behaviour. WorkBuddy offers no modes.
+
+**Questions.** Claude Code's `AskUserQuestion` (through the same `can_use_tool` channel, so only where
+approval modes are offered) and Codex's `request_user_input` become an [Ask](asks.md#local-harnesses)
+of the person who sent the Turn, on the same card as approvals, in the web and on mobile. Options keep
+their descriptions, and Claude Code's multi-select questions take several picks. The Harness waits in
+place: answers go back as labels (and any words the person added), keyed as each Harness expects; a
+dismissal, or nobody answering within 30 minutes, is told to the model, which goes on. Interrupting
+instead would end Claude Code's Turn as an error. `cohub ask` run
+from a tool asks the same way and waits until the Ask settles, for every Harness. A terminal user's own
+questions stay in their terminal; Codex secrets, questions with fewer than two options and an older
+Gateway or API are refused as before.
+
+**问题。** Claude Code 的 `AskUserQuestion`（同样经 `can_use_tool`，因此仅在提供审批模式时可用）与 Codex 的
+`request_user_input` 会成为向该 Turn 发送者提出的 [Ask](asks.md#local-harnesses)，与审批共用网页和移动端的卡片。
+选项保留说明，Claude Code 的多选问题可选多项。Harness 原地等待：答案以选项标签（及用户补充的文字）按各 Harness
+的格式返回；用户关闭问题或 30 分钟无人回答时如实告诉模型，由模型继续（若改为中断，Claude Code 的 Turn 会以错误结束）。工具里运行的 `cohub ask` 也以同样方式提问，
+并等到问题结束，适用于所有 Harness。终端用户自己的问题仍在终端回答；Codex 的密钥输入、少于两个选项的问题以及旧版 Gateway / API 照旧拒绝。
 
 **Fast.** A Codex model whose catalog lists the `priority` service tier shows a Fast switch next
 to its thinking level. Untouched, it shows the model's default: the configured `service_tier`
@@ -567,6 +588,12 @@ Cohub pipeline, where Turns and Tasks record them.
 Publish sandboxd before the CLI that pins it: an older sandboxd reports no port, so clients keep the
 API until the Runtime runs the new one. 先发布 sandboxd，再更新 CLI 的版本 pin。
 
+## Remote file streaming / 远程文件流
+
+For signed-in users, audio, video and files over the 10 MiB inline limit get two-hour URLs bound to one file version. The browser or phone requests byte ranges directly. The API pulls at most 1 MiB at a time through `fs.readChunk`; the authenticated download endpoint and preview host use the same reader. A version change interrupts the transfer. Older Runtimes without `fs.stat.readVersion` still support bounded inline reads but need an update and restart for large downloads.
+
+远程访问时，音视频和超过 10 MiB 的文件使用绑定单个文件版本的临时链接，有效期两小时。浏览器或手机可按需请求字节范围，API 每次从本机读取最多 1 MiB。文件发生变化时中断传输，避免拼接不同版本。旧版 Runtime 仍可读取小文件；下载大文件需要更新并重启 Runtime。
+
 ## Lifecycle / 生命周期
 
 Foreground and detached startup share one supervisor. Readiness requires both the
@@ -624,7 +651,7 @@ bridge is restarted with fresh credentials. It cannot use the new managed-pipe b
 until the updated binary is published (or selected with `COHUB_SANDBOXD_BIN`).
 
 新 sandboxd 发布前保留兼容路径，不修改为尚未发布的版本号。后台运行不承诺开机自启；
-OS 级托管与断网继续执行任务属于后续阶段，当前仍保留断连中止及结果对账的安全边界。
+OS 级托管属于后续阶段。断网或服务端重启不会中止本地任务：任务继续执行，重连后从断点续传。
 
 Opening the local model picker shows the existing catalog immediately and asks the connected Runtime to rediscover just that Harness. Multiple clients opening the same picker within 30 seconds share a refresh; a change reaches them through `space.runtime.changed`. `cohub runtime refresh-models codex` requests the same background refresh and exits nonzero if unavailable. Older Runtimes continue using their published catalog.
 
@@ -718,8 +745,10 @@ it does not collect new queued inputs or replay models/tools.
 
 - The first head response includes a ready archive reference when available, avoiding an extra cold-resume round trip.
 - A missing or outdated projection requests history over the same WS connection.
-- Same-Harness native files are validated and reused. A matching archive can
-  restore a missing native file. Pi and Codex handoffs write durable messages into a native session file
+- Same-Harness native files are validated and reused while the Harness itself can resume them: Claude Code
+  and WorkBuddy only from a non-empty file under their current config root's `projects`, Cursor while it still stores the chat.
+  Otherwise, such as after a `CLAUDE_CONFIG_DIR` switch, a matching archive restores the file under the
+  current root, or history is projected again. Pi and Codex handoffs write durable messages into a native session file
   (for Codex a legacy-history rollout that `thread/resume` loads), and both compact long history themselves.
 - Codex paginated threads depend on a private SQLite index. Archive import creates
   a separate legacy-history projection and uses native `thread/fork(path)`;
@@ -742,7 +771,9 @@ transport uncertainty also enqueue reconciliation for that Session. Recovery tak
 Session lock, validates the active owner and reconstructs its persisted batch before
 reading a saved result. There is no periodic database scan. `turn.recover` is internal
 and reads saved results only, without starting Harnesses or replaying tools. Recovery
-does not depend on the original WebSocket request ID.
+does not depend on the original WebSocket request ID. A Runtime still running the Turn answers
+`turn.running`: the Session leaves attention, recovery waits for the result, and stopping the Turn
+works as usual.
 
 ```bash
 cohub runtime status --space <space-id>
@@ -768,24 +799,55 @@ between has proof that nothing ran: recovery answers `notStarted`, and
 the Turn simply fails without asking for a stop confirmation, so its message can be sent again, and
 `runtime down` is not held by it. A Turn that fails before it starts drops its mark once the failure is sent. Without the mark the outcome stays unknown, as before. The receipt also records the process group of a
 harness Cohub started (not on Windows). A harness a lost Runtime left running finishes on its own; once a
-manager confirms the stop, the next Turn of that Session stops the group first, but only while its leader is
+manager confirms the stop, the group is stopped (at the latest by the Session's next Turn), but only while its leader is
 provably the recorded process: still running and started no later than the record, in the same boot. A group
 whose leader has exited, or whose id may have been reused, is left alone.
 
-Transport uncertainty is surfaced immediately on the active Session. Reconnect and
+A dropped connection has 60 seconds to come back, counted anew once a reconnected link has held for
+a heartbeat. After that, transport uncertainty is surfaced on the active Session. Reconnect and
 bounded queue retries can still recover a saved result; an explicit missing-result response
 keeps the Session in attention until Runtime reconnects or a manager confirms it stopped.
 Never infer that a disconnected execution has stopped.
+
+### Delivery
+
+Live, resumed and recovered Turns share one path. The Runtime appends every finished message to the Turn's
+journal (`journals/<turn-id>.jsonl`, beside its small receipt) and sends from there, so neither a lost
+connection nor a lost process loses it. Only a journal that holds `turn.end` is a result: after a crash the
+finished messages are still delivered, and the Turn stays unconfirmed. If the native file later shows the Turn's
+end, only what the journal lacks is appended, under new ordinals.
+
+- **Resume.** `turn.start` and `turn.recover` carry `persistedOrdinals`, the messages the server already has. The
+  Runtime sends only the others; a set rather than a position, because Codex can finish messages out of order.
+- **Flow control.** The server answers each persisted message with `turn.committed`. The Runtime keeps at most 4 MiB
+  unconfirmed, so a large result never fills a send buffer or delays heartbeats and other Turns.
+- **Deadlines** follow progress: a recovery waits 8 seconds for the next event, not for the whole result.
+- **Streaming** is best effort. A stream that joins late, or fell behind a slow link, continues from a snapshot of the
+  messages being written.
+- **Isolation.** Losing one request's server side (`turn.detach`) never stops the local Turn or the connection it shares.
+- **Settling.** When a manager confirms a stop, or a Runtime reports a Turn the server already finished, the server
+  answers `runtime.turn.settled`. A finished Turn's receipt is released. A confirmed stop also ends the local process;
+  its result stays on the machine until the Session's next Turn, no longer reported and no longer holding `runtime down`
+  or a background update.
+
+A Runtime announces this with `client.durableDelivery`; older Runtimes and servers keep replaying whole results.
+A single message over 32 MiB cannot be delivered: the Turn asks for attention and the message stays on the machine.
+Release Gateway first, then Agent, then the CLI.
+
+实时、续传和恢复共用一条发送路径：每条完成的消息先写入该 Turn 的日志，再从日志发送。服务端告知已落库的消息，
+Runtime 只补发缺少的部分，并逐条确认，未确认数据最多 4 MiB。断线后从断点继续，半条消息以快照接续；
+确认停止会同时终止本地进程，且不再上报。
 
 ## Boundaries
 
 - A Turn sent to a live terminal client runs in that process. Otherwise Cohub starts a Pi (or a
   private Codex app-server) for the Turn; in-process PTY handles and background terminals do not
   survive between such Turns. A shared Codex app-server keeps its threads loaded across Turns.
-- Verified with Pi 1.0.0 and 1.5.2 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
+- Verified with Pi 1.0.0 and 1.10.0 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
   experimental API; incompatible versions fail explicitly.
 - Cohub never grants an escalation by itself: Codex and Claude Code approvals are answered on a web
-  card by a person (or by the Harness's own reviewer in Auto approval) and declined when nobody
+  card or with `cohub spaces sessions approvals decide` by a person (or by the Harness's own
+  reviewer in Auto approval) and declined when nobody
   answers; Allow for this chat only repeats a person's answer. Pi
   read-only execution is rejected because it cannot enforce the requested limit.
 - Unknown execution outcomes remain active and block automatic takeover. Local

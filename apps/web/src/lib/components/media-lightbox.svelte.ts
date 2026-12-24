@@ -1,6 +1,13 @@
+import type { Info } from "lucide-svelte";
 import type { MediaRef } from "#lib/media/media-ask.svelte.ts";
 
-export type MediaType = "image" | "video" | "audio";
+export type MediaType = "image" | "video" | "audio" | "3d";
+
+export interface MediaAction {
+	label: string;
+	icon: typeof Info;
+	run: () => void;
+}
 
 export interface MediaItem {
 	type: MediaType;
@@ -8,7 +15,7 @@ export interface MediaItem {
 	src?: string;
 	resolve?: () => Promise<string | null>;
 	alt?: string;
-	/** Video poster or audio cover. */
+	/** Video poster, audio cover, or 3D model thumbnail. */
 	poster?: string;
 	/** Caption, e.g. the generation prompt. */
 	title?: string;
@@ -21,6 +28,7 @@ export interface MediaItem {
 	height?: number;
 	/** Opens the source record; the lightbox closes first. */
 	onDetails?: () => void;
+	actions?: MediaAction[];
 	ref?: MediaRef;
 }
 

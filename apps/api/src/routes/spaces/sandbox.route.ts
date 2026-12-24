@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { spaces } from "@cohub/db";
-import { useAuth, getOptionalAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { inheritedSource } from "../../lib/connection-authority.js";
+import { useAuth, getExecutionPrincipal, getOptionalAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { attachSandboxPublicEndpoints } from "../../sandbox-public-network.js";
 import { getSpaceSandboxBySpaceId, recoverSpaceSandbox } from "../../space-sandboxes.js";
 import { getSpaceById } from "../../space-sessions.js";
@@ -88,7 +89,7 @@ router.post("/:id/commands", async (c) => {
     data: {
       command,
       cwd,
-      source: "command_palette",
+      source: inheritedSource(getExecutionPrincipal(c)) ?? "command_palette",
       ...(sourceClientId ? { sourceClientId } : {}),
       ...(attribution ? { attribution } : {}),
     },

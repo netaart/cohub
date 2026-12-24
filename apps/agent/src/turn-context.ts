@@ -54,6 +54,7 @@ export function setActiveTurnContext(handle: SessionHandle, input: {
   handle.currentUserMessageId = input.userMessageId;
   handle.currentUserMessageMeta = input.userMeta;
   handle.currentLlmRound = input.llmRound ?? 0;
+  handle.suspendedRound = null;
 }
 
 export function clearActiveTurnContext(handle: SessionHandle, sessionId: string) {

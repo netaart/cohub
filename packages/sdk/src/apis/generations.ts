@@ -1,6 +1,8 @@
 import type {
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  EstimateGenerationRequest,
+  EstimateGenerationResponse,
   GenerationTaskResult,
 } from "@cohub/protocol/generation";
 import type { HttpTransport } from "../transport.js";
@@ -15,6 +17,13 @@ export type WaitGenerationTaskOptions = {
 
 const DEFAULT_INTERVAL_MS = 1500;
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
+const TIMEOUT_MARGIN_MS = 5 * 60 * 1000;
+
+function defaultTimeoutMs(payload: unknown): number {
+  const maxWait = (payload as { data?: { parameters?: { max_wait?: unknown } } } | null | undefined)?.data?.parameters?.max_wait;
+  if (typeof maxWait !== "number" || !Number.isFinite(maxWait)) return DEFAULT_TIMEOUT_MS;
+  return Math.max(DEFAULT_TIMEOUT_MS, maxWait * 1000 + TIMEOUT_MARGIN_MS);
+}
 
 function sleep(ms: number, signal?: AbortSignal) {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Generation wait aborted"));
@@ -87,9 +96,17 @@ export class GenerationsApi {
     });
   }
 
+  async estimate(request: EstimateGenerationRequest, options: { signal?: AbortSignal } = {}): Promise<EstimateGenerationResponse> {
+    return this.transport.request<EstimateGenerationResponse>("/api/generations/estimate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal: options.signal,
+    });
+  }
+
   async wait(taskRunId: string, options: WaitGenerationTaskOptions = {}): Promise<GenerationTaskResult> {
     const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const startedAt = Date.now();
 
     while (true) {
@@ -113,6 +130,7 @@ export class GenerationsApi {
         throw new Error(`${message}\ntask ID: ${taskRunId}`);
       }
 
+      const timeoutMs = options.timeoutMs ?? defaultTimeoutMs(detail.run.payload);
       const elapsedMs = Date.now() - startedAt;
       const remainingMs = timeoutMs - elapsedMs;
       if (remainingMs <= 0) {

@@ -18,7 +18,7 @@ export function enqueueSpaceHookFromEvent(input: {
   spaceId?: string | null;
   sessionId?: string | null;
   payload?: Record<string, unknown> | null;
-}) {
+}, reliable = false) {
   return maybeEnqueueSpaceHookTask({
     event: input,
     redis: redisCommandClient,
@@ -27,6 +27,7 @@ export function enqueueSpaceHookFromEvent(input: {
       ...options,
     }),
   }).catch((error) => {
+    if (reliable) throw error;
     logger.warn("[SpaceHooks] failed to enqueue space_hook.dispatch", {
       type: input.type,
       spaceId: input.spaceId,

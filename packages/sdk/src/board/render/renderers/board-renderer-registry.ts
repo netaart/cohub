@@ -24,6 +24,7 @@ import { taskCardRenderer } from "./task-card-renderer.js";
 import { textCardRenderer } from "./text-card-renderer.js";
 import { unknownCardRenderer } from "./unknown-card-renderer.js";
 import { videoCardRenderer } from "./video-card-renderer.js";
+import type { BoardScriptScreen } from "../../model/script-scene.js";
 
 export type BoardRenderPalette = {
 	bg: number;
@@ -41,7 +42,7 @@ export type BoardRenderPalette = {
 	legendary: number;
 };
 
-export type BoardScriptScreen = { zoom: number; x?: number; y?: number; place?: (point: { x: number; y: number }) => { x: number; y: number } };
+export type { BoardScriptScreen };
 
 export type BoardScriptHost = {
 	document?: (document: BoardDocument, time: number, screen?: BoardScriptScreen) => BoardDocument;
@@ -77,7 +78,7 @@ export const DEFAULT_BOARD_RENDER_LABELS: BoardRenderLabels = {
 	sessionUnavailable: "Unavailable",
 };
 
-export type BoardSessionStatus = "idle" | "approval" | "running" | "queued" | "stopping" | "failed" | "lost";
+export type BoardSessionStatus = "idle" | "approval" | "ask" | "running" | "queued" | "stopping" | "failed" | "lost";
 
 export type BoardSessionLive = {
 	title: string;

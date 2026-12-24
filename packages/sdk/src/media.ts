@@ -24,6 +24,15 @@ export {
 	videoFrameUrl,
 } from "@cohub/protocol/core";
 
+export {
+	isPreparableImageFile,
+	type PreparedImage,
+	type PreparedImageMimeType,
+	type PrepareImageOptions,
+	prepareImage,
+	type UnpreparedImage,
+} from "./image-prepare.js";
+
 export type MediaType = "image" | "video" | "audio";
 
 export type ResolvedFile = { url: string; media?: MediaFacts };
@@ -35,7 +44,7 @@ export type ResolveFileOptions = {
 };
 
 export type MediaPreviewSource = {
-	type: MediaType;
+	type: MediaType | "3d";
 	url?: string | null;
 	/** Provider cover or poster: art chosen for the work, so it ranks first. */
 	previewUrl?: string | null;

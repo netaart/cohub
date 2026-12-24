@@ -29,6 +29,11 @@ const input = (harness: LocalHarness): RuntimeTurnInput => ({
 });
 const config = (harnesses: NativeConfig["harnesses"]): NativeConfig => ({ version: 2, identity: "i", spaceId: "s", root: "/a", harnesses, enabledAt: "2026-01-01T00:00:00.000Z", codexShared: false });
 const collect = async <T>(values: AsyncIterable<T>) => { const items: T[] = []; for await (const value of values) items.push(value); return items; };
+const savedEvents = async (results: ExecutionResults, turn: RuntimeTurnInput, requestId?: string) => {
+  const saved = await results.recover(turn, requestId);
+  if (!saved || saved === NOT_STARTED) return saved;
+  return await collect(saved.journal.events());
+};
 const session = (root: string, harness: LocalHarness = "codex") => ({ harness, nativeSessionId: crypto.randomUUID(), path: join(root, `${harness}.jsonl`), cwd: root });
 
 test("native sync consent is idempotent per directory and harness", () => {
@@ -78,13 +83,45 @@ test("execution receipts stream in bounded batches and replay only the same exec
     const event: RuntimeExecutionEvent = { type: "turn.end", message: { ordinal: 0, content: [{ type: "text", text: "saved result" }], stopReason: "stop" }, resume: "new" };
     await results.start(session(root), turn, "request");
     await results.record(session(root), turn, "request", [event]);
-    assert.deepEqual((await results.recover(turn, "request"))?.events, [event]);
+    assert.deepEqual(await savedEvents(results, turn, "request"), [event]);
     await assert.rejects(() => results.recover(turn, "another request"), /execution identity/);
     assert.equal(await results.recover({ ...turn, turnId: previousTurn }), null, "another Turn of the Session is not this result");
     assert.deepEqual(await results.pendingTurnIds(sessionId), [turnId]);
     await assert.rejects(() => results.acknowledge(sessionId, previousTurn), /identity/);
     await results.acknowledge(sessionId, turnId);
     assert.equal(await results.recover(turn), null);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("completing a journal from the native file adds what it lacks and keeps what may be delivered already", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cohub-runtime-complete-"));
+  try {
+    const path = join(root, "rollout.jsonl"), turn = input("codex");
+    const native = { harness: "codex" as const, nativeSessionId: crypto.randomUUID(), path, cwd: root };
+    const said = (text: string) => ({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } });
+    const started = [
+      { type: "session_meta", payload: { id: native.nativeSessionId, cwd: root } },
+      { type: "event_msg", payload: { type: "turn_started", turn_id: "current" } },
+      { type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", client_id: turnId, content: [{ type: "input_text", text: "question" }] } } },
+      said("first"),
+      { type: "response_item", payload: { type: "function_call", name: "exec", call_id: "call", arguments: "{}" } },
+      { type: "response_item", payload: { type: "function_call_output", call_id: "call", output: "ok" } },
+    ];
+    // Live, Codex reports each item as a message of its own; its file groups them.
+    const live: RuntimeExecutionEvent[] = [
+      { type: "message.commit", message: { ordinal: 0, content: [{ type: "text", text: "first" }], stopReason: "stop" } },
+      { type: "message.commit", message: { ordinal: 1, content: [{ type: "tool_use", id: "call", name: "bash", input: {} }, { type: "tool_result", tool_use_id: "call", content: "ok" }], stopReason: "stop" } },
+    ];
+    await writeFile(path, started.map(jsonl).join(""));
+    await new ExecutionResults(root).record(native, turn, null, live.filter((event) => event.type === "message.commit"));
+    assert.deepEqual(await savedEvents(new ExecutionResults(root), turn), live, "a Turn still running delivers what it finished");
+    await appendFile(path, [said("second"), said("done"), { type: "event_msg", payload: { type: "turn_complete", turn_id: "current" } }].map(jsonl).join(""));
+    const events = await savedEvents(new ExecutionResults(root), turn);
+    assert(Array.isArray(events));
+    assert.deepEqual(events.slice(0, 2), live);
+    assert.deepEqual(events.map((event) => event.message.ordinal), events.map((_, index) => index), "no ordinal is used twice");
+    assert.equal(events.at(-1)?.type, "turn.end");
+    assert.deepEqual(events.slice(2).flatMap((event) => event.message.content.map((block) => block.type === "text" ? block.text : block.type)), ["second", "done"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -165,12 +202,12 @@ test("a receipt without a result recovers a finished Turn from the native file b
       { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "native answer" }] } },
       { type: "event_msg", payload: { type: "turn_complete", turn_id: "current" } },
     ].map(jsonl).join(""));
-    const recovered = await results.recover(turn);
-    assert(recovered, "a finished Turn is found by the id Cohub gave it");
-    const final = recovered.events.at(-1);
+    const recovered = await savedEvents(results, turn);
+    assert(Array.isArray(recovered), "a finished Turn is found by the id Cohub gave it");
+    const final = recovered.at(-1);
     assert.equal(final?.type, "turn.end");
     assert(final.message.content.some((block) => block.type === "text" && block.text === "native answer"));
-    assert.deepEqual((await results.recover(turn))?.events, recovered.events, "the recovered result is kept and replays identically");
+    assert.deepEqual(await savedEvents(new ExecutionResults(join(root, "state")), turn), recovered, "the recovered result is kept and replays identically");
 
     const aborted = { ...turn, sessionId: crypto.randomUUID(), turnId: crypto.randomUUID() };
     await results.start(native, aborted, null);

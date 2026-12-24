@@ -1,6 +1,5 @@
 export {
   expireReferralClaims,
-  isNewReferralAccount,
   referralClaimExpiresAt,
   REFERRAL_CLAIM,
 } from "./claims.js";

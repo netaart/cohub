@@ -132,22 +132,24 @@ const deliver = (event: { id: string }, signingKey = key) => {
   return parseBillingWebhook({ rawBody: new TextEncoder().encode(rawBody), headers });
 };
 
-test("real payments carry the payer and payment time", async () => {
-  for (const event of [
-    orderPaid(),
-    orderPaid({ source: "provider_payment" }),
-    orderPaid({ reason: "subscription_create" }),
-    orderPaid({ reason: "subscription_cycle" }),
-    subscriptionActivated(),
-    iapOrderPaid(),
-  ]) {
+test("paid charges carry the payer, payment time and product", async () => {
+  for (const [event, paidAmountUsd] of [
+    [orderPaid(), 10],
+    [orderPaid({ paid: 900 }), 9],
+    [orderPaid({ source: "provider_payment" }), 10],
+    [orderPaid({ reason: "subscription_create" }), 10],
+    [orderPaid({ reason: "subscription_cycle" }), 10],
+    [subscriptionActivated(), 20],
+    [iapOrderPaid(), null],
+    [iapOrderPaid(true), null],
+  ] as const) {
     const parsed = await deliver(event);
     assert.equal(parsed.id, event.id);
-    assert.deepEqual(parsed.payment, { userId: "user-1", paidAt: new Date(paidAt) });
+    assert.deepEqual(parsed.payment, { userId: "user-1", paidAt: new Date(paidAt), productKey: product.key, paidAmountUsd });
   }
 });
 
-test("redemptions, manual grants, free charges, IAP sandbox purchases and other businesses are not payments", async () => {
+test("redemptions, manual grants, free charges and other businesses are not payments", async () => {
   for (const event of [
     orderPaid({ source: "redemption" }),
     orderPaid({ source: "manual" }),
@@ -156,7 +158,6 @@ test("redemptions, manual grants, free charges, IAP sandbox purchases and other 
     subscriptionActivated({ source: "redemption" }),
     subscriptionActivated({ source: "manual" }),
     subscriptionActivated({ paid: 0 }),
-    iapOrderPaid(true),
   ]) {
     assert.equal((await deliver(event)).payment, null);
   }

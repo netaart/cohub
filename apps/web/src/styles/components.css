@@ -19,13 +19,14 @@
 		font-weight: 500;
 		cursor: pointer;
 		transition:
-			background-color 120ms ease,
-			opacity 120ms ease,
-			scale 120ms var(--ease-out);
+			background-color var(--motion-fast) var(--ease-out),
+			opacity var(--motion-fast) var(--ease-out),
+			scale var(--motion-fast) var(--ease-out);
 
 		@media (prefers-reduced-motion: no-preference) {
-			&:active:not(:disabled) {
+			&:active:not(:disabled, :focus-visible, [aria-disabled="true"]) {
 				scale: 0.97;
+				transition-duration: var(--motion-touch);
 			}
 		}
 
@@ -94,8 +95,8 @@
 		text-align: left;
 		cursor: pointer;
 		transition:
-			background-color 90ms ease,
-			color 90ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 
 		& > svg {
 			width: 14px;
@@ -191,6 +192,26 @@
 		}
 	}
 
+	.modal-portal .dialog-surface {
+		max-width: var(--dialog-max-width);
+	}
+
+	@media (horizontal-viewport-segments: 2) {
+		.modal-portal {
+			justify-content: flex-start;
+			padding-left: calc(env(viewport-segment-left 1 0, 0px) + 1rem);
+			padding-right: 1rem;
+		}
+
+		.modal-portal .dialog-surface {
+			margin-inline: auto;
+			max-width: min(
+				var(--dialog-max-width),
+				calc(env(viewport-segment-width 1 0, 100vw) - 2rem)
+			);
+		}
+	}
+
 	.entity-icon {
 		position: relative;
 		display: inline-block;
@@ -283,8 +304,8 @@
 		font-weight: 500;
 		white-space: nowrap;
 		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 
 		@media (hover: hover) {
 			&:hover {
@@ -296,9 +317,9 @@
 			color: var(--text-secondary);
 		}
 
-		&:is([aria-selected="true"], [aria-checked="true"]) {
+		&:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
 			background: var(--tab-key-selected-bg);
-			color: var(--text-primary);
+			color: var(--tab-key-selected-fg);
 		}
 	}
 
@@ -325,7 +346,7 @@
 		background: var(--bg-input);
 		box-shadow: 0 1px 2px oklch(0% 0 0 / 0.08);
 		translate: calc(100% * var(--segmented-index)) 0;
-		transition: translate 240ms var(--ease-out);
+		transition: translate var(--motion-standard) var(--ease-out);
 	}
 
 	.segmented-item {
@@ -339,7 +360,7 @@
 		color: var(--text-tertiary);
 		white-space: nowrap;
 		cursor: pointer;
-		transition: color 150ms ease;
+		transition: color var(--motion-standard) var(--ease-out);
 
 		@media (hover: hover) {
 			&:hover:not(:disabled) {
@@ -415,9 +436,9 @@
 		color: var(--text-secondary);
 		cursor: pointer;
 		transition:
-			background-color 100ms ease,
-			border-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			border-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 
 		@media (hover: hover) {
 			&:hover:not(:disabled) {
@@ -432,7 +453,8 @@
 		}
 
 		&:active:not(:disabled) {
-			background: var(--bg-hover);
+			background: var(--bg-hover-strong);
+			transition-duration: 0s;
 		}
 
 		&[aria-pressed="true"],
@@ -464,9 +486,9 @@
 		background: var(--chip-color, transparent);
 		cursor: pointer;
 		transition:
-			scale 100ms var(--ease-out),
-			border-color 100ms ease,
-			box-shadow 100ms ease;
+			scale var(--motion-touch) var(--ease-out),
+			border-color var(--motion-touch) var(--ease-out),
+			box-shadow var(--motion-touch) var(--ease-out);
 
 		@media (prefers-reduced-motion: no-preference) {
 			@media (hover: hover) {
@@ -495,6 +517,31 @@
 		background: var(--border-subtle);
 	}
 
+	:is(.icon-key, .tab-key, .menu-item, [role="switch"], .segmented-item, .tool-key):focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: -2px;
+	}
+
+	.copy-feedback.copied { color: var(--success-700); }
+
+	.icon-key {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 24px;
+		min-height: 24px;
+		cursor: pointer;
+		&:active:not(:disabled) { background-color: var(--bg-active); }
+	}
+
+	@media (pointer: coarse) {
+		.composer-submit {
+			min-width: 44px;
+			min-height: 44px;
+			margin: -4px;
+		}
+	}
+
 	.toggle-track {
 		position: relative;
 		display: inline-block;
@@ -503,7 +550,7 @@
 		height: 16px;
 		border-radius: 999px;
 		background: var(--border-strong);
-		transition: background-color 150ms ease;
+		transition: background-color var(--motion-standard) var(--ease-out);
 
 		:where([role="switch"][aria-checked="true"]) & {
 			background: var(--brand);
@@ -523,7 +570,7 @@
 		border-radius: 999px;
 		background: var(--brand-contrast-fg);
 		box-shadow: 0 1px 2px var(--shadow-medium);
-		transition: transform 150ms ease;
+		transition: transform var(--motion-standard) var(--ease-out);
 
 		:where([role="switch"][aria-checked="true"]) & {
 			transform: translateX(12px);
@@ -545,6 +592,42 @@
 	}
 }
 
+.segmented:has(:focus-visible) .segmented-thumb,
+[role="switch"]:focus-visible .toggle-thumb {
+	transition: none;
+}
+
+@keyframes feedback-in {
+	from { opacity: 0; }
+}
+
+.copy-feedback {
+	&:not(.copied) > svg:last-child,
+	&.copied > svg:first-child {
+		display: none;
+	}
+
+	&.copied,
+	&.copy-failed {
+		opacity: 1;
+	}
+
+	&.copy-failed {
+		color: var(--color-status-error);
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.feedback-in,
+	.copy-feedback.copied > svg:last-child {
+		animation: feedback-in var(--motion-fast) var(--ease-out);
+	}
+}
+
+:is(.primary-key, .secondary-key, .danger-key, .tool-key, .icon-key)[aria-busy="true"]:not(:disabled) {
+	cursor: progress;
+}
+
 @keyframes spinner-turn {
 	to {
 		rotate: 1turn;
@@ -557,8 +640,6 @@
 	}
 
 	.segmented-thumb,
-	.tool-key,
-	.toggle-track,
 	.toggle-thumb {
 		transition: none;
 	}

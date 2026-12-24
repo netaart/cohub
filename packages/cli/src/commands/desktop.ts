@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import {
-  HttpError,
   type CohubHttpClient,
   type DesktopCommandRecord,
   type DesktopCall,
@@ -22,7 +21,6 @@ export { resolveOpenSurface };
 
 const FILE_SCHEME = "file://";
 const APP_SCHEME = "app://";
-const LEGACY_WORK_SCHEME = "work://";
 
 type OpenTarget =
   | { kind: "file"; path: string }
@@ -64,8 +62,7 @@ function hasFileScheme(value: string): boolean {
 }
 
 function hasAppScheme(value: string): boolean {
-  const lowered = value.toLowerCase();
-  return lowered.startsWith(APP_SCHEME) || lowered.startsWith(LEGACY_WORK_SCHEME);
+  return value.toLowerCase().startsWith(APP_SCHEME);
 }
 
 type OpenOptions = {
@@ -76,6 +73,7 @@ type OpenOptions = {
   commandId?: string;
   timeoutMs?: string;
   noWait?: boolean;
+  reply?: boolean;
   json?: boolean;
   /** Surface role for app targets (`window` | `overlay`). */
   as?: string;
@@ -140,14 +138,9 @@ async function resolveOpenTarget(
 
   const spaceId = await resolveOptionalSpaceId(command);
   const path = spaceId && (await resolveSpacePath(spaceId, value).catch(() => null));
-  if (spaceId && path) {
-    try {
-      await client.space(spaceId).files.read(path);
-      return { kind: "file", path };
-    } catch (cause: unknown) {
-      if (!(cause instanceof HttpError) || cause.status !== 404) throw cause;
-    }
-  }
+  const entry = spaceId && path ? await client.space(spaceId).files.stat(path) : null;
+  if (entry?.type === "dir") throw new Error(`${value} is a directory, not a file.`);
+  if (entry) return { kind: "file", path: entry.path };
   return resolveAppTarget(client, value);
 }
 
@@ -156,7 +149,7 @@ function reportDispatch(record: DesktopCommandRecord): void {
     reportOutcome(record, Boolean(record.command.call));
     return;
   }
-  ok(`Desktop command dispatched (${record.commandId})`);
+  ok(`Desktop command dispatched (${record.commandId}); check it with \`cohub desktop get ${record.commandId} --wait\``);
 }
 
 function reportOutcome(record: DesktopCommandRecord, called: boolean): void {
@@ -181,6 +174,9 @@ async function openWindow(target: string, opts: OpenOptions, command: Command): 
   if (opts.noWait && opts.timeoutMs !== undefined) {
     return error("Conflicting wait options", "Use either --no-wait or --timeout-ms, not both.");
   }
+  if (opts.noWait && opts.reply) {
+    return error("Conflicting wait options", "--reply already returns at once; drop --no-wait.");
+  }
   if (opts.as !== undefined && opts.as !== "window" && opts.as !== "overlay") {
     return error("Invalid surface", "--as must be one of: window, overlay.");
   }
@@ -198,30 +194,33 @@ async function openWindow(target: string, opts: OpenOptions, command: Command): 
       ? { method: opts.call, ...(callInput === undefined ? {} : { input: callInput }) }
       : undefined;
 
-    const input = {
-      command: {
-        type: "desktop.open" as const,
-        target:
-          resolved.kind === "file"
-            ? resolved
-            : {
-                kind: "app" as const,
-                appId: resolved.appId,
-                label: resolved.label,
-                ...(resolved.launch.search || resolved.launch.hash ? { launch: resolved.launch } : {}),
-                ...(resolveOpenSurface(opts.as, resolved.surface) ? { surface: "overlay" as const } : {}),
-              },
-        ...(call ? { call } : {}),
-      },
+    const record = await client.desktop.open({
+      type: "desktop.open",
+      target:
+        resolved.kind === "file"
+          ? resolved
+          : {
+              kind: "app",
+              appId: resolved.appId,
+              label: resolved.label,
+              ...(resolved.launch.search || resolved.launch.hash ? { launch: resolved.launch } : {}),
+              ...(resolveOpenSurface(opts.as, resolved.surface) ? { surface: "overlay" as const } : {}),
+            },
+      ...(call ? { call } : {}),
+    }, {
       ...(opts.client ? { targetClientId: opts.client } : {}),
       ...(opts.commandId ? { commandId: opts.commandId } : {}),
-    };
-    const record = opts.noWait
-      ? (await client.desktop.create(input)).command
-      : await client.desktop.run(input, { timeoutMs });
+      wait: !opts.noWait,
+      reply: opts.reply,
+      timeoutMs,
+    });
 
     if (jsonRequested(opts)) return outJson(record);
-    if (opts.noWait) return reportDispatch(record);
+    if (opts.reply && !record.settledAt) {
+      console.log(`Desktop command sent (${record.commandId}). Its outcome arrives as a follow-up message; finish independent work or end this turn.`);
+      return;
+    }
+    if (opts.noWait || opts.reply) return reportDispatch(record);
     reportOutcome(record, Boolean(call));
   } catch (e: unknown) {
     if (e instanceof Error && e.name === "AppRefParseError") return error(e.message);
@@ -242,12 +241,13 @@ Examples:
   cohub desktop open <app-id> --as overlay
   cohub desktop open <app-id> --call selection.get
   cohub desktop open <app-id> --call board.focus --data '{"nodeId":"n1"}'
+  cohub desktop open <app-id> --call picker.choose --reply
+  cohub desktop get <command-id> --wait
 `;
 
 const OPEN_NOTES = `
 Notes:
-  - Use file:// and app:// to make the target explicit; the legacy work://
-    scheme is still accepted.
+  - Use file:// and app:// to make the target explicit.
   - A plain target checks the explicit Space or current directory Runtime binding for a file before resolving an app; it does not fall back to Home.
   - Opening a window is idempotent; repeating it re-activates the same tab.
   - A desktop that does not respond within ${DESKTOP_COMMAND_ACCEPT_TIMEOUT_MS / 1_000} seconds (closed, asleep, or
@@ -257,31 +257,50 @@ Notes:
     <meta name="cohub:surface" content="overlay"> opens as an overlay.
   - --call waits for the app to announce readiness, then invokes the method.
   - Which methods exist is up to the app author.
+  - --reply (in an agent's Turn) returns at once; the outcome, or a timeout
+    after --timeout-ms, arrives in this chat as a follow-up message. Use it
+    when the App waits on a person, so the agent need not hold its Turn.
 `;
 
-function registerOpen(parent: Command, deprecated: boolean): void {
-  const open = parent
-    .command(deprecated ? "preview <app-or-file>" : "open <app-or-file>")
-    .description(deprecated ? "Deprecated: use `cohub desktop open`" : "Open a file or app window on the Cohub desktop, optionally calling an app method")
+function registerOpen(parent: Command): void {
+  parent
+    .command("open <app-or-file>")
+    .description("Open a file or app window on the Cohub desktop, optionally calling an app method")
     .option("--call <method>", "Method the app registered via client.app.surface.handle()")
     .option("--data <json>", "Inline JSON input for --call")
     .option("-i, --input <file>", "JSON input file for --call; use - for stdin")
     .option("--client <clientId>", "Target a specific desktop instance of your account")
     .option("--command-id <id>", "Stable id so retries never dispatch twice")
     .option("--no-wait", "Dispatch the command and exit without waiting for a result")
+    .option("--reply", "In an agent's Turn: return now and get the outcome as a follow-up message")
     .option("--as <surface>", "Surface role for app targets: window (default) or overlay")
     .option(
       "--timeout-ms <ms>",
       `How long to wait for the desktop (default: ${DESKTOP_COMMAND_OPEN_TIMEOUT_MS}, or ${DESKTOP_COMMAND_DEFAULT_TIMEOUT_MS} with --call; max: ${DESKTOP_COMMAND_MAX_TIMEOUT_MS})`,
     )
     .option("--json", "Output as JSON")
-    .action(async (target: string, opts: OpenOptions, thisCommand: Command) => {
-      if (deprecated) {
-        ok("Deprecated: `cohub ui preview` is now `cohub desktop open`.");
+    .addHelpText("after", OPEN_HELP + OPEN_NOTES)
+    .action((target: string, opts: OpenOptions, thisCommand: Command) => openWindow(target, opts, thisCommand));
+}
+
+function registerGet(parent: Command): void {
+  parent
+    .command("get <commandId>")
+    .description("Show a desktop command and its outcome")
+    .option("--wait", "Wait until the desktop reports a result")
+    .option("--timeout-ms <ms>", `How long --wait waits (max: ${DESKTOP_COMMAND_MAX_TIMEOUT_MS})`)
+    .option("--json", "Output as JSON")
+    .action(async (commandId: string, opts: { wait?: boolean; timeoutMs?: string; json?: boolean }) => {
+      const timeoutMs = parseTimeout(opts.timeoutMs);
+      try {
+        const record = await createClient().desktop.get(commandId, { wait: opts.wait, timeoutMs });
+        if (jsonRequested(opts)) return outJson(record);
+        if (record.status === "pending") return ok(`Pending (${record.commandId})`);
+        reportOutcome(record, Boolean(record.command.call));
+      } catch (e: unknown) {
+        handleHttp(e);
       }
-      await openWindow(target, opts, thisCommand);
     });
-  open.addHelpText("after", deprecated ? OPEN_NOTES : OPEN_HELP + OPEN_NOTES);
 }
 
 export function registerDesktop(program: Command): void {
@@ -289,13 +308,6 @@ export function registerDesktop(program: Command): void {
     .command("desktop")
     .description("Drive the Cohub desktop that started this chat");
 
-  registerOpen(desktop, false);
-}
-
-export function registerLegacyUi(program: Command): void {
-  const ui = program
-    .command("ui", { hidden: true })
-    .description("Deprecated: use `cohub desktop open`")
-    .addHelpText("after", OPEN_HELP);
-  registerOpen(ui, true);
+  registerOpen(desktop);
+  registerGet(desktop);
 }

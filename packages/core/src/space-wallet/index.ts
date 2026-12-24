@@ -7,7 +7,7 @@ import { trialCreditBlocked, type TrialCreditGuard } from "./trial-guard.js";
 
 export { spaceWalletCustomerId } from "./customer.js";
 export { pinMessageBillingPayer, readMessageBillingPayers, resolveWalletMessageEligibility } from "./message-payer.js";
-export { walletCreditsUsable } from "./policy.js";
+export { isPaidCreditGrant, walletCreditsUsable } from "./policy.js";
 export * from "./transfer.js";
 export * from "./trial-guard.js";
 

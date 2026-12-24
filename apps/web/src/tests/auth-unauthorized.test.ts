@@ -71,3 +71,24 @@ test("an exactly matched rejected credential keeps the existing recovery path", 
 		},
 	);
 });
+
+test("a signed-out reader stays on the page", () => {
+	const signedOut = snapshot({ token: null, lastResolutionSucceeded: false });
+	assert.deepEqual(
+		decideUnauthorizedRecovery({
+			snapshot: signedOut,
+			rejectedGeneration: 4,
+			matchesRejectedToken: matcherFor(null),
+			readerView: true,
+		}),
+		{ action: "ignore", reason: "signed_out_reader" },
+	);
+	assert.equal(
+		decideUnauthorizedRecovery({
+			snapshot: signedOut,
+			rejectedGeneration: 4,
+			matchesRejectedToken: matcherFor(null),
+		}).action,
+		"recover",
+	);
+});

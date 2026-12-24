@@ -99,3 +99,52 @@ export function docsJsonLd(input: {
 		"@graph": graph,
 	});
 }
+
+export function appJsonLd(input: {
+	origin: string | null | undefined;
+	description: string;
+	locale: "en" | "zh";
+	withSite?: boolean;
+	sameAs?: string[];
+}): string {
+	const origin = siteOrigin(input.origin);
+	const home = canonicalUrl(origin, input.locale === "zh" ? "/zh" : "/");
+	const app = {
+		"@type": "SoftwareApplication",
+		"@id": `${origin}/#app`,
+		name: "Cohub",
+		url: home,
+		description: input.description,
+		applicationCategory: "BusinessApplication",
+		operatingSystem: "Web, macOS, Windows, Linux, Android",
+		downloadUrl: canonicalUrl(
+			origin,
+			input.locale === "zh" ? "/zh/download" : "/download",
+		),
+		image: defaultOgImage(origin),
+		offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+		inLanguage: input.locale === "zh" ? "zh-CN" : "en",
+	};
+	const graph = input.withSite
+		? [
+				{
+					"@type": "Organization",
+					"@id": `${origin}/#organization`,
+					name: "Cohub",
+					url: `${origin}/`,
+					logo: defaultOgImage(origin),
+					sameAs: input.sameAs ?? [],
+				},
+				{
+					"@type": "WebSite",
+					"@id": `${origin}/#website`,
+					name: "Cohub",
+					url: home,
+					inLanguage: app.inLanguage,
+					publisher: { "@id": `${origin}/#organization` },
+				},
+				{ ...app, publisher: { "@id": `${origin}/#organization` } },
+			]
+		: [app];
+	return JSON.stringify({ "@context": "https://schema.org", "@graph": graph });
+}

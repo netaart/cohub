@@ -32,7 +32,7 @@ type SpaceDecisionResult = {
 };
 ```
 
-`GET /api/models?modelType=decision` lists the catalog the caller can use: `provider`, `id`, `name`, `hidden`, `input`, `maxImages`, `default` (the model chosen when a request names none) and `offer`. Connection fields are never returned.
+`GET /api/models?modelType=decision` lists the catalog the caller can use: `provider`, `id`, `name`, `hidden`, `input`, `maxImages`, `default` (the model chosen when a request names none) and `offer`. Connection fields are never returned. Without a token it lists the platform catalog without hidden models, except a hidden default.
 
 Without `model`, selection follows catalog order like LLM completions: use the first visible model, or the first configured model if all are hidden. With `provider`, apply the same rule within that provider. An explicit model ID may select a hidden model. Put the preferred default first in the catalog; image capability does not change the order.
 

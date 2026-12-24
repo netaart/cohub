@@ -8,7 +8,7 @@ seoDescription: 在 Cohub 资源库收件箱中集中处理对话 @ 提及、任
 
 ## 网页端收件箱
 
-从 **资源库 → 通知**（`/spaces/inbox`；访问 `/inbox` 会自动跳转到 `/spaces/inbox`）打开收件箱。
+从 **资源库 → 通知**（`/inbox`）打开收件箱。
 
 - **视图与未读计数：** 支持切换 **全部** 与 **未读**，按最新更新时间倒序分页加载（每页 30 条），并通过 `inbox.changed` 事件在已打开的标签页和设备间实时同步。未读角标上限显示为 `99+`。
 - **分组与合并：** 相同分组键的通知会自动合并为一条记录而非刷屏。`@` 提及按单次回合（`mention:<turnId>`）或单个共享 BYOK Provider（`byok.shared:<providerId>`）分组；任务更新（`turn.finished`）按对话（`turn:<sessionId>`）合并。当同一分组出现新事件时，该条目会重新置顶并恢复为未读，将最新触发者移至首位，同时递增合并计数（如 `N 次更新`）。
@@ -19,11 +19,13 @@ seoDescription: 在 Cohub 资源库收件箱中集中处理对话 @ 提及、任
 
 ## 通知类型、渠道与投递机制
 
-Cohub 当前提供两类通知，每类都可独立开关 **收件箱（`inbox`）**、**推送（`push`）** 和 **邮件（`email`）** 三个渠道，任意渠道均可单独启用。
+Cohub 当前提供四类通知，每类都可独立开关 **收件箱（`inbox`）**、**推送（`push`）** 和 **邮件（`email`）** 三个渠道，任意渠道均可单独启用。
 
 | 类型（`CLI / API`） | 网页端名称 | 触发条件 | 分组键 | 默认渠道 |
 | --- | --- | --- | --- | --- |
 | `mention` | **提及** | 有人在对话 prompt 或 note 中 `@` 提及你（单回合最多通知 20 位具备 `session.view` 权限的用户，不包含作者本人），或将 BYOK 订阅共享给你 | `mention:<turnId>` 或 `byok.shared:<providerId>` | 收件箱：开，推送：开，邮件：开 |
+| `gift` | **礼物** | 有人直接把余额送给你；有人领取了你的礼品卡链接；你送出的礼物暂时没送到、之后补送成功；或你送出的礼物没能完成、金额已退回。你自己刚做的操作不会再通知你 | `gift:<giftId>` | 收件箱：开，推送：开，邮件：开 |
+| `input.requested` | **需要你回答** | Agent、脚本或 hook 在对话中向你提问并等待回答，包括 hook 在消息发出前请你确认 | `ask:<askId>` | 收件箱：开，推送：开，邮件：关 |
 | `turn.finished` | **你的任务** | 你发起的对话回合结束（`completed`）或失败（`failed`）。note 不会触发；由 Agent 或自动化发起且成功完成的回合不发通知，但失败时仍会提醒 | `turn:<sessionId>` | 收件箱：关，推送：开，邮件：关 |
 
 ### 推送投递与 5 秒前台吸收机制
@@ -72,7 +74,7 @@ cohub notifications                               # 等同于 `cohub notificatio
 cohub notifications prefs --set turn.finished.inbox=on mention.email=off
 ```
 
-以上命令均支持 `--json` 输出。规则格式为 `<kind>.<channel>=on|off`，其中 `<kind>` 为 `mention` 或 `turn.finished`，`<channel>` 为 `inbox`、`push` 或 `email`。
+以上命令均支持 `--json` 输出。规则格式为 `<kind>.<channel>=on|off`，其中 `<kind>` 为 `mention`、`gift`、`input.requested` 或 `turn.finished`，`<channel>` 为 `inbox`、`push` 或 `email`。
 
 ## 边界与常见错误
 

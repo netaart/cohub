@@ -1,6 +1,7 @@
 import type {
 	BillingBalanceActivity,
 	BillingBalanceActivityFilter,
+	Gift,
 } from "@neta-art/cohub";
 import { ActivityFeed } from "#lib/features/billing/activity-feed.svelte.ts";
 import { AccountResource } from "#lib/features/settings/account-resource.svelte.ts";
@@ -21,7 +22,9 @@ export function billingActivity(filter: BillingActivityFilter) {
 	let feed = billingActivityFeeds.get(filter);
 	if (!feed) {
 		const name =
-			filter === "all" ? "billing-activity" : `billing-activity:${filter}`;
+			filter === "all"
+				? "billing-activity-v2"
+				: `billing-activity-v2:${filter}`;
 		feed = new ActivityFeed(name, (cursor) =>
 			sdk.billing
 				.getBalanceActivities({
@@ -35,12 +38,12 @@ export function billingActivity(filter: BillingActivityFilter) {
 	return feed;
 }
 
-export const referrals = new AccountResource("referrals-v3", () =>
-	sdk.referrals.getMine(),
+export const sentGifts = new ActivityFeed<Gift>("gifts-sent", (cursor) =>
+	sdk.gifts.list(cursor),
 );
 
-export const channels = new AccountResource("channels", () =>
-	sdk.channels.list(),
+export const referrals = new AccountResource("referrals-v4", () =>
+	sdk.referrals.getMine(),
 );
 
 export const rules = new AccountResource("home-rules", () =>
@@ -49,4 +52,12 @@ export const rules = new AccountResource("home-rules", () =>
 
 export const byok = new AccountResource("byok-providers", () =>
 	sdk.byok.list(),
+);
+
+export const machines = new AccountResource("machines-v1", () =>
+	sdk.machines.list(),
+);
+
+export const connections = new AccountResource("connections-v4", () =>
+	sdk.connections.list(),
 );

@@ -21,6 +21,7 @@ export function isPublicLocalePath(pathname: string): boolean {
 	if (
 		pathname.startsWith("/docs") ||
 		pathname.startsWith("/pricing") ||
+		pathname.startsWith("/download") ||
 		pathname.startsWith("/changelog") ||
 		pathname.startsWith("/trending")
 	) {

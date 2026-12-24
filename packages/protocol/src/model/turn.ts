@@ -11,19 +11,45 @@ export type SessionTurnStatus =
   | "queued"
   | "running"
   | "abort_requested"
+  | "suspended"
   | "completed"
   | "failed"
   | "interrupted"
   | "merged"
   | "cancelled";
 export type SessionTurnIntent = "steer" | "followup" | "compact";
-export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note";
+export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note" | "system_prompt" | "voice";
+
+export const RECORD_ONLY_TURN_KINDS = ["note", "system_prompt", "voice"] as const satisfies readonly SessionTurnExecutionKind[];
+export const isRecordOnlyTurn = (turn: { executionKind?: string | null }) =>
+  (RECORD_ONLY_TURN_KINDS as readonly string[]).includes(turn.executionKind ?? "agent");
 
 export const isAgentTurn = (turn: { executionKind?: SessionTurnExecutionKind }) =>
   (turn.executionKind ?? "agent") === "agent";
 
 export const continuesSessionRequest = (turn: { executionKind?: SessionTurnExecutionKind; status?: SessionTurnStatus; intent?: SessionTurnIntent }) =>
   isAgentTurn(turn) && turn.status !== "cancelled" && turn.intent !== "compact";
+
+export type TurnSuspension = {
+  askId: string;
+  toolCallId: string;
+  output: string;
+  messageId: string;
+  ordinal: number;
+  suspendedAt: string;
+  replays?: number;
+};
+
+export function readTurnSuspension(meta: unknown): TurnSuspension | null {
+  const value = meta && typeof meta === "object" ? (meta as { suspension?: unknown }).suspension : null;
+  if (!value || typeof value !== "object") return null;
+  const { askId, toolCallId, output, messageId, ordinal, suspendedAt, replays } = value as Record<string, unknown>;
+  if (typeof askId !== "string" || typeof toolCallId !== "string" || typeof messageId !== "string" || typeof ordinal !== "number") return null;
+  return {
+    askId, toolCallId, output: typeof output === "string" ? output : "", messageId, ordinal, suspendedAt: typeof suspendedAt === "string" ? suspendedAt : "",
+    ...(typeof replays === "number" && replays > 0 ? { replays } : {}),
+  };
+}
 
 /** Turn states that end a Turn; a native Turn in one of them is settled on both sides. */
 export const SETTLED_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled", "merged"] as const;
@@ -188,6 +214,9 @@ export type SessionTurnIndexItem = {
   /** Present on current turn index payloads; older caches may omit them. */
   intent?: SessionTurnIntent;
   harness?: HarnessKind;
+  mode?: "chat";
+  cacheTtl?: "1h";
+  systemPrompt?: { filename: string | null };
   userUuid?: string | null;
   authorProfile?: SessionTurnAuthorProfile | null;
   startedAt: string | null;

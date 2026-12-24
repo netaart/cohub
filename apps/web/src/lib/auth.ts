@@ -4,11 +4,16 @@ import {
 	type HostSignInProvider,
 	hostAuthFlowSchema,
 } from "@cohub/protocol/host-bridge";
-import LogtoClient, { type IdTokenClaims } from "@logto/browser";
+import LogtoClient, {
+	type IdTokenClaims,
+	LogtoError,
+	LogtoRequestError,
+} from "@logto/browser";
 import { sanitizeRedirectPath } from "#lib/auth-redirect-path.ts";
 import {
 	type AuthSessionSnapshot,
 	type AuthTokenRequestOptions,
+	AuthUnavailableError,
 	type ClearBrokenSessionOptions,
 	createAuthRefreshCoordinator,
 } from "#lib/auth-refresh-coordinator.ts";
@@ -26,7 +31,7 @@ import {
 	PUBLIC_LOGTO_ENDPOINT,
 } from "$app/env/public";
 
-export { sanitizeRedirectPath };
+export { AuthUnavailableError, sanitizeRedirectPath };
 
 const IS_DEV =
 	(typeof location !== "undefined" && location.hostname.startsWith("dev")) ||
@@ -70,6 +75,7 @@ function getLogtoClient(): LogtoClient {
 			appId: LOGTO_APP_ID,
 			scopes: ["openid", "offline_access", "profile", "email"],
 			resources: [API_RESOURCE],
+			requestTimeoutMs: 10_000,
 		});
 	}
 	return logtoClientInstance;
@@ -215,6 +221,34 @@ async function resolveLogtoAccessToken(forceRefresh: boolean) {
 	return refreshWithToken.call(client, API_RESOURCE);
 }
 
+const REJECTED_GRANT_ERRORS = new Set([
+	"invalid_grant",
+	"invalid_client",
+	"unauthorized_client",
+	"invalid_token",
+]);
+
+function isProviderUnreachable(error: unknown): boolean {
+	if (error instanceof LogtoRequestError) {
+		const status = (error.cause as Response | undefined)?.status;
+		return status === undefined || status === 429 || status >= 500;
+	}
+	if (error instanceof LogtoError)
+		return (
+			error.code === "unexpected_response_error" &&
+			!REJECTED_GRANT_ERRORS.has(
+				String((error.data as { error?: unknown } | undefined)?.error),
+			)
+		);
+	if (typeof navigator !== "undefined" && navigator.onLine === false)
+		return true;
+	return (
+		error instanceof TypeError ||
+		(error instanceof DOMException &&
+			(error.name === "AbortError" || error.name === "TimeoutError"))
+	);
+}
+
 function readLegacyAuthToken(): string | null {
 	if (typeof localStorage === "undefined") return null;
 	try {
@@ -246,6 +280,8 @@ export function getAuthSessionSnapshot(): AuthSessionSnapshot {
 			!Number.isFinite(parsed.updatedAt) ||
 			(parsed.updatedAt ?? -1) < 0 ||
 			typeof parsed.lastResolutionSucceeded !== "boolean" ||
+			(parsed.lastResolutionUnavailable !== undefined &&
+				typeof parsed.lastResolutionUnavailable !== "boolean") ||
 			(parsed.token !== null && typeof parsed.token !== "string")
 		) {
 			return fallback;
@@ -256,6 +292,7 @@ export function getAuthSessionSnapshot(): AuthSessionSnapshot {
 			token: sanitizeClientToken(parsed.token) ?? null,
 			updatedAt: parsed.updatedAt as number,
 			lastResolutionSucceeded: parsed.lastResolutionSucceeded,
+			lastResolutionUnavailable: parsed.lastResolutionUnavailable === true,
 		};
 	} catch {
 		return fallback;
@@ -286,7 +323,11 @@ function nextGeneration(current: number) {
 		: 1;
 }
 
-function commitTokenResolution(token: string | null, forceRefresh: boolean) {
+function commitTokenResolution(
+	token: string | null,
+	forceRefresh: boolean,
+	unavailable = false,
+) {
 	const current = getAuthSessionSnapshot();
 	if (
 		token &&
@@ -308,6 +349,7 @@ function commitTokenResolution(token: string | null, forceRefresh: boolean) {
 		token: token ?? current.token,
 		updatedAt: token ? Date.now() : current.updatedAt,
 		lastResolutionSucceeded: token !== null,
+		lastResolutionUnavailable: token === null && unavailable,
 	});
 	if (token) setSessionHint(true);
 }
@@ -376,6 +418,7 @@ const authRefreshCoordinator = createAuthRefreshCoordinator({
 	lock: authRefreshLock,
 	isReusable: isReusableAuthSnapshot,
 	resolveToken: resolveLogtoAccessToken,
+	isUnavailable: isProviderUnreachable,
 	clearSession: async () => {
 		// The host owns the credential store; clearing Logto here would be a
 		// no-op that leaves the real session intact.
@@ -426,18 +469,22 @@ export const getAuthToken = async (
 	// is shared by every surface; the web side only asks for it. Refreshing here
 	// would race the host's own refresher, so delegate and stop.
 	if ((await readyHost()) && hostOwnsCredentials()) {
+		let token: unknown = null;
 		try {
-			const token = await callHost("auth.getAccessToken", {
+			token = await callHost("auth.getAccessToken", {
 				forceRefresh: Boolean(options?.forceRefresh),
 			});
-			return typeof token === "string" && token.trim() ? token : null;
 		} catch (error) {
 			console.warn(
 				"[auth] Native host failed to resolve an access token:",
 				error,
 			);
-			return null;
 		}
+		if (typeof token === "string" && token.trim()) return token;
+		// Hosts drop their session only when the provider rejects it, so one that
+		// still reports a session failed to reach the provider.
+		if (await hasRecoverableAuthSession()) throw new AuthUnavailableError();
+		return null;
 	}
 	try {
 		const token = await authRefreshCoordinator.resolveToken(options);
@@ -445,6 +492,7 @@ export const getAuthToken = async (
 		else logEmptyTokenResolution(options);
 		return token;
 	} catch (error) {
+		if (error instanceof AuthUnavailableError) throw error;
 		logEmptyTokenResolution(options);
 		console.warn("[auth] Failed to resolve access token:", error);
 		return null;
@@ -473,7 +521,6 @@ export const getCurrentIdTokenClaims =
 export const getHostSessionIdentity = async (): Promise<{
 	userUuid: string | null;
 	subject: string | null;
-	subjectKey: string | null;
 } | null> => {
 	if (typeof window === "undefined") return null;
 	if (!(await readyHost()) || !hostOwnsCredentials()) return null;
@@ -482,7 +529,6 @@ export const getHostSessionIdentity = async (): Promise<{
 		return {
 			userUuid: session.userUuid,
 			subject: session.subject,
-			subjectKey: session.subject ? `sub:${session.subject}` : null,
 		};
 	} catch (error) {
 		console.warn("[auth] Native host failed to report its session:", error);
@@ -671,7 +717,13 @@ export const signInAfterUnauthorized = async (
 	});
 
 export const ensureAuth = async (options?: { redirectPath?: string }) => {
-	const token = await getAuthToken();
+	let token: string | null;
+	try {
+		token = await getAuthToken();
+	} catch (error) {
+		if (error instanceof AuthUnavailableError) return true;
+		throw error;
+	}
 	if (!token) {
 		await signInWithRedirectPath(options?.redirectPath);
 		return false;

@@ -201,6 +201,3 @@ export class AppSurfaceApi {
     }
   }
 }
-
-/** @deprecated Use `AppSurfaceApi`. */
-export class WorkSurfaceApi extends AppSurfaceApi {}

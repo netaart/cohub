@@ -15,11 +15,12 @@ producer ── enqueue ──► worker: notifications.turn
 
 Producers never notify anyone themselves: they enqueue a job on the system queue
 (`createTurnJobs` in `@cohub/infra/session-turn-settled`), and the worker resolves
-channels, writes, publishes and delivers. Today there are two kinds:
+channels, writes, publishes and delivers. The kinds:
 
 | Kind | When | Recipient | Group | Default channels |
 | --- | --- | --- | --- | --- |
-| `mention` | A prompt or note with `@[Name](cohub://users/<uuid>)` is written, or a BYOK provider is shared (`byokProvider`, sent by the API) | Each mentioned user who can view the session, never the author; or the new grantee | `mention:<turnId>`, `byok.shared:<providerId>` | inbox, push, email |
+| `mention` | A prompt or note with `@[Name](cohub://users/<uuid>)` is written, or a BYOK provider or a machine is shared (`byokProvider` or `machine`, sent by the API) | Each mentioned user who can view the session, never the author; or the new grantee | `mention:<turnId>`, `byok.shared:<providerId>`, `machine.shared:<machineId>` | inbox, push, email |
+| `input.requested` | An Ask is created or a prompt hook holds a message (`apps/*/src/asks.ts` queues `notification.send`) | The person asked | `ask:<askId>` | inbox, push (email off by default) |
 | `turn.finished` | A turn settles `completed` or `failed` | The user who submitted it; an agent's or automation's success is skipped | `turn:<sessionId>` | push |
 
 A finished turn is already visible in the chat, so by default it only interrupts you

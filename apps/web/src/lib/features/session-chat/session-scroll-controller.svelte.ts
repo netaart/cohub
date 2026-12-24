@@ -1,13 +1,28 @@
 import {
-	measureTurnRailMarkers,
-	type TurnRailMarkerAnchor,
-} from "./turn-rail-markers.ts";
+	isSessionScrollTail,
+	type SessionScrollRecord,
+	type SessionScrollRestoreTarget,
+} from "./session-scroll-policy.ts";
+import type { TurnRailMarkerAnchor } from "./turn-rail-markers.ts";
+
+export type TurnAnchorGeometry = {
+	sessionId: string | null;
+	anchors: TurnRailMarkerAnchor[];
+	contentHeight: number;
+};
+
+export const EMPTY_TURN_ANCHOR_GEOMETRY: TurnAnchorGeometry = {
+	sessionId: null,
+	anchors: [],
+	contentHeight: 0,
+};
 
 export type SessionScrollAnchorKind =
 	| "user"
 	| "assistant"
 	| "process"
-	| "compact";
+	| "compact"
+	| "generation";
 
 export type SessionScrollAnchorTarget = {
 	itemKey: string;
@@ -27,7 +42,8 @@ export function isSessionScrollAnchorKind(
 		value === "user" ||
 		value === "assistant" ||
 		value === "process" ||
-		value === "compact"
+		value === "compact" ||
+		value === "generation"
 	);
 }
 
@@ -103,21 +119,6 @@ export function shouldFollowSessionTail(input: {
 	return distanceFromBottom <= (input.threshold ?? AUTO_FOLLOW_THRESHOLD_PX);
 }
 
-function areNumberRecordsEqual(
-	current: Record<number, number>,
-	next: Record<number, number>,
-) {
-	if (current === next) return true;
-	const currentKeys = Object.keys(current);
-	const nextKeys = Object.keys(next);
-	if (currentKeys.length !== nextKeys.length) return false;
-	for (const key of currentKeys) {
-		const numKey = Number(key);
-		if (current[numKey] !== next[numKey]) return false;
-	}
-	return true;
-}
-
 const SESSION_SCROLL_ANCHOR_PERSIST_DEBOUNCE_MS = 500;
 const MAX_SESSION_SCROLL_ANCHORS = 200;
 const TURN_MARKER_CONTENT_MEASURE_MS = 500;
@@ -127,23 +128,19 @@ export function createSessionScrollController() {
 	let composerHeight = $state(0);
 	let chatChromeHeight = $state(0);
 	let shouldAutoFollow = $state(true);
-	let turnMarkerPositions = $state<Record<number, number>>({});
-	let turnMarkerHeights = $state<Record<number, number>>({});
-	let turnAnchorGeometry: TurnRailMarkerAnchor[] = [];
-	let turnGeometrySessionId: string | null = null;
-	let turnMarkerMeasureVersion = $state(0);
+	let turnAnchorGeometry = $state.raw<TurnAnchorGeometry>(
+		EMPTY_TURN_ANCHOR_GEOMETRY,
+	);
 	let turnMarkerMeasureFrame: number | null = null;
 	let turnMarkerMeasureTimer: ReturnType<typeof setTimeout> | null = null;
 	let timelineScrollTop = $state(0);
 	let timelineScrollHeight = $state(0);
 	let timelineClientHeight = $state(0);
 	let scrollAnchorBySession = $state.raw(
-		new Map<string, SessionScrollAnchor>(),
+		new Map<string, SessionScrollRecord>(),
 	);
 	let pendingRestoreSessionId = $state<string | null>(null);
-	let activeAnchorRestore = $state<
-		(SessionScrollAnchor & { sessionId: string }) | null
-	>(null);
+	let activeAnchorRestore = $state<SessionScrollRestoreTarget | null>(null);
 	let pendingTimelineMarkdownRenders = $state(0);
 	let persistSessionScrollAnchorsTimer: ReturnType<typeof setTimeout> | null =
 		null;
@@ -166,8 +163,8 @@ export function createSessionScrollController() {
 			scrollAnchorBySession = trimSessionScrollAnchors(
 				new Map(
 					Object.entries(parsed).filter(
-						(entry): entry is [string, SessionScrollAnchor] =>
-							isSessionScrollAnchor(entry[1]),
+						(entry): entry is [string, SessionScrollRecord] =>
+							isSessionScrollAnchor(entry[1]) || isSessionScrollTail(entry[1]),
 					),
 				),
 			);
@@ -210,7 +207,7 @@ export function createSessionScrollController() {
 	}
 
 	/** Bound growth: stale positions are not worth unbounded storage writes. */
-	function trimSessionScrollAnchors(map: Map<string, SessionScrollAnchor>) {
+	function trimSessionScrollAnchors(map: Map<string, SessionScrollRecord>) {
 		if (map.size <= MAX_SESSION_SCROLL_ANCHORS) return map;
 		const entries = [...map.entries()].sort(
 			(a, b) => a[1].updatedAt - b[1].updatedAt,
@@ -220,21 +217,42 @@ export function createSessionScrollController() {
 		return map;
 	}
 
-	function setSessionScrollAnchor(
+	function setSessionScrollRecord(
 		storageKey: string,
 		sessionId: string,
-		anchor: SessionScrollAnchor,
+		record: SessionScrollRecord,
 	) {
 		const next = new Map(scrollAnchorBySession);
-		next.set(sessionId, anchor);
+		next.set(sessionId, record);
 		trimSessionScrollAnchors(next);
 		// Reassign so `$state.raw` consumers observe the write.
 		scrollAnchorBySession = next;
 		scheduleSessionScrollAnchorsPersist(storageKey);
 	}
 
-	function getSessionScrollAnchor(sessionId: string) {
+	function setSessionScrollAnchor(
+		storageKey: string,
+		sessionId: string,
+		anchor: SessionScrollAnchor,
+	) {
+		setSessionScrollRecord(storageKey, sessionId, anchor);
+	}
+
+	function markSessionScrollTail(storageKey: string, sessionId: string) {
+		if (isSessionScrollTail(scrollAnchorBySession.get(sessionId))) return;
+		setSessionScrollRecord(storageKey, sessionId, {
+			tail: true,
+			updatedAt: Date.now(),
+		});
+	}
+
+	function getSessionScrollRecord(sessionId: string) {
 		return scrollAnchorBySession.get(sessionId);
+	}
+
+	function getSessionScrollAnchor(sessionId: string) {
+		const record = scrollAnchorBySession.get(sessionId);
+		return record && !isSessionScrollTail(record) ? record : undefined;
 	}
 
 	function clearSessionScrollAnchor(storageKey: string, sessionId: string) {
@@ -285,21 +303,11 @@ export function createSessionScrollController() {
 	}
 
 	function clearTurnMarkers() {
-		const hadMarkers =
-			Object.keys(turnMarkerPositions).length > 0 ||
-			Object.keys(turnMarkerHeights).length > 0;
-		const hadGeometry =
-			turnAnchorGeometry.length > 0 || turnGeometrySessionId !== null;
-		if (Object.keys(turnMarkerPositions).length > 0) turnMarkerPositions = {};
-		if (Object.keys(turnMarkerHeights).length > 0) turnMarkerHeights = {};
-		turnAnchorGeometry = [];
-		turnGeometrySessionId = null;
-		// Only signal when the cache actually transitions — a no-op clear on an
-		// already-empty cache must stay reactively silent or repeated timeline
-		// effect runs (listEl / hasTimelineItems invalidation) ping-pong the
-		// version effect until Svelte's depth guard throws.
-		if (hadMarkers || hadGeometry) {
-			turnMarkerMeasureVersion += 1;
+		// A no-op clear must stay reactively silent or repeated timeline effect
+		// runs (listEl / hasTimelineItems invalidation) ping-pong until Svelte's
+		// depth guard throws.
+		if (turnAnchorGeometry !== EMPTY_TURN_ANCHOR_GEOMETRY) {
+			turnAnchorGeometry = EMPTY_TURN_ANCHOR_GEOMETRY;
 		}
 	}
 
@@ -311,35 +319,24 @@ export function createSessionScrollController() {
 		}
 		updateTimelineScrollMetrics();
 		const scrollContainer = listEl;
-		const anchors = Array.from(
-			scrollContainer.querySelectorAll<HTMLElement>(
-				'[data-turn-anchor="user"]',
-			),
-		)
-			.map((anchor) => ({
-				sequence: Number(anchor.dataset.turnSequence),
-				absoluteTop: getMessageElementAbsoluteTop(anchor),
-				offsetHeight: anchor.offsetHeight,
-			}))
-			.filter((anchor) => Number.isFinite(anchor.sequence));
-		// Cache document-space geometry so scroll frames can binary-search the
-		// current turn without touching the DOM; it only changes with content.
-		turnGeometrySessionId = scrollContainer.dataset.sessionId ?? null;
-		turnAnchorGeometry = anchors;
-		// Signal "cache refreshed" even when the derived marker values happen to
-		// stay identical (e.g. a uniform shift above the first anchor).
-		turnMarkerMeasureVersion += 1;
-		const { positions, heights } = measureTurnRailMarkers({
-			scrollHeight: scrollContainer.scrollHeight,
-			clientHeight: scrollContainer.clientHeight,
+		const anchors: TurnRailMarkerAnchor[] = [];
+		const seen = new Set<number>();
+		for (const node of scrollContainer.querySelectorAll<HTMLElement>(
+			"[data-turn-sequence]",
+		)) {
+			const sequence = Number(node.dataset.turnSequence);
+			if (!Number.isFinite(sequence) || seen.has(sequence)) continue;
+			seen.add(sequence);
+			anchors.push({
+				sequence,
+				absoluteTop: getMessageElementAbsoluteTop(node),
+			});
+		}
+		turnAnchorGeometry = {
+			sessionId: scrollContainer.dataset.sessionId ?? null,
 			anchors,
-		});
-		if (!areNumberRecordsEqual(turnMarkerPositions, positions)) {
-			turnMarkerPositions = positions;
-		}
-		if (!areNumberRecordsEqual(turnMarkerHeights, heights)) {
-			turnMarkerHeights = heights;
-		}
+			contentHeight: scrollContainer.scrollHeight,
+		};
 	}
 
 	/** Measure on the next frame; coalesces bursts of layout triggers. */
@@ -380,12 +377,25 @@ export function createSessionScrollController() {
 	}
 
 	/**
-	 * Cached user-turn geometry, ascending by document position. Empty when
-	 * the cache belongs to another session — measurement paths refresh it and
-	 * bump the version; readers never measure so effects stay write-free.
+	 * Cached turn-start geometry, ascending by document position. Empty when
+	 * the cache belongs to another session; readers never measure so effects
+	 * stay write-free.
 	 */
 	function getTurnAnchorGeometry(sessionId: string) {
-		return turnGeometrySessionId === sessionId ? turnAnchorGeometry : [];
+		return turnAnchorGeometry.sessionId === sessionId
+			? turnAnchorGeometry.anchors
+			: [];
+	}
+
+	function isTurnAnchorGeometryStale() {
+		const first = turnAnchorGeometry.anchors[0];
+		if (!listEl || !first) return false;
+		const node = listEl.querySelector<HTMLElement>("[data-turn-sequence]");
+		if (!node) return false;
+		return (
+			Number(node.dataset.turnSequence) !== first.sequence ||
+			Math.abs(getMessageElementAbsoluteTop(node) - first.absoluteTop) > 1
+		);
 	}
 
 	function stopVimScroll() {
@@ -494,24 +504,8 @@ export function createSessionScrollController() {
 		set shouldAutoFollow(value: boolean) {
 			shouldAutoFollow = value;
 		},
-		get turnMarkerPositions() {
-			return turnMarkerPositions;
-		},
-		set turnMarkerPositions(value: Record<number, number>) {
-			if (!areNumberRecordsEqual(turnMarkerPositions, value)) {
-				turnMarkerPositions = value;
-			}
-		},
-		get turnMarkerHeights() {
-			return turnMarkerHeights;
-		},
-		set turnMarkerHeights(value: Record<number, number>) {
-			if (!areNumberRecordsEqual(turnMarkerHeights, value)) {
-				turnMarkerHeights = value;
-			}
-		},
-		get turnMarkerMeasureVersion() {
-			return turnMarkerMeasureVersion;
+		get turnAnchorGeometry() {
+			return turnAnchorGeometry;
 		},
 		clearTurnMarkers,
 		get timelineScrollTop() {
@@ -535,7 +529,7 @@ export function createSessionScrollController() {
 		get scrollAnchorBySession() {
 			return scrollAnchorBySession;
 		},
-		set scrollAnchorBySession(value: Map<string, SessionScrollAnchor>) {
+		set scrollAnchorBySession(value: Map<string, SessionScrollRecord>) {
 			scrollAnchorBySession = value;
 		},
 		get pendingRestoreSessionId() {
@@ -547,9 +541,7 @@ export function createSessionScrollController() {
 		get activeAnchorRestore() {
 			return activeAnchorRestore;
 		},
-		set activeAnchorRestore(value:
-			| (SessionScrollAnchor & { sessionId: string })
-			| null,) {
+		set activeAnchorRestore(value: SessionScrollRestoreTarget | null) {
 			activeAnchorRestore = value;
 		},
 		get pendingTimelineMarkdownRenders() {
@@ -564,6 +556,8 @@ export function createSessionScrollController() {
 		loadSessionScrollAnchors,
 		persistSessionScrollAnchorsNow,
 		setSessionScrollAnchor,
+		markSessionScrollTail,
+		getSessionScrollRecord,
 		getSessionScrollAnchor,
 		clearSessionScrollAnchor,
 		getMessageElementAbsoluteTop,
@@ -575,6 +569,7 @@ export function createSessionScrollController() {
 		scheduleTurnMarkerMeasureThrottled,
 		cancelTurnMarkerMeasure,
 		getTurnAnchorGeometry,
+		isTurnAnchorGeometryStale,
 		stopVimScroll,
 		scrollTimelineByLines,
 		clearPendingVimG,

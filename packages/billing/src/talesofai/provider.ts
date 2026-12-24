@@ -17,6 +17,8 @@ import {
   type CreditTransaction,
   type UsageOverage,
 } from "@talesofai-billing/sdk/admin/credits";
+import { iapCurrencyExponent } from "@talesofai-billing/sdk/admin";
+import { iapFeature, type IapReceipt } from "@talesofai-billing/sdk/admin/iap";
 import { customersFeature } from "@talesofai-billing/sdk/admin/customers";
 import {
   type CreateOrderResponse,
@@ -49,6 +51,7 @@ import {
   COHUB_BILLING_CREDIT_UNITS,
   COHUB_BILLING_TOKEN_TYPES,
   COHUB_BILLING_USAGE_TYPES,
+  type ApplePurchaseScope,
   type BillingAccountState,
   type BillingBalanceActivity,
   type BillingBalanceActivityFilter,
@@ -74,6 +77,8 @@ import {
   type BillingFeatureEntitlement,
   type BillingFeatureLimitCheck,
   type BillingFeatureLimitInput,
+  type BillingGiftCatalog,
+  type BillingGiftProduct,
   type BillingHistoryListInput,
   type BillingOperations,
   type BillingPaymentStatus,
@@ -92,6 +97,7 @@ import {
   type BillingWebhookEvent,
 } from "../interfaces.js";
 import type { TalesofaiProviderModule } from "../client.js";
+import { createRedemptionCodeOperations } from "./redemption-codes.js";
 import { BillingWebhookVerificationError } from "../errors.js";
 import type { CommerceSdk } from "../commerce.js";
 import type { BillingClientConfig } from "../types.js";
@@ -111,6 +117,7 @@ function createConfiguredSdk(input: SdkClientConfig) {
     baseURL: input.baseUrl,
     adminApiKey: input.adminApiKey,
   })
+    .useAdmin(iapFeature())
     .useAdmin(benefitsFeature())
     .useAdmin(businessesFeature())
     .useAdmin(customersFeature())
@@ -155,6 +162,7 @@ const MAX_PROMOTION_CODE_LENGTH = 256;
 
 const ENSURE_CUSTOMER_CACHE_TTL_MS = 5 * 60 * 1000;
 const BILLING_STATIC_CATALOG_CACHE_TTL_SECONDS = 6 * 60 * 60;
+const APPLE_PUBLIC_PRODUCT_IDS_CACHE_TTL_SECONDS = 60;
 const FIRST_PURCHASE_CAMPAIGN_CACHE_TTL_SECONDS = 60;
 const BILLING_OFFER_PREVIEW_CACHE_TTL_SECONDS = 60;
 const BILLING_PURCHASE_FACTS_CACHE_TTL_SECONDS = 15;
@@ -194,6 +202,39 @@ type CreditGrantDisplayStatus = (typeof CREDIT_GRANT_DISPLAY_STATUSES)[number];
 
 function isCohubCatalogProduct(product: Product): boolean {
   return product.meta?.appName === BILLING_CATALOG_APP_NAME;
+}
+
+function isGiftCardProduct(product: Product): boolean {
+  return product.meta?.giftCard === true;
+}
+
+function isPublicWebProduct(product: Product): boolean {
+  return product.status === "active" &&
+    product.visibility === "public" &&
+    product.billing_channel !== "store" &&
+    isCohubCatalogProduct(product);
+}
+
+function isAvailableGiftProduct(product: Product): boolean {
+  return isPublicWebProduct(product) && isGiftCardProduct(product) && product.billing_type === "one_time";
+}
+
+function mapGiftProduct(product: Product, credits: BillingProductCreditBenefit[]): BillingGiftProduct | null {
+  const amountUsd = roundUsd(
+    credits
+      .filter((benefit) => benefit.tokenType === COHUB_BILLING_TOKEN_TYPES.usdMicroCent &&
+        benefit.grantKind === "purchased" && benefit.expiresInDays === null)
+      .reduce((sum, benefit) => sum + benefit.cycleAmountUsd, 0),
+    2,
+  );
+  if (amountUsd <= 0) return null;
+  return { productKey: product.key, name: product.name, amountUsd, priceUsd: minorAmountToUsd(product.amount) };
+}
+
+function isSellableCatalogProduct(product: BillingCatalogProduct): boolean {
+  return product.status === "active" &&
+    product.visibility === "public" &&
+    product.billingChannel !== "store";
 }
 
 function isNotFound(error: unknown): boolean {
@@ -722,6 +763,7 @@ function mapSubscriptionHistoryStatus(
     checkout?.checkout_usable === true &&
     !!checkout.checkout_url;
   const canCancelAutoRenew =
+    !subscription.iap &&
     BILLING_AUTO_RENEW_CANCELABLE_SUBSCRIPTION_STATUSES.includes(
       subscription.status as (typeof BILLING_AUTO_RENEW_CANCELABLE_SUBSCRIPTION_STATUSES)[number],
     ) &&
@@ -735,9 +777,10 @@ function mapSubscriptionHistoryStatus(
     productName: subscription.product_name_snapshot,
     status: subscription.status,
     amountMinor: subscription.amount_snapshot,
-    amountUsd: minorAmountToUsd(subscription.amount_snapshot),
+    amountUsd: subscription.currency_snapshot === "USD" ? minorAmountToUsd(subscription.amount_snapshot) : null,
     paidAmountMinor: subscription.paid_amount_snapshot,
-    paidAmountUsd: minorAmountToUsd(subscription.paid_amount_snapshot),
+    paidAmountUsd: subscription.currency_snapshot === "USD" ? minorAmountToUsd(subscription.paid_amount_snapshot) : null,
+    ...(subscription.iap ? { currencyExponent: iapCurrencyExponent(subscription.currency_snapshot) } : {}),
     currency: subscription.currency_snapshot,
     billingPeriod: subscription.billing_period_snapshot,
     billingIntervalCount: subscription.billing_interval_count_snapshot,
@@ -1030,6 +1073,7 @@ function mapCatalogProduct(
     description: product.description,
     status: product.status,
     visibility: product.visibility,
+    billingChannel: product.billing_channel === "store" ? "store" : "billing",
     billingType: product.billing_type,
     billingPeriod: product.billing_period,
     billingIntervalCount: product.billing_interval_count,
@@ -1480,11 +1524,12 @@ export function createTalesofaiBillingOperations(
       business_key: businessKey,
     });
 
+  type CustomerRef = BillingUserRef & { customerId: string };
   const ensuredCustomers = new Map<
     string,
-    { value: BillingUserRef; expiresAt: number }
+    { value: CustomerRef; expiresAt: number }
   >();
-  const inflightEnsures = new Map<string, Promise<BillingUserRef>>();
+  const inflightEnsures = new Map<string, Promise<CustomerRef>>();
   const inflightCheckouts = new Map<string, Promise<BillingCheckoutResult>>();
 
   const runCheckoutSingleflight = (
@@ -1506,7 +1551,7 @@ export function createTalesofaiBillingOperations(
     return promise;
   };
 
-  const cacheEnsuredCustomer = (input: BillingUserRef) => {
+  const cacheEnsuredCustomer = (input: CustomerRef) => {
     ensuredCustomers.set(input.userId, {
       value: input,
       expiresAt: Date.now() + ENSURE_CUSTOMER_CACHE_TTL_MS,
@@ -1517,9 +1562,28 @@ export function createTalesofaiBillingOperations(
     ensuredCustomers.delete(userId);
   };
 
-  const ensureCustomer = async (
+  const ensureCustomer = async (input: BillingUserRef): Promise<BillingUserRef> => {
+    const { userId } = await resolveCustomer(input);
+    return { userId };
+  };
+
+  const appleScope = async (input: ApplePurchaseScope) => {
+    const { customerId } = await resolveCustomer(input);
+    return { business_key: businessKey, iap_app_id: input.appId, customer_id: customerId };
+  };
+
+  function appleReceipt(receipt: IapReceipt) {
+    if (receipt.provider !== "apple_app_store") throw billingApiError(502, "Invalid App Store receipt");
+    return {
+      receiptId: receipt.id,
+      finishAllowed: receipt.finish_allowed,
+      rejected: receipt.status === "rejected" || receipt.status === "failed" || receipt.status === "ignored",
+    };
+  }
+
+  const resolveCustomer = async (
     input: BillingUserRef,
-  ): Promise<BillingUserRef> => {
+  ): Promise<CustomerRef> => {
     const cached = ensuredCustomers.get(input.userId);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
 
@@ -1532,7 +1596,7 @@ export function createTalesofaiBillingOperations(
         const customer = await sdk.admin.customers.create({
           external_user_id: input.userId,
         });
-        const value = { userId: customer.external_user_id };
+        const value = { userId: customer.external_user_id, customerId: customer.id };
         cacheEnsuredCustomer(value);
         return value;
       } catch (error) {
@@ -1540,7 +1604,7 @@ export function createTalesofaiBillingOperations(
         const customer = await sdk.admin.customers.get({
           external_user_id: input.userId,
         });
-        const value = { userId: customer.external_user_id };
+        const value = { userId: customer.external_user_id, customerId: customer.id };
         cacheEnsuredCustomer(value);
         return value;
       }
@@ -1661,10 +1725,11 @@ export function createTalesofaiBillingOperations(
     tokenType: string;
     filter?: BillingBalanceActivityFilter;
     quotaTokenTypes?: readonly string[];
+    usageType?: string;
   }): LedgerSource[] => {
     const scope = { business_key: businessKey, external_user_id: input.userId, token_type: input.tokenType, include_count: false as const };
-    const transactions = (type?: CreditTransaction["type"]): LedgerSource => async ({ to, page, limit }) => {
-      const result = await sdk.admin.credits.listTransactions({ ...scope, type, created_at_to: to, sorting: "-created_at", page, limit });
+    const transactions = (type?: CreditTransaction["type"], usageType?: string): LedgerSource => async ({ to, page, limit }) => {
+      const result = await sdk.admin.credits.listTransactions({ ...scope, type, usage_type: usageType, created_at_to: to, sorting: "-created_at", page, limit });
       return { hasMore: result.pagination.has_more, items: result.items.map((row) => ledgerTransactionRow(row)) };
     };
     const overages: LedgerSource = async ({ to, page, limit }) => {
@@ -1690,6 +1755,7 @@ export function createTalesofaiBillingOperations(
       }));
       return { hasMore: result.pagination.has_more, items: rows.filter((row): row is LedgerRow => row !== null) };
     };
+    if (input.usageType) return [transactions("consume", input.usageType)];
     const quotaSources = (input.quotaTokenTypes ?? []).map(coveredByQuota);
     switch (input.filter) {
       case "usage":
@@ -1714,16 +1780,15 @@ export function createTalesofaiBillingOperations(
     if (input.createCustomer !== false) await ensureCustomer({ userId: input.userId });
     else if (!await getCustomerCreditsOrEmpty({ sdk, businessKey, userId: input.userId })) return list([], null);
     const page = await readLedger({
-      sources: ledgerSources({ userId: input.userId, tokenType, filter: input.filter, quotaTokenTypes: input.quotaTokenTypes }),
+      sources: ledgerSources({ userId: input.userId, tokenType, filter: input.filter, quotaTokenTypes: input.quotaTokenTypes, usageType: input.usageType }),
       cursor: input.cursor ?? null,
-      offset: input.offset,
       limit,
     });
     return list(page.items, page.nextCursor);
   };
 
-  const listPublicProducts = async (): Promise<Product[]> => {
-    const products = await listAllPages((page, limit) =>
+  const listProducts = (): Promise<Product[]> =>
+    listAllPages((page, limit) =>
       sdk.admin.products.list({
         business_key: businessKey,
         include_count: false,
@@ -1731,13 +1796,18 @@ export function createTalesofaiBillingOperations(
         limit,
       }),
     );
-    return products.filter(
-      (product) =>
-        product.status === "active" &&
-        product.visibility === "public" &&
-        isCohubCatalogProduct(product),
+
+  const listPublicProducts = async (): Promise<Product[]> =>
+    (await listProducts()).filter(isPublicWebProduct);
+
+  const getApplePublicProductIds = () =>
+    getBillingCache(
+      `billing:catalog:apple:public-product-ids:${businessKey}:v1`,
+      APPLE_PUBLIC_PRODUCT_IDS_CACHE_TTL_SECONDS,
+      async () => (await listProducts())
+        .filter((product) => product.status === "active" && product.visibility === "public")
+        .map((product) => product.id),
     );
-  };
 
   const getProductOrNull = async (productKey: string): Promise<Product | null> => {
     try {
@@ -1762,7 +1832,13 @@ export function createTalesofaiBillingOperations(
     if (missingKeys.length === 0) return input.products;
     const referencedProducts = await Promise.all(missingKeys.map(getProductOrNull));
     for (const product of referencedProducts) {
-      if (product?.status === "active" && isCohubCatalogProduct(product)) {
+      if (!product) continue;
+      // Older Cohub store plans lack appName on the shared Billing business.
+      if (isCohubCatalogProduct(product) || (
+        product.billing_channel === "store" &&
+        product.meta?.appName === undefined &&
+        product.key.startsWith("cohub_")
+      )) {
         byKey.set(product.key, product);
       }
     }
@@ -1805,6 +1881,7 @@ export function createTalesofaiBillingOperations(
           (product) =>
             product.id === defaultPlan.product_id &&
             product.status === "active" &&
+            product.billing_channel !== "store" &&
             product.billing_type === "recurring" &&
             isCohubCatalogProduct(product),
         ) ?? null
@@ -1857,7 +1934,7 @@ export function createTalesofaiBillingOperations(
 
   const getStaticCatalog = async (): Promise<BillingStaticCatalogCache> =>
     getBillingCache(
-      `billing:catalog:static:${businessKey}:v2`,
+      `billing:catalog:static:${businessKey}:v3`,
       BILLING_STATIC_CATALOG_CACHE_TTL_SECONDS,
       async () => {
         const [publicProducts, creditBenefits, defaultPlanProduct, payment] = await Promise.all([
@@ -1873,10 +1950,12 @@ export function createTalesofaiBillingOperations(
   const campaignForProduct = (
     campaigns: FirstPurchaseCampaigns,
     product: BillingCatalogProduct,
-  ): FirstPurchaseCampaign | null =>
-    product.kind === "plan"
+  ): FirstPurchaseCampaign | null => {
+    if (!isSellableCatalogProduct(product)) return null;
+    return product.kind === "plan"
       ? campaigns.subscription
       : (campaigns.addons.get(product.key) ?? null);
+  };
 
   /**
    * Attaches viewer-independent campaign facts and, for a signed-in user,
@@ -1897,7 +1976,7 @@ export function createTalesofaiBillingOperations(
       });
       if (!userId) return promoted;
       const hasPlanCampaign = promoted.some(
-        (product) => product.kind === "plan" && campaigns.subscription,
+        (product) => product.kind === "plan" && product.promotion,
       );
       const purchaseFacts = hasPlanCampaign
         ? await getBillingCache(
@@ -1912,14 +1991,14 @@ export function createTalesofaiBillingOperations(
         while (previewQueue.length > 0) {
           const product = previewQueue.shift();
           if (!product) return;
-          const previewed = await (async () => {
-          const campaign =
-            product.kind === "plan"
-              ? purchaseFacts?.facts.subscription_purchase.exists === false
-                ? campaigns.subscription
-                : null
-              : (campaigns.addons.get(product.key) ?? null);
-          if (!campaign) return product;
+          const campaign = campaignForProduct(campaigns, product);
+          if (
+            !campaign ||
+            (product.kind === "plan" && purchaseFacts?.facts.subscription_purchase.exists !== false)
+          ) {
+            previews.push(product);
+            continue;
+          }
           try {
             const preview = await getBillingCache(
               `billing:offer-preview:${businessKey}:${createHash("sha256")
@@ -1941,7 +2020,8 @@ export function createTalesofaiBillingOperations(
               preview.pricing.amount !== product.pricing.amountMinor ||
               preview.pricing.discount_amount <= 0
             ) {
-              return product;
+              previews.push(product);
+              continue;
             }
             const offer: BillingDiscountOffer = {
               ref: { key: campaign.key, revision: campaign.revision },
@@ -1950,16 +2030,14 @@ export function createTalesofaiBillingOperations(
               endsAt: preview.discount.ends_at,
               pricing: discountPricing(preview.pricing),
             };
-            return { ...product, offer };
+            previews.push({ ...product, offer });
           } catch (error) {
             console.warn(
               `[billing] Offer preview failed for ${product.key}`,
               error,
             );
-            return product;
+            previews.push(product);
           }
-          })();
-          previews.push(previewed);
         }
       };
       await Promise.all(
@@ -2012,7 +2090,7 @@ export function createTalesofaiBillingOperations(
         })
       : catalogProducts;
     const baseProducts = products
-      .filter(isCohubCatalogProduct)
+      .filter((product) => !isGiftCardProduct(product))
       .map((product) =>
         mapCatalogProduct(product, defaultPlanProductKey, creditBenefits),
       )
@@ -2024,7 +2102,9 @@ export function createTalesofaiBillingOperations(
       baseProducts,
     );
     const plans = mappedProducts.filter((product) => product.kind === "plan");
-    const addons = mappedProducts.filter((product) => product.kind === "addon");
+    const addons = mappedProducts.filter(
+      (product) => product.kind === "addon" && isSellableCatalogProduct(product),
+    );
     return {
       userId,
       billing: status,
@@ -2038,42 +2118,43 @@ export function createTalesofaiBillingOperations(
     };
   };
 
+  const getGiftCatalog = async (): Promise<BillingGiftCatalog> => {
+    const { publicProducts, creditBenefits, payment } = await getStaticCatalog();
+    const products = publicProducts
+      .filter(isAvailableGiftProduct)
+      .map((product) => mapGiftProduct(product, mapCatalogProduct(product, null, creditBenefits).display.creditBenefits))
+      .filter((product) => product !== null)
+      .sort((left, right) => left.amountUsd - right.amountUsd);
+    return { products, payment };
+  };
+
+  const resolveGiftProduct = async (productKey: string): Promise<BillingGiftProduct | null> => {
+    const product = await getProductOrNull(productKey);
+    if (!product || !isAvailableGiftProduct(product)) return null;
+    const bindings = await sdk.admin.products.listBenefits({ business_key: businessKey, product_key: productKey });
+    const credits = bindings.flatMap(({ benefit }) =>
+      isCreditsBenefit(benefit) && benefit.status === "active" ? [mapProductCreditBenefit(product, benefit)] : [],
+    );
+    return mapGiftProduct(product, credits);
+  };
+
   const findCheckoutProduct = async (input: {
     productKey: string;
-    kind: "addon" | "plan";
+    kind?: "addon" | "plan";
   }): Promise<Product | null> => {
-    try {
-      const product = await sdk.admin.products.get({
-        business_key: businessKey,
-        product_key: input.productKey,
-      });
-      const expectedBillingType =
-        input.kind === "addon" ? "one_time" : "recurring";
-      if (
-        product.status !== "active" ||
-        product.visibility !== "public" ||
-        product.billing_type !== expectedBillingType ||
-        !isCohubCatalogProduct(product)
-      ) {
-        return null;
-      }
-      return product;
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-      return null;
-    }
+    const product = await getProductOrNull(input.productKey);
+    if (!product || !isPublicWebProduct(product) || isGiftCardProduct(product)) return null;
+    if (input.kind === "addon" && product.billing_type !== "one_time") return null;
+    if (input.kind === "plan" && product.billing_type !== "recurring") return null;
+    return product;
   };
 
   const previewPromotionCode = async (
     input: BillingPromotionCodePreviewInput,
   ): Promise<BillingPromotionCodePreview> => {
     const promotionCode = normalizePromotionCode(input.promotionCode);
-    const product = await getProductOrNull(input.productKey);
-    if (
-      product?.status !== "active" ||
-      product.visibility !== "public" ||
-      !isCohubCatalogProduct(product)
-    ) {
+    const product = await findCheckoutProduct({ productKey: input.productKey });
+    if (!product) {
       throw billingApiError(404, "Product not found", "product_not_found");
     }
     await ensureCustomer({ userId: input.userId });
@@ -2201,16 +2282,25 @@ export function createTalesofaiBillingOperations(
     ])).digest("hex"),
   });
 
+  const walletOrderIdentity = (checkout: NonNullable<BillingCheckoutInput["walletCheckout"]>) => ({
+    space_id: checkout.spaceId,
+    actor_user_id: checkout.actorUserId,
+    wallet_checkout_id: checkout.id,
+  });
+
   const findIdentifiedCheckout = async (
     input: BillingCheckoutInput,
     kind: "order" | "subscription",
   ): Promise<BillingCheckoutResult | null> => {
-    if (!input.purchaseId || input.walletCheckout) return null;
+    const identity = input.walletCheckout
+      ? walletOrderIdentity(input.walletCheckout)
+      : input.purchaseId ? { cohub_purchase_id: input.purchaseId } : null;
+    if (!identity) return null;
     await ensureCustomer({ userId: input.userId });
     const query = {
       business_key: businessKey,
       external_user_id: input.userId,
-      meta_contains: { cohub_purchase_id: input.purchaseId },
+      meta_contains: identity,
       include_count: false as const,
       limit: 2,
     };
@@ -2224,7 +2314,7 @@ export function createTalesofaiBillingOperations(
     if (!resource) return null;
     if (resource.external_user_id !== input.userId
       || resource.product_key_snapshot !== input.productKey
-      || resource.meta?.cohub_purchase_fingerprint !== purchaseMeta(input).cohub_purchase_fingerprint) {
+      || (!input.walletCheckout && resource.meta?.cohub_purchase_fingerprint !== purchaseMeta(input).cohub_purchase_fingerprint)) {
       throw billingApiError(409, "Purchase intent differs from the original request", "purchase_intent_mismatch");
     }
     if (kind === "order") {
@@ -2376,7 +2466,11 @@ export function createTalesofaiBillingOperations(
       billing_reason: "purchase",
       ...checkoutRedirects(input.returnUrl, input.productKey, input.purchaseId),
       ...(input.walletCheckout ? {
-        meta: { space_id: input.walletCheckout.spaceId, actor_user_id: input.walletCheckout.actorUserId, wallet_checkout_id: input.walletCheckout.id },
+        meta: {
+          ...walletOrderIdentity(input.walletCheckout),
+          ...(input.walletCheckout.app ? { app_id: input.walletCheckout.app.id } : {}),
+          ...(input.walletCheckout.app?.versionId ? { app_version_id: input.walletCheckout.app.versionId } : {}),
+        },
       } : input.purchaseId ? { meta: purchaseMeta(input) } : {}),
       ...(discount?.createSelector ?? {}),
     }, input.walletCheckout ? { idempotencyKey: `space-wallet:${input.walletCheckout.id}` } : input.purchaseId ? { idempotencyKey: `cohub:order:${input.userId}:${input.purchaseId}` } : undefined);
@@ -2557,7 +2651,7 @@ export function createTalesofaiBillingOperations(
   ): Promise<BillingSubscriptionHistoryList> => {
     const page = normalizeBillingPage(input.page);
     const limit = normalizeBillingLimit(input.limit);
-    await ensureCustomer({ userId: input.userId });
+    if (input.createCustomer !== false) await ensureCustomer({ userId: input.userId });
     const response = await sdk.admin.subscriptions.list({
       business_key: businessKey,
       external_user_id: input.userId,
@@ -2768,6 +2862,7 @@ export function createTalesofaiBillingOperations(
       userId: input.userId,
       billing: status,
       redeemed: true,
+      codeId: response.redemption_code.id,
       message: null,
       redemptionRecordId: response.redemption_record.id,
       itemCount: response.redemption_record.items_snapshot.length,
@@ -2777,6 +2872,57 @@ export function createTalesofaiBillingOperations(
   return {
     status,
     ensureCustomer,
+    async getAppleCatalog(input) {
+      const scope = await appleScope(input);
+      const [catalog, publicProductIds] = await Promise.all([
+        sdk.admin.iap.getCatalog(scope),
+        getApplePublicProductIds(),
+      ]);
+      if (catalog.provider !== "apple_app_store") throw billingApiError(503, "App Store catalog unavailable");
+      const publicIds = new Set(publicProductIds);
+      return {
+        accountToken: catalog.account_binding_id,
+        products: catalog.products
+          .filter((product) => publicIds.has(product.id))
+          .map((product) => ({
+            id: product.id,
+            sku: product.iap_product_id,
+            months: product.billing_type === "recurring" ? product.billing_interval_count : null,
+            purchasable: product.purchasable,
+          })),
+      };
+    },
+    async prepareApplePurchase(input) {
+      const scope = await appleScope(input);
+      const prepared = await sdk.admin.iap.preparePurchase(
+        { ...scope, product_id: input.productId },
+        { idempotencyKey: `cohub:apple:${scope.customer_id}:${input.requestId}` },
+      );
+      if (prepared.provider !== "apple_app_store" || prepared.product.id !== input.productId) {
+        throw billingApiError(502, "Unexpected App Store product");
+      }
+      return {
+        accountToken: prepared.account_binding_id,
+        sku: prepared.product.iap_product_id,
+        manageSubscription: !!prepared.change,
+      };
+    },
+    async submitApplePurchase(input) {
+      const scope = await appleScope(input);
+      const digest = createHash("sha256").update(input.signedTransaction).digest("hex");
+      const receipt = await sdk.admin.iap.submitPurchase(
+        { ...scope, evidence: { type: "apple_jws", signed_transaction: input.signedTransaction } },
+        { idempotencyKey: `apple:${scope.customer_id}:${digest}` },
+      );
+      return appleReceipt(receipt);
+    },
+    async getAppleReceipt(input) {
+      const scope = await appleScope(input);
+      return appleReceipt(await sdk.admin.iap.getReceipt({ ...scope, receipt_id: input.receiptId }));
+    },
+    getGiftCatalog,
+    resolveGiftProduct,
+    ...createRedemptionCodeOperations({ sdk, businessKey }),
 
     async getState(input: BillingUserRef): Promise<BillingAccountState> {
       return getStateAfterEnsure(input.userId);
@@ -2849,8 +2995,18 @@ export function createTalesofaiBillingOperations(
       return { amount: receipt.amount, overageCancelled: receipt.open_overage_cancelled_amount };
     },
 
+    async listCreditGrants(input) {
+      const tokenType = input.tokenType ?? COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
+      try {
+        return (await listAllCreditGrants({ userId: input.userId, tokenType, grantKind: input.grantKind })).map((grant) => mapCreditGrant(grant));
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+        return [];
+      }
+    },
+
     async getCreditStatus(
-      input: BillingUserRef & { tokenType?: string; createCustomer?: boolean; grants?: BillingCreditGrantScope; grantKind?: "purchased" },
+      input: BillingUserRef & { tokenType?: string; createCustomer?: boolean; grants?: BillingCreditGrantScope },
     ): Promise<BillingCreditStatus> {
       const tokenType =
         input.tokenType ?? COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
@@ -2861,7 +3017,7 @@ export function createTalesofaiBillingOperations(
       if (!state) return { netUsd: 0, globalAvailableUsd: 0, groups: [] };
       const balance = findBalance(state.credits, tokenType);
       const grants = scope === "none" ? [] : (
-        await listAllCreditGrants({ userId: input.userId, tokenType, status: scope === "available" ? "active" : undefined, grantKind: input.grantKind })
+        await listAllCreditGrants({ userId: input.userId, tokenType, status: scope === "available" ? "active" : undefined })
       ).filter(
         (grant) =>
           CREDIT_GRANT_DISPLAY_STATUSES.includes(
@@ -2921,6 +3077,21 @@ export function createTalesofaiBillingOperations(
     getSubscriptionPaymentAction,
 
     redeemCode,
+
+    async hasPaid(input) {
+      const { facts } = await sdk.admin.customers.getPurchaseFacts({
+        external_user_id: input.userId,
+        business_key: businessKey,
+        exclude_zero_amount: true,
+      });
+      return facts.order_purchase.exists || facts.subscription_purchase.exists;
+    },
+
+    async getPaymentAmountUsd(payment) {
+      if (payment.paidAmountUsd !== null) return payment.paidAmountUsd;
+      const product = await sdk.admin.products.get({ business_key: businessKey, product_key: payment.productKey });
+      return minorAmountToUsd(product.amount);
+    },
 
     async grantReferralReward(input) {
       const benefitKey =
@@ -3092,7 +3263,7 @@ export function createTalesofaiBillingOperations(
 
     async sumTransactions(input) {
       const tokenType = COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
-      const totals = { grantUsd: 0, consumeUsd: 0, reversalUsd: 0 };
+      const totals = { grantUsd: 0, consumeUsd: 0, reversalUsd: 0, sourceId: null as string | null };
       for (let page = 1; ; page += 1) {
         if (page > CREDIT_LIST_MAX_PAGES) throw billingApiError(503, "Transaction history too long to total", "transaction_history_too_long");
         const result = await sdk.admin.credits.listTransactions({
@@ -3109,6 +3280,7 @@ export function createTalesofaiBillingOperations(
           throw error;
         });
         for (const transaction of result?.items ?? []) {
+          totals.sourceId ??= transaction.source_id;
           const key = transaction.type === "grant" ? "grantUsd" : transaction.type === "consume" ? "consumeUsd" : transaction.type === "reversal" ? "reversalUsd" : null;
           if (key) totals[key] = roundUsd(totals[key] + amountToUsd(transaction.amount, tokenType));
         }
@@ -3366,17 +3538,32 @@ export function createBusinessBillingOperations(input: {
 const PAID_ORDER_SOURCES: readonly string[] = ["checkout", "provider_payment", "iap"];
 const PAID_PERIOD_SOURCES: readonly string[] = ["provider", "iap"];
 
-/** Real-money payments only: redemptions, manual grants, fully discounted charges and IAP sandbox purchases are excluded. */
+/** Paid charges only: redemptions, manual grants and fully discounted charges are excluded. */
 function webhookPayment(event: VerifiedOutboundWebhookEvent, businessKey: string): BillingWebhookEvent["payment"] {
   if (event.business.key !== businessKey) return null;
-  const payment =
+  const charge =
     event.type === "order.paid"
-      ? PAID_ORDER_SOURCES.includes(event.data.object.fulfillment_source) && !event.data.object.iap?.sandbox && event.data.object
+      ? PAID_ORDER_SOURCES.includes(event.data.object.fulfillment_source) && {
+          productKey: event.data.object.product.key,
+          source: event.data.object.fulfillment_source,
+          paidAt: event.data.object.paid_at,
+          amount: event.data.object.paid_amount_snapshot,
+        }
       : event.type === "subscription.activated"
-        ? PAID_PERIOD_SOURCES.includes(event.data.paid_period.fulfillment_source) && !event.data.object.iap?.sandbox && event.data.paid_period
+        ? PAID_PERIOD_SOURCES.includes(event.data.paid_period.fulfillment_source) && {
+            productKey: event.data.object.product.key,
+            source: event.data.paid_period.fulfillment_source,
+            paidAt: event.data.paid_period.paid_at,
+            amount: event.data.paid_period.paid_amount_snapshot,
+          }
         : null;
-  if (!payment || payment.paid_amount_snapshot <= 0) return null;
-  return { userId: event.customer.external_user_id, paidAt: new Date(payment.paid_at) };
+  if (!charge || charge.amount <= 0) return null;
+  return {
+    userId: event.customer.external_user_id,
+    paidAt: new Date(charge.paidAt),
+    productKey: charge.productKey,
+    paidAmountUsd: charge.source === "iap" ? null : minorAmountToUsd(charge.amount),
+  };
 }
 
 export function parseWebhook(input: { rawBody: Uint8Array; headers: Headers; secret: string; businessKey: string }): BillingWebhookEvent {

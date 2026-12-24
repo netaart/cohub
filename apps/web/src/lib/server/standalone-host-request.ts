@@ -93,7 +93,8 @@ async function serveCustomDomain(input: {
 		portPolicy: input.portPolicy,
 		cacheMisses: true,
 	});
-	if (result.status !== "ok") return detailFailureResponse(result);
+	if (result.status !== "ok")
+		return detailFailureResponse(result, input.request);
 	const content = result.detail.content;
 	if (content?.kind === "port") {
 		return proxyPortApp({

@@ -16,6 +16,7 @@ public final class BridgeRouter {
     private let capabilities: [String]
     private let handlers: [String: Handler]
     private let service: (any BridgeService)?
+    private let controlTrusted: (@MainActor () -> Bool)?
     private let consent: Consent
     private let send: @MainActor (String) -> Void
     private var pendingConsent: (root: String, until: ContinuousClock.Instant)?
@@ -27,6 +28,7 @@ public final class BridgeRouter {
         capabilities: [String],
         handlers: [String: Handler],
         service: (any BridgeService)?,
+        controlTrusted: (@MainActor () -> Bool)? = nil,
         consent: @escaping Consent,
         send: @escaping @MainActor (String) -> Void
     ) {
@@ -35,6 +37,7 @@ public final class BridgeRouter {
         self.capabilities = capabilities
         self.handlers = handlers
         self.service = service
+        self.controlTrusted = controlTrusted
         self.consent = consent
         self.send = send
     }
@@ -64,7 +67,9 @@ public final class BridgeRouter {
         if request.method == HostProtocol.Method.displayShare, !(await consent(.screen)) {
             return .failure(.canceled("Not shared"))
         }
-        return await service.call(request)
+        let reply = await service.call(request)
+        guard let controlTrusted, DisplayControl.statusMethods.contains(request.method), case .result(let status) = reply else { return reply }
+        return .result(DisplayControl.status(status, trusted: controlTrusted()))
     }
 
     private func serviceHello() async -> ServiceHello? {

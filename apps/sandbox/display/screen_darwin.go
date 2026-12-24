@@ -52,6 +52,8 @@ var cg struct {
 	setUnicodeString func(event uintptr, length uintptr, chars *uint16)
 	scrollEvent      func(source uintptr, units uint32, count uint32, wheel1, wheel2, wheel3 int32) uintptr
 	setFlags         func(event uintptr, flags uint64)
+	getFlags         func(event uintptr) uint64
+	createSource     func(state int32) uintptr
 	setIntegerField  func(event uintptr, field uint32, value int64)
 	post             func(tap uint32, event uintptr)
 	preflightCapture func() bool
@@ -68,6 +70,8 @@ var cg struct {
 	dataBytes        func(uintptr) unsafe.Pointer
 	dataLength       func(uintptr) int
 	release          func(uintptr)
+	declareActivity  func(name uintptr, kind uint32, id *uint32) int32
+	releaseActivity  func(id uint32) int32
 }
 
 var quartzLibs struct{ graphics, services uintptr }
@@ -92,11 +96,19 @@ func loadQuartz() error {
 			quartzErr = err
 			return
 		}
+		iokit, err := openFramework("/System/Library/Frameworks/IOKit.framework/IOKit")
+		if err != nil {
+			quartzErr = err
+			return
+		}
+		purego.RegisterLibFunc(&cg.declareActivity, iokit, "IOPMAssertionDeclareUserActivity")
+		purego.RegisterLibFunc(&cg.releaseActivity, iokit, "IOPMAssertionRelease")
+		activityName = cfString("Cohub remote input")
 		for name, fn := range map[string]any{
 			"CGMainDisplayID": &cg.mainDisplay, "CGDisplayPixelsWide": &cg.pixelsWide, "CGDisplayPixelsHigh": &cg.pixelsHigh,
 			"CGEventCreateMouseEvent": &cg.mouseEvent, "CGEventCreateKeyboardEvent": &cg.keyboardEvent,
 			"CGEventKeyboardSetUnicodeString": &cg.setUnicodeString, "CGEventCreateScrollWheelEvent2": &cg.scrollEvent,
-			"CGEventSetFlags": &cg.setFlags, "CGEventSetIntegerValueField": &cg.setIntegerField, "CGEventPost": &cg.post,
+			"CGEventSetFlags": &cg.setFlags, "CGEventGetFlags": &cg.getFlags, "CGEventSourceCreate": &cg.createSource, "CGEventSetIntegerValueField": &cg.setIntegerField, "CGEventPost": &cg.post,
 			"CGPreflightScreenCaptureAccess": &cg.preflightCapture, "CGRequestScreenCaptureAccess": &cg.requestCapture,
 			"CGImageGetWidth": &cg.imageWidth, "CGImageGetHeight": &cg.imageHeight, "CGImageGetBytesPerRow": &cg.imageBytesPerRow, "CGImageGetBitsPerPixel": &cg.imageBitsPerPx,
 			"CGImageGetDataProvider": &cg.imageProvider, "CGDataProviderCopyData": &cg.providerCopyData,
@@ -113,8 +125,36 @@ func loadQuartz() error {
 		purego.RegisterLibFunc(&cg.dataLength, cf.lib, "CFDataGetLength")
 		cg.release = cf.release
 		quartzLibs.graphics, quartzLibs.services = graphics, services
+		macKeyClasses = keyClasses()
 	})
 	return quartzErr
+}
+
+var (
+	macKeyClasses map[uint16]uint64
+	activityName  uintptr
+)
+
+func keyClasses() map[uint16]uint64 {
+	const private, class = -1, 0x00200000 | 0x00400000 | 0x00800000
+	source := cg.createSource(private)
+	if source == 0 {
+		return nil
+	}
+	defer cg.release(source)
+	classes := map[uint16]uint64{}
+	for name, key := range namedKeys {
+		if _, modifier := macModifiers[name]; modifier || name == "CapsLock" {
+			continue
+		}
+		if event := cg.keyboardEvent(source, key.mac, true); event != 0 {
+			if flags := cg.getFlags(event) & class; flags != 0 {
+				classes[key.mac] = flags
+			}
+			cg.release(event)
+		}
+	}
+	return classes
 }
 
 func promptAccessibility() bool {
@@ -127,17 +167,15 @@ func promptAccessibility() bool {
 }
 
 const (
-	cgHIDEventTap            = 0
-	cgScrollUnitPixel        = 0
-	cgMouseClickState        = 1
-	cgFlagShift       uint64 = 0x00020000
-	cgFlagControl     uint64 = 0x00040000
-	cgFlagAlt         uint64 = 0x00080000
-	cgFlagCommand     uint64 = 0x00100000
+	cgHIDEventTap     = 0
+	cgScrollUnitPixel = 0
+	cgMouseClickState = 1
 
 	doubleClickInterval = 400 * time.Millisecond
 	doubleClickDistance = 4.0
 	unicodeChunk        = 20
+	userActiveRemote    = 1
+	activityRefresh     = time.Second
 )
 
 var cgMouseTypes = map[string][3]uint32{
@@ -146,8 +184,6 @@ var cgMouseTypes = map[string][3]uint32{
 	"middle":    {25, 26, 27},
 }
 
-var cgModifierFlags = map[string]uint64{"Shift": cgFlagShift, "Control": cgFlagControl, "Alt": cgFlagAlt, "Meta": cgFlagCommand}
-
 type macScreen struct {
 	display uint32
 	name    string
@@ -155,11 +191,14 @@ type macScreen struct {
 
 	mu       sync.Mutex
 	flags    uint64
+	shifted  bool
 	button   string
 	at       cgPoint
 	lastDown time.Time
 	lastAt   cgPoint
 	clicks   int64
+	activity uint32
+	activeAt time.Time
 }
 
 func newMacScreen() *macScreen {
@@ -288,18 +327,29 @@ func (s *macScreen) captureInProcess() image.Image {
 	return img
 }
 
+// The lock screen won't check a password until the user is active, and posted events
+// don't count, so remote input declares it the way Screen Sharing does.
+func (s *macScreen) active() {
+	if time.Since(s.activeAt) < activityRefresh {
+		return
+	}
+	if cg.declareActivity(activityName, userActiveRemote, &s.activity) == 0 {
+		s.activeAt = time.Now()
+	}
+}
+
 func (s *macScreen) post(event uintptr) error {
 	return s.postFlags(event, s.flags)
 }
 
+// postFlags always sets the flags: a posted event's flags become the session's modifier
+// state, so one left to inherit it keeps whatever an earlier event left held.
 func (s *macScreen) postFlags(event uintptr, flags uint64) error {
 	if event == 0 {
 		return errorf(CodeFailed, "Quartz refused the event")
 	}
 	defer cg.release(event)
-	if flags != 0 {
-		cg.setFlags(event, flags)
-	}
+	cg.setFlags(event, flags)
 	cg.post(cgHIDEventTap, event)
 	return nil
 }
@@ -312,6 +362,7 @@ func (s *macScreen) point(x, y float64) cgPoint {
 func (s *macScreen) Pointer(action string, x, y float64, button string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
 	at := s.at
 	if action != "cancel" {
 		at = s.point(x, y)
@@ -358,6 +409,7 @@ func (s *macScreen) mouse(kind uint32, at cgPoint, button string) error {
 func (s *macScreen) Scroll(x, y, dx, dy float64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
 	at := s.point(x, y)
 	if err := s.mouse(5, at, "primary"); err != nil {
 		return err
@@ -370,7 +422,8 @@ func (s *macScreen) Scroll(x, y, dx, dy float64) error {
 func (s *macScreen) Key(down bool, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if flag, ok := cgModifierFlags[key]; ok {
+	s.active()
+	if flag, ok := macModifiers[key]; ok {
 		if down {
 			s.flags |= flag
 		} else {
@@ -379,51 +432,75 @@ func (s *macScreen) Key(down bool, key string) error {
 		return s.post(cg.keyboardEvent(0, namedKeys[key].mac, down))
 	}
 	if named, ok := namedKeys[key]; ok {
-		return s.post(cg.keyboardEvent(0, named.mac, down))
+		flags := s.flags
+		if down {
+			flags |= macKeyClasses[named.mac]
+		}
+		return s.postFlags(cg.keyboardEvent(0, named.mac, down), flags)
 	}
 	runes := []rune(key)
 	if len(runes) != 1 {
 		return errorf(CodeUnsupported, "key %q is not supported", key)
 	}
-	if s.flags == 0 {
-		return s.unicode(key, down)
-	}
-	if code, shift, ok := macKey(runes[0]); ok {
-		flags := s.flags
-		if shift {
-			flags |= cgFlagShift
-		}
-		return s.postFlags(cg.keyboardEvent(0, code, down), flags)
-	}
-	// A Unicode event rides key code 0, the A key: under a shortcut modifier it would press ⌘A.
-	if s.flags&(cgFlagCommand|cgFlagControl|cgFlagAlt) != 0 {
-		return errorf(CodeUnsupported, "key %q has no key to hold modifiers with", key)
-	}
-	return s.unicode(key, down)
+	return s.char(runes[0], down)
 }
 
-func (s *macScreen) unicode(text string, down bool) error {
-	chars := utf16.Encode([]rune(text))
-	event := cg.keyboardEvent(0, 0, down)
-	if event != 0 {
+func (s *macScreen) char(r rune, down bool) error {
+	strokes, ok := macStrokes(r, s.flags, down)
+	if !ok {
+		return errorf(CodeUnsupported, "key %q has no key to hold modifiers with", string(r))
+	}
+	shift := namedKeys["Shift"].mac
+	for _, stroke := range strokes {
+		if err := s.stroke(stroke); err != nil {
+			s.unshift()
+			return err
+		}
+		if stroke.code == shift && stroke.text == "" {
+			s.shifted = stroke.down
+		}
+	}
+	return nil
+}
+
+func (s *macScreen) unshift() {
+	if s.shifted {
+		s.shifted = false
+		_ = s.postFlags(cg.keyboardEvent(0, namedKeys["Shift"].mac, false), s.flags)
+	}
+}
+
+func (s *macScreen) stroke(stroke macStroke) error {
+	event := cg.keyboardEvent(0, stroke.code, stroke.down)
+	if event != 0 && stroke.text != "" {
+		chars := utf16.Encode([]rune(stroke.text))
 		cg.setUnicodeString(event, uintptr(len(chars)), &chars[0])
 	}
-	return s.post(event)
+	return s.postFlags(event, stroke.flags)
 }
 
 func (s *macScreen) Text(text string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
+	if s.flags&macShortcut != 0 {
+		return errorf(CodeUnsupported, "text cannot be typed while ⌘, ⌃ or ⌥ is held")
+	}
+	if r := []rune(text); len(r) == 1 && r[0] != '\n' {
+		if err := s.char(r[0], true); err != nil {
+			return err
+		}
+		return s.char(r[0], false)
+	}
 	for _, line := range strings.SplitAfter(text, "\n") {
 		body := strings.TrimSuffix(line, "\n")
 		runes := []rune(body)
 		for start := 0; start < len(runes); start += unicodeChunk {
 			chunk := string(runes[start:min(len(runes), start+unicodeChunk)])
-			if err := s.unicode(chunk, true); err != nil {
-				return err
-			}
-			if err := s.unicode(chunk, false); err != nil {
-				return err
+			for _, down := range []bool{true, false} {
+				if err := s.stroke(macStroke{down: down, flags: s.flags, text: chunk}); err != nil {
+					return err
+				}
 			}
 		}
 		if body != line {
@@ -445,6 +522,17 @@ func (s *macScreen) Close() error {
 	if s.button != "" {
 		_ = s.mouse(cgMouseTypes[s.button][1], s.at, s.button)
 		s.button = ""
+	}
+	for name, flag := range macModifiers {
+		if s.flags&flag != 0 {
+			s.flags &^= flag
+			_ = s.post(cg.keyboardEvent(0, namedKeys[name].mac, false))
+		}
+	}
+	s.unshift()
+	if s.activity != 0 {
+		cg.releaseActivity(s.activity)
+		s.activity, s.activeAt = 0, time.Time{}
 	}
 	return nil
 }

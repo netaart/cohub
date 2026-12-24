@@ -1,3 +1,4 @@
+import type { FileView } from "#lib/space-file-text.ts";
 import { appWindowKey, parseAppWindowKey } from "./app-window-key.ts";
 import {
 	alignWindowNavigation,
@@ -12,12 +13,13 @@ import {
 	isValidAppKey,
 	isValidDisplayKey,
 	isValidPortKey,
+	workspaceFileWindow,
 } from "./window-route.ts";
 import type { WorkspaceAppOpenContext } from "./workspace-app-context.ts";
 
 type FileTabLike = {
 	path: string;
-	response: unknown;
+	response: Pick<FileView, "text"> | null;
 	draft: string;
 };
 
@@ -93,23 +95,13 @@ type WindowManagerOptions = {
 const DEFAULT_WEIGHT_LIMIT = 16;
 const DEFAULT_APP_KEEP_ALIVE_LIMIT = 3;
 
-function asFileResponse(response: unknown): {
-	kind?: string;
-	content?: string;
-} | null {
-	if (!response || typeof response !== "object") return null;
-	return response as { kind?: string; content?: string };
-}
-
 function isBinaryFileTab(tab: FileTabLike) {
-	const response = asFileResponse(tab.response);
-	return response?.kind === "binary";
+	return tab.response?.text === null;
 }
 
 function isDirtyFileTab(tab: FileTabLike) {
-	const response = asFileResponse(tab.response);
-	if (!response || typeof response.content !== "string") return false;
-	return tab.draft !== response.content;
+	const text = tab.response?.text;
+	return typeof text === "string" && tab.draft !== text;
 }
 
 /**
@@ -368,6 +360,8 @@ export function createWindowManager(options: WindowManagerOptions) {
 			source?: WindowNavigationSource;
 		} = {},
 	) {
+		if (workspaceFileWindow(path).kind === "board")
+			return openBoard(path, { syncUrl: opts.syncUrl, source: opts.source });
 		const syncUrl = opts.syncUrl ?? true;
 		const hadPreview = Boolean(currentRef());
 		const ref = { kind: "file" as const, key: path };

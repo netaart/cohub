@@ -72,8 +72,10 @@ export type AppArtifactManifest = {
 
 export type AppBoardAsset = {
   sourcePath: string;
-  status: "captured" | "missing" | "rejected";
+  status: "captured" | "missing" | "rejected" | "board";
   reason?: string;
+  /** `username/spaceSlug/appSlug` of the public App publishing a `board` link. */
+  appRef?: string;
   artifactPath?: string;
   mimeType?: string | null;
   sizeBytes?: number;

@@ -71,7 +71,8 @@ export async function loadBoardImageTexture(url: string): Promise<Texture> {
 	} catch (error) {
 		const source = variantSource(url);
 		if (source?.type !== "image") throw error;
-		return loadImageTexture(source.url);
+		// Unshared, so unloading the variant never destroys the source's cached texture.
+		return loadUncachedTexture(source.url);
 	}
 }
 

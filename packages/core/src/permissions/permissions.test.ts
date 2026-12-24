@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { ALL_PERMISSIONS, ROLE_PERMISSIONS, isUserLevelPermission } from "./index.js";
+import { ALL_PERMISSIONS, ROLE_PERMISSIONS, hasPermission, isUserLevelPermission, type PermissionStore } from "./index.js";
 
 it("space.create is account-level, never a role permission", () => {
   assert.ok(isUserLevelPermission("space.create"));
@@ -27,4 +27,19 @@ it("session sharing is a builder capability, member management is not", () => {
   assert.ok(ROLE_PERMISSIONS.host.has("session.access.manage"));
   assert.ok(ROLE_PERMISSIONS.host.has("member.manage"));
   assert.ok(!ROLE_PERMISSIONS.guest.has("session.access.manage"));
+});
+
+it("a shared session stays read-only for non-members, even on older builder rows", async () => {
+  const store: PermissionStore = {
+    getSpaceMemberRole: async () => null,
+    getAccessPolicy: async (type) => type === "session"
+      ? { signedInUserRole: "builder", anonymousUserRole: "guest" }
+      : { signedInUserRole: "builder", anonymousUserRole: null },
+    getSessionSpaceId: async () => "space",
+  };
+  const check = (permission: "session.view" | "session.prompt.readonly", sessionId?: string) =>
+    hasPermission({ store, user: { uuid: "visitor" }, permission, context: { spaceId: "space", sessionId } });
+  assert.ok(await check("session.view", "session"));
+  assert.ok(!(await check("session.prompt.readonly", "session")));
+  assert.ok(await check("session.prompt.readonly"));
 });

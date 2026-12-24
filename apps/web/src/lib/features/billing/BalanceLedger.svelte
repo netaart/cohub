@@ -16,12 +16,11 @@ import {
 } from "#lib/resource-kit/model-usage.ts";
 import { formatBalance } from "./format.ts";
 import {
+	giftActivityKind,
 	type LedgerRun,
 	ledgerDays,
-	quotedName,
 	runPricing,
 	transferActivityKind,
-	usageSubject,
 } from "./ledger.ts";
 import { onBillingChange } from "./refresh.ts";
 
@@ -55,7 +54,15 @@ const USAGE_LABELS: Record<string, () => string> = {
 	"app.domain": () => m.billing_usage_domain({}, { locale }),
 };
 
+const GIFT_TITLES = {
+	sent: () => m.gift_ledger_sent({}, { locale }),
+	received: () => m.gift_ledger_received({}, { locale }),
+	refunded: () => m.gift_ledger_refunded({}, { locale }),
+};
+
 function title(item: BillingBalanceActivity) {
+	const gift = giftActivityKind(item);
+	if (gift) return GIFT_TITLES[gift]();
 	const transfer = transferActivityKind(item);
 	if (transfer === "out") return m.wallet_transfer_out({}, { locale });
 	if (transfer === "returned")
@@ -79,8 +86,12 @@ function title(item: BillingBalanceActivity) {
 }
 
 function detail(item: BillingBalanceActivity) {
-	if (transferActivityKind(item)) return quotedName(item.description);
-	if (item.kind === "usage") return usageSubject(item);
+	const gift = giftActivityKind(item);
+	if (gift === "sent" || transferActivityKind(item))
+		return item.counterparty ?? null;
+	if (gift === "received") return item.description;
+	if (gift) return null;
+	if (item.kind === "usage") return item.model?.id ?? null;
 	return item.description;
 }
 

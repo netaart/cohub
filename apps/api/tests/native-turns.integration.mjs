@@ -53,6 +53,11 @@ mock.module("../src/native-turn-progress.js", { exports: {
   adoptNativeStreamSnapshot: async (_space, _session, turnId) => { progress.push(["adopt", turnId]); },
   releaseNativeStreamSnapshot: async (_space, _session, turnId) => { progress.push(["release", turnId]); },
 } });
+const unused = async () => { throw new Error("not used by native Turns"); };
+mock.module("../src/llm/models.js", { exports: {
+  loadPlatformModelsConfig: async () => ({ providers: { cohub: { models: [{ id: "native-model", cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }] } } }),
+  isPlatformProviderName: unused, loadRuntimeModelsConfigs: unused, resolvePromptModelCredential: unused, resolveCompletionModel: unused,
+} });
 let failArtifacts = false;
 mock.module("../src/session-turns.js", { exports: {
   getSessionTurnById: async (sessionId, id) => (await database.select().from(sessionTurns).where(and(eq(sessionTurns.id, id), eq(sessionTurns.sessionId, sessionId))))[0],
@@ -117,6 +122,37 @@ test("a message's endpoint host is kept for usage, and a replay that newly carri
   const invalid = await startNativeTurn(spaceId, "owner", start());
   await completeNativeTurn(spaceId, "owner", invalid.binding.sessionId, invalid.binding.turnId, withHost("not a host"));
   assert.equal((await metaOf(invalid.binding.turnId)).host, undefined);
+});
+
+test("a local message records its platform price, never the cost its harness reported", async () => {
+  const spaceId = crypto.randomUUID();
+  const reported = { ...result, messages: [
+    { content: content("thinking"), model: "native-model", usage: { input: 1_000_000, output: 0, cost: { total: 291.45 } } },
+    { content: content("answer"), model: "unpriced-model", usage: { input: 7, output: 3, cost: { total: 456.21 } } },
+  ], requests: [{ id: "call", provider: "anthropic", model: "native-model", startedAt: 1, status: "completed", usage: { output: 1_000_000, cost: { total: 291.45 } } }] };
+  const { binding } = await startNativeTurn(spaceId, "owner", start());
+  await stageNativeMessages(spaceId, "owner", binding.sessionId, binding.turnId, { from: 0, messages: reported.messages.slice(0, 1) });
+  await completeNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId, reported);
+  assert.equal((await completeNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId, reported)).changed, false, "a replay still matches what was sent");
+  const rows = await database.select().from(sessionMessages).where(and(eq(sessionMessages.turnId, binding.turnId), eq(sessionMessages.role, "assistant"))).orderBy(sessionMessages.sequence);
+  assert.deepEqual(rows.map((row) => row.usage), [
+    { input: 1_000_000, output: 0, cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, total: 1 } },
+    { input: 7, output: 3 },
+  ]);
+  const turn = await getOwnedNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId);
+  assert.deepEqual(turn.meta.metrics.requests.call.usage, { output: 1_000_000, cost: { input: 0, output: 2, cacheRead: 0, cacheWrite: 0, total: 2 } });
+});
+
+test("a generation recorded while a native Turn runs survives its completion", async () => {
+  const { recordTurnGenerationReceipts } = await import("@cohub/core/sessions");
+  const spaceId = crypto.randomUUID();
+  const { binding } = await startNativeTurn(spaceId, "owner", start());
+  const receipt = { model: "img", status: "completed", costUsd: 0.2, startedAt: 1, completedAt: 2 };
+  await recordTurnGenerationReceipts(database, { sessionId: binding.sessionId, turnId: binding.turnId, receipts: { task: receipt } });
+  await completeNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId, { ...result, requests: [{ id: "call", provider: "native", model: "native-model", startedAt: 1, status: "completed" }] });
+  const turn = await getOwnedNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId);
+  assert.deepEqual(turn.meta.metrics.generations, { task: receipt });
+  assert.ok(turn.meta.metrics.requests.call);
 });
 
 test("staged messages persist while running and seal with a completion of only the rest", async () => {

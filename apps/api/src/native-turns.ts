@@ -1,15 +1,16 @@
-import { collectToolMetrics } from "@cohub/protocol/model";
+import { collectToolMetrics, readRecordedTurnInitiator } from "@cohub/protocol/model";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { hasPermission } from "./permissions.js";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
 import { NATIVE_SYNC_SOURCE, SETTLED_TURN_STATUSES, isNativeClientTurn, readUsageHost, type NativeTurnStart, type NativeTurnBinding, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessages, type NativeTurnMessagesResult, type NativeIngest, type NativeIngestResult, type NativeKnownResult } from "@cohub/protocol";
-import { addSessionParticipantMeta, deriveMessagePreviewText, deriveSessionFallbackTitle, recordSentTurn, resolveSessionTurnOrigin, runtimeResolutionOpen } from "@cohub/core/sessions";
+import { addSessionParticipantMeta, addSessionTurnMeta, deriveMessagePreviewText, deriveSessionFallbackTitle, recordSentTurn, resolveSessionTurnOrigin, runtimeResolutionOpen } from "@cohub/core/sessions";
 import { turnTriggerReference } from "@cohub/core/references";
 import { enqueueReferences } from "./reference-index-queue.js";
 import { sanitizeContentBlocksForPostgresJson, sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
-import { unarchiveSessionInTx } from "@cohub/core/labels";
+import { setSessionInitiatorLabelInTx, unarchiveSessionInTx } from "@cohub/core/labels";
 import { publishSessionArchiveChange } from "./session-archive.js";
+import { publishSessionHumanJoined } from "./session-initiator.js";
 import { db } from "./db/index.js";
 import { createSessionForkInTransaction, findSegmentForTurn, publishSessionFork } from "./session-forks.js";
 import { addUsage, buildIntermediateObjectsForTurn } from "./session-turns.js";
@@ -17,6 +18,9 @@ import { adoptNativeStreamSnapshot, cacheNativeTurnBinding, clearNativeTurnBindi
 import { enqueueAgentTurnJob } from "./agent-turn-queue.js";
 import { publishRuntimeTurn } from "./runtime.js";
 import { createLogger } from "@cohub/infra/logging";
+import type { ModelsConfig } from "@cohub/infra/config-runtime/models";
+import { priceLocalRequests, priceLocalUsage } from "@cohub/model-runtime/local-usage";
+import { loadPlatformModelsConfig } from "./llm/models.js";
 import type { RealtimeSessionFork } from "@cohub/protocol/realtime";
 
 const nativeLogger = createLogger({ serviceName: "cohub-api" });
@@ -120,6 +124,7 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
     let sessionCreated = false;
     let unarchivedLabelId: string | null = null;
     let fork: Awaited<ReturnType<typeof createSessionForkInTransaction>> | null = null;
+    let appendedTo: typeof spaceSessions.$inferSelect | null = null;
     let sequence = 1;
     if (sessionId) {
       const [parent] = await tx.select().from(spaceSessions).where(and(eq(spaceSessions.id, sessionId), eq(spaceSessions.spaceId, spaceId))).for("update").limit(1);
@@ -147,6 +152,7 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
       if (trigger && unfinished) conflict("The Session has an unsettled Turn; a background task's Turn follows once it settles");
       if (canAppend || trigger) {
         sequence = (head?.sequence ?? 0) + 1;
+        appendedTo = parent;
         unarchivedLabelId = await unarchiveSessionInTx(tx, { spaceId, sessionId });
       }
       else if (anchor) {
@@ -186,6 +192,12 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
         ...(controllable === undefined ? {} : { controllable }) },
     };
     await tx.insert(sessionTurns).values({ id: input.turnId, sessionId, spaceId, userUuid: userId, sequence, status: "running", intent: "followup", userContent, userText, meta, startedAt, createdAt: startedAt });
+    const joined = appendedTo && addSessionTurnMeta(appendedTo, { userUuid: userId, initiator: readRecordedTurnInitiator(meta) });
+    let humanJoinedLabelIds: string[] | null = null;
+    if (joined?.humanJoined) {
+      await tx.update(spaceSessions).set({ meta: sanitizePostgresJsonValue(joined.meta) }).where(eq(spaceSessions.id, sessionId));
+      humanJoinedLabelIds = await setSessionInitiatorLabelInTx(tx, { spaceId, sessionId, initiator: "human" });
+    }
     const [last] = await tx.select({ sequence: sessionMessages.sequence }).from(sessionMessages).where(eq(sessionMessages.sessionId, sessionId)).orderBy(desc(sessionMessages.sequence)).limit(1);
     await tx.insert(sessionMessages).values({ id: userMessageId, sessionId, turnId: input.turnId, role: "user", content: userContent, text: userText, sequence: (last?.sequence ?? 0) + 1, idempotencyKey: `native:${input.turnId}:user`, meta: { ...meta, turnId: input.turnId, messageKind: "user" }, startedAt, completedAt: startedAt, createdAt: startedAt });
     const linked = origin ? await recordSentTurn(tx, { spaceId, sessionId, turnId: input.turnId, meta }) : null;
@@ -193,10 +205,13 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
     const [session] = await tx.select().from(spaceSessions).where(eq(spaceSessions.id, sessionId)).limit(1);
     if (!session) throw new Error("Native Session disappeared before commit");
     const binding: NativeTurnBinding = { sessionId, turnId: input.turnId, forked: input.sessionId !== null && sessionId !== input.sessionId };
-    return { binding, session, created: true, sessionCreated, fork, unarchivedLabelId, callerTurn, projection: { userText, userMessageId, startedAt, title: deriveSessionFallbackTitle({ content: userContent }) } };
+    return { binding, session, created: true, sessionCreated, fork, unarchivedLabelId, humanJoinedLabelIds, callerTurn, projection: { userText, userMessageId, startedAt, title: deriveSessionFallbackTitle({ content: userContent }) } };
   });
   if ("unarchivedLabelId" in committed && committed.unarchivedLabelId) {
     await publishSessionArchiveChange({ spaceId, sessionId: committed.binding.sessionId, labelId: committed.unarchivedLabelId, archived: false });
+  }
+  if ("humanJoinedLabelIds" in committed && committed.humanJoinedLabelIds) {
+    await publishSessionHumanJoined({ spaceId, sessionId: committed.binding.sessionId, affectedLabelIds: committed.humanJoinedLabelIds });
   }
   if (committed.created && origin) {
     const reference = turnTriggerReference({ id: committed.binding.turnId, spaceId, sessionId: committed.binding.sessionId, meta: { origin } });
@@ -338,14 +353,28 @@ async function stagedDigests(tx: Tx, turnId: string): Promise<string[]> {
   return rows.map((row) => row.digest ?? "");
 }
 
-function nativeMessageRow(turn: NativeTurnRow, userId: string, message: NativeTurnMessage, ordinal: number, kind: MessageKind, completedAt: Date | null): MessageRow {
+const CATALOG_TTL_MS = 60_000;
+let catalog: { at: number; value: Promise<ModelsConfig | null> } | null = null;
+
+/** A Turn result is never lost to pricing: without the catalog its messages record tokens only. */
+function platformCatalog() {
+  if (!catalog || Date.now() - catalog.at > CATALOG_TTL_MS) {
+    catalog = { at: Date.now(), value: loadPlatformModelsConfig().catch((error: unknown) => {
+      nativeLogger.warn("[NativeTurn] platform catalog unavailable; usage recorded without cost", { error });
+      return null;
+    }) };
+  }
+  return catalog.value;
+}
+
+function nativeMessageRow(turn: NativeTurnRow, userId: string, message: NativeTurnMessage, ordinal: number, kind: MessageKind, completedAt: Date | null, platform: ModelsConfig | null): MessageRow {
   const meta = record(turn.meta), imported = record(meta.nativeSync).origin === "local_import";
   const content = sanitizeContentBlocksForPostgresJson(message.content);
   const host = readUsageHost(message);
   return {
     id: messageId(turn.id, ordinal), sessionId: turn.sessionId, turnId: turn.id, role: "assistant", content, text: deriveMessagePreviewText({ content }) || null,
     sequence: ordinal, idempotencyKey: `native:${turn.id}:${ordinal}`, provider: message.provider ?? null, model: message.model ?? null,
-    stopReason: message.stopReason ?? null, errorMessage: message.errorMessage ? sanitizePostgresJsonValue(message.errorMessage) : null, usage: message.usage ?? null,
+    stopReason: message.stopReason ?? null, errorMessage: message.errorMessage ? sanitizePostgresJsonValue(message.errorMessage) : null, usage: priceLocalUsage(platform, message.model, message.usage),
     meta: { turnId: turn.id, messageOrdinal: ordinal, nativeDigest: messageDigest(message), harness: meta.harness, runtime: "local", source: NATIVE_SYNC_SOURCE, actorUserId: userId, anchorUserMessageId: meta.userMessageId,
       ...(host ? { host } : {}),
       ...(imported && completedAt ? { origin: "local_import", originalStartedAt: turn.startedAt, originalCompletedAt: completedAt.toISOString() } : {}),
@@ -363,7 +392,7 @@ async function insertNativeMessages(tx: Tx, sessionId: string, rows: MessageRow[
 
 /** Messages already staged must be resent unchanged; a `from` past the staged ones stages nothing. */
 export async function stageNativeMessages(spaceId: string, userId: string, sessionId: string, turnId: string, input: NativeTurnMessages): Promise<NativeTurnMessagesResult> {
-  await getOwnedNativeTurn(spaceId, userId, sessionId, turnId);
+  const [, platform] = await Promise.all([getOwnedNativeTurn(spaceId, userId, sessionId, turnId), platformCatalog()]);
   return db.transaction(async (tx) => {
     const turn = await lockNativeTurn(tx, sessionId, turnId);
     if (!["running", "abort_requested"].includes(turn.status) || record(record(turn.meta).runtimeRecovery).state === "confirmed_stopped") conflict("Execution was resolved");
@@ -373,7 +402,7 @@ export async function stageNativeMessages(spaceId: string, userId: string, sessi
       const ordinal = input.from + index;
       if (ordinal < staged.length && staged[ordinal] !== messageDigest(message)) conflict("Staged Turn messages are immutable");
     });
-    const fresh = input.messages.slice(staged.length - input.from).map((message, index) => nativeMessageRow(turn, userId, message, staged.length + index, "assistant_intermediate", null));
+    const fresh = input.messages.slice(staged.length - input.from).map((message, index) => nativeMessageRow(turn, userId, message, staged.length + index, "assistant_intermediate", null, platform));
     await insertNativeMessages(tx, sessionId, fresh);
     return { count: staged.length + fresh.length };
   });
@@ -381,7 +410,7 @@ export async function stageNativeMessages(spaceId: string, userId: string, sessi
 
 /** Completion, messages and terminal state commit atomically; object-storage artifacts retry separately. */
 export async function completeNativeTurn(spaceId: string, userId: string, sessionId: string, turnId: string, input: NativeTurnComplete) {
-  await getOwnedNativeTurn(spaceId, userId, sessionId, turnId);
+  const [, platform] = await Promise.all([getOwnedNativeTurn(spaceId, userId, sessionId, turnId), platformCatalog()]);
   const from = input.from ?? 0;
   const committed = await db.transaction(async (tx) => {
     const turn = await lockNativeTurn(tx, sessionId, turnId);
@@ -395,7 +424,8 @@ export async function completeNativeTurn(spaceId: string, userId: string, sessio
     // Independent of how the messages were split across frames. Turns finalized before staging hold `digest(input)`.
     const thinking = input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {};
     const completionDigest = digest({ ...thinking, messages: digests, status: input.status, completedAt: input.completedAt });
-    const replay = receipt.completionDigest === completionDigest || receipt.completionDigest === digest({ ...input, messages: input.messages.map(withoutHost) });
+    const { requests, ...legacy } = input;
+    const replay = receipt.completionDigest === completionDigest || receipt.completionDigest === digest({ ...legacy, messages: input.messages.map(withoutHost) });
     if (receipt.completionDigest && !replay) conflict("Turn result is immutable");
     if (terminal.has(turn.status)) {
       // Replay of the exact same completion: only the artifact snapshot may still be missing.
@@ -406,7 +436,7 @@ export async function completeNativeTurn(spaceId: string, userId: string, sessio
     const completedAt = new Date(input.completedAt);
     const finalKind: MessageKind = input.status === "completed" ? "assistant_final" : "assistant_error";
     const kindOf = (ordinal: number): MessageKind => ordinal === digests.length - 1 ? finalKind : "assistant_intermediate";
-    const fresh = input.messages.slice(staged.length - from).map((message, index) => nativeMessageRow(turn, userId, message, staged.length + index, kindOf(staged.length + index), completedAt));
+    const fresh = input.messages.slice(staged.length - from).map((message, index) => nativeMessageRow(turn, userId, message, staged.length + index, kindOf(staged.length + index), completedAt, platform));
     if (staged.length) {
       // Staged rows learn what only the completion knows: when the Turn ended and which message is final.
       const patch = imported ? { origin: "local_import", originalStartedAt: turn.startedAt, originalCompletedAt: input.completedAt } : {};
@@ -426,7 +456,7 @@ export async function completeNativeTurn(spaceId: string, userId: string, sessio
       summary: { text: final?.text ?? null, finishReason: input.status },
       completedAt, durationMs: Math.min(2_147_483_647, Math.max(0, completedAt.getTime() - (turn.startedAt?.getTime() ?? completedAt.getTime()))), updatedAt: new Date(),
       meta: { ...meta, ...(meta.harness === "codex" && final?.model && final.provider ? { model: final.model, provider: final.provider } : {}),
-        ...(input.thinkingLevel ? { requestedThinkingLevel: input.thinkingLevel } : {}), metrics: { ...record(meta.metrics), version: 1, tools: collectToolMetrics(messages.map((message) => message.content)) }, ...(meta.initiator === "agent" ? {} : { runtimeArchiveStatus: "pending" }), nativeSync: { ...receipt, completionDigest, ...(imported ? { originalCompletedAt: input.completedAt } : {}) } },
+        ...(input.thinkingLevel ? { requestedThinkingLevel: input.thinkingLevel } : {}), metrics: { ...record(meta.metrics), version: 1, tools: collectToolMetrics(messages.map((message) => message.content)), ...(requests?.length ? { requests: Object.fromEntries(priceLocalRequests(platform, requests).map((request) => [request.id, request])) } : {}) }, ...(meta.initiator === "agent" ? {} : { runtimeArchiveStatus: "pending" }), nativeSync: { ...receipt, completionDigest, ...(imported ? { originalCompletedAt: input.completedAt } : {}) } },
     }).where(and(eq(sessionTurns.id, turnId), runtimeResolutionOpen, inArray(sessionTurns.status, ["running", "abort_requested"]))).returning();
     if (!next) conflict("Execution was resolved");
     return { changed: true, turn: next, messages, projection: { latestMessageText: final?.text ?? turn.userText, lastMessageId: final?.id, completedAt } };

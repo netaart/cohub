@@ -18,8 +18,11 @@ import { decideUnauthorizedRecovery } from "#lib/auth-unauthorized.ts";
 import { getClientInstanceId } from "#lib/client-instance.ts";
 import { hostOwnsCredentials, hostPlatform } from "#lib/host-bridge.ts";
 import { resolveHostWorkspace } from "#lib/host-workspace.ts";
+import { readShellChrome } from "#lib/layout/shell-chrome.svelte.ts";
 import { createSharedGetFetch } from "#lib/shared-get-fetch.ts";
 import { billingConversion } from "#lib/stores/billing-conversion.svelte.ts";
+import { createReachabilityFetch } from "#lib/sync/reachability.ts";
+import { resolveWorkspaceRouteContext } from "#lib/workspace-route.ts";
 import { PUBLIC_API_ORIGIN, PUBLIC_GATEWAY_ORIGIN } from "$app/env/public";
 
 type UnauthorizedContext = Parameters<
@@ -41,6 +44,11 @@ const handleUnauthorized = async (context: UnauthorizedContext) => {
 		snapshot: rejectedSnapshot,
 		rejectedGeneration,
 		matchesRejectedToken: context.matchesRejectedToken,
+		readerView:
+			readShellChrome(
+				resolveWorkspaceRouteContext({ pathname: window.location.pathname }),
+				{ isAuthenticated: false, userUuid: null },
+			) === "reader",
 	});
 	const diagnostic = {
 		event: "auth.unauthorized_recovery",
@@ -131,7 +139,9 @@ const createWebSdk = (options: Partial<CohubClientOptions> = {}) => {
 					...(clientId ? { clientId } : {}),
 				};
 			}),
-		fetch: createBillingAwareFetch(createSharedGetFetch(baseFetch)),
+		fetch: createBillingAwareFetch(
+			createSharedGetFetch(createReachabilityFetch(baseFetch)),
+		),
 		localWorkspace: options.localWorkspace ?? resolveHostWorkspace,
 		websocket: {
 			url: PUBLIC_GATEWAY_ORIGIN ?? undefined,

@@ -197,6 +197,11 @@
       "types": "./dist/host-bridge.d.ts",
       "default": "./dist/host-bridge.js"
     },
+    "./relay": {
+      "source": "./src/relay/index.ts",
+      "types": "./dist/relay/index.d.ts",
+      "default": "./dist/relay/index.js"
+    },
     "./public-identifiers": {
       "source": "./src/public-identifiers.ts",
       "types": "./dist/public-identifiers.d.ts",
@@ -221,7 +226,7 @@
   },
   "dependencies": {
     "es-module-lexer": "3.0.5",
-    "@neta-art/generation": "0.2.20",
+    "@neta-art/generation": "0.2.27",
     "zod": "^4.6.7"
   },
   "devDependencies": {

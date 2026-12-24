@@ -1,6 +1,7 @@
 import { chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { AGENT_CONCURRENCY_PATH, parseAgentConcurrency } from "@cohub/infra/config-runtime";
 import { isUuidOrShortUuid } from "@cohub/protocol/identifiers";
 import { config } from "./config.js";
 
@@ -198,6 +199,8 @@ async function syncDirectoryContents(srcDir: string, destDir: string, depth = 0)
   }
 }
 
+export class InvalidPlatformConfigError extends Error {}
+
 export interface PublishConfigResult {
   targetDir: string;
   copiedPaths: string[];
@@ -244,6 +247,20 @@ export async function publishConfigFromWorkspace(input: {
     if (setupInfo) {
       if (!setupInfo.isFile()) throw new Error("User setup must be a regular file");
       await copyFile(setupScript, join(setupDir, "setup.sh"));
+    }
+
+    if (input.sourceLabel === "platform") {
+      const raw = await readFile(join(tmpDir, AGENT_CONCURRENCY_PATH), "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (raw !== null) {
+        try {
+          parseAgentConcurrency(raw);
+        } catch (error) {
+          throw new InvalidPlatformConfigError(`${AGENT_CONCURRENCY_PATH}: ${error instanceof Error ? error.message : error}`, { cause: error });
+        }
+      }
     }
 
     await syncDirectoryContents(tmpDir, input.targetDir);

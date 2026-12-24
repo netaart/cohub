@@ -11,6 +11,9 @@ export const SESSION_SOURCE_KEYS = [
   "wechat",
   "discord",
   "qq",
+  "telegram",
+  "dingtalk",
+  "slack",
   "scheduled_task",
   "space_hook",
   "public_api",
@@ -29,6 +32,9 @@ export const SESSION_SOURCE_NAMES: Record<SessionSourceKey, string> = {
   wechat: "WeChat",
   discord: "Discord",
   qq: "QQ",
+  telegram: "Telegram",
+  dingtalk: "DingTalk",
+  slack: "Slack",
   scheduled_task: "Scheduled Task",
   space_hook: "Hook",
   public_api: "Public API",
@@ -97,13 +103,21 @@ function resolveInitiator(source: unknown, meta: Record<string, unknown> | null)
   return AUTOMATION_SOURCES.has(normalizeSourceValue(source) ?? "") ? "automation" : "human";
 }
 
-export function readSessionInitiator(session: {
-  source?: unknown;
-  meta?: unknown;
-  initiator?: unknown;
-}): SessionInitiator | null {
+type SessionAttributionInput = { source?: unknown; meta?: unknown; initiator?: unknown; originInitiator?: unknown };
+
+export const SESSION_HUMAN_JOINED_AT_META_KEY = "humanJoinedAt";
+
+export function readSessionInitiator(session: SessionAttributionInput): SessionInitiator | null {
+  const meta = session.meta === undefined ? undefined : record(session.meta);
+  if (meta?.[SESSION_HUMAN_JOINED_AT_META_KEY]) return "human";
   if (isSessionInitiator(session.initiator)) return session.initiator;
-  return session.meta === undefined ? null : resolveInitiator(session.source, record(session.meta));
+  return meta === undefined ? null : resolveInitiator(session.source, meta);
+}
+
+export function readSessionOriginInitiator(session: SessionAttributionInput): SessionInitiator | null {
+  if (isSessionInitiator(session.originInitiator)) return session.originInitiator;
+  if (session.meta === undefined) return isSessionInitiator(session.initiator) ? session.initiator : null;
+  return resolveInitiator(session.source, record(session.meta));
 }
 
 export function readRecordedTurnInitiator(meta: unknown): SessionInitiator | null {

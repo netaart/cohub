@@ -7,6 +7,7 @@ import * as schema from "@cohub/db";
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { backfillHour } from "../scripts/backfill-model-usage.js";
+import { repriceLocalTurn, repriceLocalUsage } from "../scripts/reprice-local-usage.js";
 import { publicUsageLabel } from "../src/usage-aggregation.js";
 import { loadAppModelUsage, loadAttributionRankings } from "../src/usage-attributions.js";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
@@ -125,4 +126,103 @@ test("backfill rebuilds each legacy group whose totals it reproduces, copies the
   ]);
   const [legacy] = await db.select({ rows: sql<number>`count(*)::int` }).from(schema.tokenUsageStatsHourly).where(and(eq(schema.tokenUsageStatsHourly.bucketStartAt, hour)));
   assert.equal(legacy?.rows, 2, "legacy rows are left untouched");
+});
+
+test("repricing moves local usage to platform rates everywhere it is counted, and a rerun changes nothing", async () => {
+  const createdAt = new Date("2026-12-06T08:10:00Z");
+  const session = "00000000-0000-4000-8000-0000000000e1";
+  const [local, cloud] = ["00000000-0000-4000-8000-0000000000e2", "00000000-0000-4000-8000-0000000000e3"];
+  const reported = (total: number) => ({ output: 1_000_000, totalTokens: 1_000_000, cost: { total } });
+  await db.insert(schema.spaceSessions).values({ id: session, spaceId: space });
+  await db.insert(schema.sessionTurns).values([
+    { id: local, sessionId: session, sequence: 1, status: "completed", userContent: [], createdAt,
+      finalUsage: reported(378.52), totalUsage: { output: 2_000_000, totalTokens: 2_000_000, cost: { total: 670.07 } },
+      intermediateSummary: { messageCount: 1, toolCallCount: 0, usage: reported(291.45) },
+      meta: { runtime: "local", harness: "claude", metrics: { version: 1, requests: { call: { id: "call", provider: "anthropic", model: "claude-opus-5-5", startedAt: 1, status: "completed", usage: reported(378.52) } } } } },
+    { id: cloud, sessionId: session, sequence: 2, status: "completed", userContent: [], createdAt, finalUsage: reported(0.4), totalUsage: reported(0.4) },
+  ]);
+  const messages = await db.insert(schema.sessionMessages).values([
+    { sessionId: session, turnId: local, role: "assistant", content: [], sequence: 1, provider: "anthropic", model: "claude-opus-5-5", usage: reported(291.45), meta: { runtime: "local", harness: "claude", actorUserId: "u-local", messageKind: "assistant_intermediate" }, createdAt, usageAggregatedAt: createdAt },
+    { sessionId: session, turnId: local, role: "assistant", content: [], sequence: 2, provider: "anthropic", model: "claude-opus-5-5", usage: reported(378.52), meta: { runtime: "local", harness: "claude", actorUserId: "u-local", messageKind: "assistant_final" }, createdAt, usageAggregatedAt: createdAt },
+    { sessionId: session, turnId: cloud, role: "assistant", content: [], sequence: 3, provider: "cohub", model: "claude-opus-5-5", usage: reported(0.4), meta: { actorUserId: "u-local" }, createdAt, usageAggregatedAt: createdAt },
+  ]).returning();
+  await recordModelUsage(db, messages.flatMap((message) => llmMessageUsageRecords(message, { spaceId: space, userId: "u-local", attribution: null })));
+
+  const platform = { providers: { cohub: { models: [{ id: "claude-opus-5-5", cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } }] } } };
+  const hourly = () => db.select({ credential: usage.credential, requests: usage.requestCount, cost: sql<number>`${usage.costTotalUsd}::float8`, output: sql<number>`${usage.costOutputUsd}::float8` })
+    .from(usage).where(eq(usage.sessionId, session)).orderBy(asc(usage.credential));
+  const sum = (write: boolean) => repriceLocalUsage(db, platform, { write });
+
+  const planned = await sum(false);
+  assert.deepEqual([planned.repriced, planned.messages, planned.beforeUsd, planned.afterUsd, planned.unmatchedUsd], [1, 2, 669.97, 40, 0]);
+  assert.deepEqual([...planned.models], [["claude-opus-5-5", { messages: 2, priced: 2, beforeUsd: 669.97, afterUsd: 40 }]]);
+  assert.deepEqual((await hourly()).map((row) => row.cost), [0.4, 669.97], "a dry run writes nothing");
+
+  await sum(true);
+  assert.deepEqual(await hourly(), [
+    { credential: "platform", requests: 1, cost: 0.4, output: 0 },
+    { credential: "user", requests: 2, cost: 40, output: 40 },
+  ]);
+  const rows = await db.select().from(schema.sessionMessages).where(eq(schema.sessionMessages.sessionId, session)).orderBy(asc(schema.sessionMessages.sequence));
+  assert.deepEqual(rows.map((row) => row.usage?.cost?.total), [20, 20, 0.4]);
+  const [turn] = await db.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.id, local));
+  assert.deepEqual([turn?.finalUsage?.cost?.total, turn?.totalUsage?.cost?.total, turn?.intermediateSummary?.usage?.cost?.total].map((value) => Number(value?.toFixed(6))), [20, 40.1, 20],
+    "the Turn total keeps cost that is not its messages'");
+  const [request] = await db.select({ cost: sql<number>`(${schema.sessionTurns.meta}->'metrics'->'requests'->'call'->'usage'->'cost'->>'total')::float8` }).from(schema.sessionTurns).where(eq(schema.sessionTurns.id, local));
+  assert.equal(request?.cost, 20);
+  const [stats] = await db.select({ cost: sql<number>`(${schema.spaceSessions.meta}->'stats'->'own'->>'modelCostUsd')::float8` }).from(schema.spaceSessions).where(eq(schema.spaceSessions.id, session));
+  assert.ok(Math.abs((stats?.cost ?? 0) - 40.5) < 1e-9, `Chat stats follow the repriced Turns, got ${stats?.cost}`);
+
+  const rerun = await sum(true);
+  assert.equal(rerun.repriced, 0);
+  assert.deepEqual((await hourly()).map((row) => row.cost), [0.4, 40]);
+});
+
+test("repricing covers interrupted, receipt-only and scheduled local Turns, and heals after a stopped run", async () => {
+  const createdAt = new Date("2026-12-07T08:10:00Z");
+  const session = "00000000-0000-4000-8000-0000000000f1";
+  const [interrupted, failed, scheduled] = ["00000000-0000-4000-8000-0000000000f2", "00000000-0000-4000-8000-0000000000f3", "00000000-0000-4000-8000-0000000000f4"];
+  const reported = (total: number) => ({ output: 1_000_000, totalTokens: 1_000_000, cost: { total } });
+  const receipt = { id: "call", provider: "anthropic", model: "claude-opus-5-5", startedAt: 1, status: "failed", usage: reported(100), imageToText: { calls: 1, durationMs: 1, unknownUsageCalls: 0, usage: { input: 10, cost: { total: 999 } } } };
+  await db.insert(schema.spaceSessions).values({ id: session, spaceId: space });
+  await db.insert(schema.sessionTurns).values([
+    { id: interrupted, sessionId: session, sequence: 1, status: "interrupted", userContent: [], createdAt, finalUsage: reported(100), totalUsage: reported(100),
+      intermediateSummary: { messageCount: 1, toolCallCount: 0, usage: reported(100) },
+      meta: { harness: "claude" } },
+    { id: failed, sessionId: session, sequence: 2, status: "failed", userContent: [], createdAt, meta: { harness: "claude", metrics: { version: 1, requests: { call: receipt } } } },
+    { id: scheduled, sessionId: session, sequence: 3, status: "completed", userContent: [], createdAt, finalUsage: reported(100), totalUsage: reported(100),
+      meta: { harness: "codex", context: { kind: "scheduled_task", cronJobId: "cron-1", taskRunId: "run-1" } } },
+  ]);
+  const message = (turnId: string, sequence: number, kind: string, model: string, usage: object) => ({ sessionId: session, turnId, role: "assistant" as const, content: [], sequence, provider: "anthropic", model, usage,
+    meta: { runtime: "local", actorUserId: "u-local", messageKind: kind }, createdAt, usageAggregatedAt: createdAt });
+  const rows = await db.insert(schema.sessionMessages).values([
+    message(interrupted, 1, "assistant_intermediate", "claude-opus-5-5", reported(100)),
+    message(scheduled, 2, "assistant_final", "claude-opus-5-5", reported(100)),
+    message(scheduled, 3, "assistant_intermediate", "local-only", { output: 5, totalTokens: 5 }),
+  ]).returning();
+  for (const row of rows) {
+    const [turn] = await db.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.id, row.turnId ?? ""));
+    const meta = turn?.meta as { context?: { kind: "scheduled_task"; cronJobId: string; taskRunId: string } } | undefined;
+    await recordModelUsage(db, llmMessageUsageRecords(row, { spaceId: space, userId: "u-local", attribution: meta?.context ? { kind: "schedule", id: meta.context.cronJobId } : null }));
+  }
+
+  const platform = { providers: { cohub: { models: [{ id: "claude-opus-5-5", cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } }] } } };
+  const planned = await repriceLocalUsage(db, platform, { write: false, from: createdAt });
+  assert.deepEqual([planned.turns, planned.repriced, planned.messages, planned.unmatchedUsd], [3, 3, 2, 0]);
+  assert.deepEqual(planned.models.get("local-only"), { messages: 1, priced: 0, beforeUsd: 0, afterUsd: 0 }, "an unchanged unpriced model is still reported");
+
+  assert.equal((await repriceLocalTurn(db, platform, interrupted, { write: true })).status, "repriced", "a run that stops before refreshing stats");
+  await repriceLocalUsage(db, platform, { write: true, from: createdAt });
+
+  const turns = await db.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.sessionId, session)).orderBy(asc(schema.sessionTurns.sequence));
+  assert.deepEqual(turns.map((turn) => [turn.finalUsage?.cost?.total, turn.totalUsage?.cost?.total, turn.intermediateSummary?.usage?.cost?.total ?? null]),
+    [[20, 20, 20], [undefined, undefined, null], [20, 20, null]]);
+  const requests = (turns[1]?.meta as { metrics?: { requests: { call: typeof receipt } } } | undefined)?.metrics?.requests.call;
+  assert.deepEqual([requests?.usage.cost?.total, requests?.imageToText.usage], [20, { input: 10 }]);
+  assert.ok(turns.every((turn) => turn.stats), "every repriced Turn has its stats re-derived");
+  const [stats] = await db.select({ cost: sql<number>`(${schema.spaceSessions.meta}->'stats'->'own'->>'modelCostUsd')::float8` }).from(schema.spaceSessions).where(eq(schema.spaceSessions.id, session));
+  assert.ok(Math.abs((stats?.cost ?? 0) - 60) < 1e-9, `Chat stats follow every repriced Turn, got ${stats?.cost}`);
+  const hourly = await db.select({ kind: usage.attributionKind, cost: sql<number>`${usage.costTotalUsd}::float8` }).from(usage)
+    .where(and(eq(usage.sessionId, session), eq(usage.model, "claude-opus-5-5"))).orderBy(asc(usage.attributionKind));
+  assert.deepEqual(hourly, [{ kind: "none", cost: 20 }, { kind: "schedule", cost: 20 }], "a scheduled Turn's hourly row is found from its context");
 });

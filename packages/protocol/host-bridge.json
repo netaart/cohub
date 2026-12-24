@@ -38,7 +38,9 @@
     "files.stream",
     "share.fileUrl",
     "notifications.push",
-    "navigation.open"
+    "navigation.open",
+    "billing.apple",
+    "app.update"
   ],
   "methods": [
     "host.describe",
@@ -46,6 +48,9 @@
     "auth.getSessionVersion",
     "auth.getSession",
     "auth.signIn",
+    "billing.products",
+    "billing.purchase",
+    "billing.restore",
     "auth.signOut",
     "notifications.register",
     "notifications.show",
@@ -66,6 +71,8 @@
     "app.launchAtLogin",
     "app.globalShortcut",
     "app.about",
+    "app.update.status",
+    "app.update.apply",
     "share.take",
     "share.readFile",
     "appearance.set",
@@ -95,14 +102,17 @@
     "auth.changed",
     "auth.signedOut",
     "auth.flow",
+    "billing.changed",
     "navigation.back",
     "navigation.open",
     "app.foreground",
     "app.background",
+    "network.changed",
     "runtime.changed",
     "display.changed",
     "display.open",
-    "files.progress"
+    "files.progress",
+    "app.update.changed"
   ],
   "errors": [
     "unsupported",

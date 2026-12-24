@@ -1,4 +1,5 @@
 import { HttpError } from "@neta-art/cohub";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import {
 	canUseUserScopedCache,
 	getCacheUserKeyAsync,
@@ -63,7 +64,7 @@ export function confirmSpaceAddress(
 			if (error instanceof HttpError && error.status === 404)
 				forgetUnconfirmedAddress(address);
 			settleAddress(address);
-			return null;
+			return spaceSuspension(error)?.spaceId ?? null;
 		})
 		.finally(() => verifying.delete(key));
 	verifying.set(key, request);

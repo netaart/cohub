@@ -8,7 +8,9 @@ import {
 } from "@neta-art/cohub";
 import { ArrowRight, Loader2 } from "lucide-svelte";
 import { onMount } from "svelte";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import { ensureAuth } from "#lib/auth.ts";
+import AccessStateView from "#lib/components/AccessStateView.svelte";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
@@ -33,9 +35,9 @@ const ACCEPT_INTENT_KEY = "cohub:invite-accept";
 const ACCEPT_INTENT_TTL_MS = 10 * 60 * 1000;
 
 let detail = $state<InvitationDetail | null>(null);
-let loadState = $state<"loading" | "ready" | "unavailable" | "error">(
-	"loading",
-);
+let loadState = $state<
+	"loading" | "ready" | "suspended" | "unavailable" | "error"
+>("loading");
 let loadError = $state("");
 let joining = $state(false);
 let joinError = $state("");
@@ -44,7 +46,7 @@ let guestAppFailed = $state(false);
 const invitePath = $derived(
 	detail
 		? buildSpaceInvitePath({ ...detail, inviteCode: detail.token })
-		: `/invite/${encodeURIComponent(token)}`,
+		: `/invites/${encodeURIComponent(token)}`,
 );
 const spacePath = $derived(detail ? buildSpacePath(detail) : "/");
 const isMember = $derived(
@@ -69,6 +71,10 @@ async function load() {
 			void accept();
 		}
 	} catch (error) {
+		if (spaceSuspension(error)) {
+			loadState = "suspended";
+			return;
+		}
 		if (error instanceof HttpError && error.status === 410) {
 			loadState = "unavailable";
 			return;
@@ -91,7 +97,10 @@ async function accept() {
 		const result = await sdk.invite.accept(detail.token);
 		await goto(buildSpacePath(result));
 	} catch (error) {
-		if (error instanceof HttpError && error.status === 410) {
+		if (spaceSuspension(error)) {
+			detail = null;
+			loadState = "suspended";
+		} else if (error instanceof HttpError && error.status === 410) {
 			loadState = "unavailable";
 		} else {
 			joinError =
@@ -186,7 +195,9 @@ onMount(() => {
 	</div>
 {/snippet}
 
-{#if loadState === "ready" && detail?.guestAppId && !isMember && !guestAppFailed}
+{#if loadState === "suspended"}
+	<main class="flex min-h-dvh"><AccessStateView state={{ kind: "suspended" }} /></main>
+{:else if loadState === "ready" && detail?.guestAppId && !isMember && !guestAppFailed}
 	<div class="flex h-dvh w-full flex-col bg-bg-primary">
 		<SpaceGuestApp
 			appId={detail.guestAppId}

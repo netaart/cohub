@@ -7,7 +7,7 @@ import type { ClaimedTurnBatch } from "../batch.js";
 let status = "running", online = true;
 const commands: RuntimeTurnInput[] = [], contexts: Array<{ beforeSequence?: number; throughTurnId?: string }> = [];
 const users: Array<{ turnId: string; userMessageId: string; meta: unknown }> = [];
-const assistants: Array<{ turnId: string; userMessageId: string; userId: string; idempotencyKey: string }> = [];
+const assistants: Array<{ turnId: string; userMessageId: string; userId: string; idempotencyKey: string; event: { message: { usage: unknown } } }> = [];
 const outputs: Array<{ turnId?: string }> = [];
 const registration = { connectionId: randomUUID(), ownerUserId: "host-owner", endpoint: "ws://gateway/internal/runtime-relay/space",
   capabilities: { harnesses: ["pi", "codex"], models: [{ harness: "pi", id: "chosen", provider: "fixture", name: "chosen" }, { harness: "codex", id: "chosen", provider: "fixture", name: "chosen" }] } };
@@ -16,17 +16,23 @@ mock.module("../db.js", { exports: { db: {
   select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ status, meta: {} }] }) }) }),
   update: () => ({ set: () => ({ where: () => ({ returning: async () => [{ meta: {} }] }) }) }),
 } } });
-mock.module("../redis.js", { exports: { redis: { get: async () => online ? JSON.stringify(registration) : null }, sendOutput: async (event: { turnId?: string }) => { outputs.push(event); } } });
+mock.module("../redis.js", { exports: { redis: { get: async () => online ? JSON.stringify(registration) : null }, sendOutput: async (event: { turnId?: string }) => { outputs.push(event); }, publishRealtimeEnvelope: async () => {} } });
 mock.module("../api.js", { exports: { getSpaceSandbox: async () => ({ sandbox: { provider: "local" } }) } });
 mock.module("../logger.js", { exports: { logger: { info() {}, warn() {}, debug() {}, error() {} } } });
 mock.module("../runtime/context-store.js", { exports: { loadRuntimeContext: async (input: { beforeSequence?: number; throughTurnId?: string }) => {
   contexts.push(input); return { revision: input.throughTurnId ? "completed" : "previous", throughTurnId: input.throughTurnId ?? null, messages: [] };
-} } });
+}, loadSystemPrompt: async () => null } });
 mock.module("../persistence.js", { exports: {
+  persistedRuntimeOrdinals: async () => [],
+  runtimeMessageKey: (turnId: string, ordinal: number, type: string) => `runtime:${turnId}:${ordinal}:${type}`,
   persistBatchUserMessages: async ({ batch }: { batch: ClaimedTurnBatch }) => {
     const { buildUserMessagesForBatch } = await import("../batch.js"); users.push(...buildUserMessagesForBatch(batch));
   },
   persistAssistantMessage: async (input: typeof assistants[number]) => { assistants.push(input); status = "completed"; },
+} });
+mock.module("../runtime/models-loader.js", { exports: {
+  loadPlatformModelsConfig: async () => ({ providers: { cohub: { models: [{ id: "chosen", cost: { input: 1, output: 2 } }] } } }),
+  loadRuntimeModelsConfigs: async () => [],
 } });
 mock.module("../runtime/exchange.js", { exports: {
   RuntimeExecutionUncertainError: class extends Error {}, RuntimeResultUnavailableError: class extends Error {}, RuntimeNotStartedError: class extends Error {},
@@ -36,7 +42,7 @@ mock.module("../runtime/exchange.js", { exports: {
     const sent: Array<{ type: string; turnId?: string }> = [];
     const send = (command: unknown) => { sent.push(command as typeof sent[number]); };
     if (!options.recovery) await options.event({ type: "context.required" }, send, options.input.turnId);
-    await options.event({ type: "turn.end", resume: "native", message: { ordinal: 0, content: [{ type: "text", text: "combined result" }] },
+    await options.event({ type: "turn.end", resume: "native", message: { ordinal: 0, content: [{ type: "text", text: "combined result" }], model: "chosen", usage: { output: 1_000_000, cost: { total: 456.21 } } },
       archive: { sessionId: options.input.sessionId, turnId: options.input.turnId, harness: options.input.harness } }, send, options.input.turnId);
     assert.equal(sent.at(-1)?.type, "turn.ack"); assert.equal(sent.at(-1)?.turnId, options.input.turnId);
   },
@@ -70,6 +76,7 @@ for (const harness of ["pi", "codex"] as const) test(`${harness}: Local batch pe
   assert.equal(assistants[0]?.turnId, claimed.ownerTurn.id);
   assert.equal(assistants[0]?.userId, claimed.ownerTurn.userUuid);
   assert.equal(assistants[0]?.userMessageId, claimed.executionBatch.anchorUserMessageId);
+  assert.deepEqual(assistants[0]?.event.message.usage, { output: 1_000_000, cost: { input: 0, output: 2, cacheRead: 0, cacheWrite: 0, total: 2 } }, "priced at the platform rate, not the reported cost");
   contexts.length = 0; status = "running";
   await executeRemoteHarnessTurn({ ...input, recovery: true, accessMode: "read_only" });
   assert.equal(contexts[0]?.beforeSequence, 5, "recovery retains the original earliest input boundary");

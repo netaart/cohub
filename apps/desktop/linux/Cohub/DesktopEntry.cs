@@ -60,10 +60,12 @@ internal static class DesktopEntry
         Run("xdg-mime", "default", $"{config.AppId}.desktop", $"x-scheme-handler/{config.UrlScheme}");
     }
 
+    public static string CommandLineLink => Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), ".local", "bin", "cohub");
+
     /// Links `~/.local/bin/cohub` to the shim; most distributions put that directory on PATH.
     public static async Task<string?> InstallCommandLineToolAsync(string shim, Func<string, Task<bool>> replace)
     {
-        var link = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), ".local", "bin", "cohub");
+        var link = CommandLineLink;
         var existing = new FileInfo(link);
         if (existing.LinkTarget == shim) return link;
         if ((existing.Exists || existing.LinkTarget is not null) && !await replace(link)) return null;

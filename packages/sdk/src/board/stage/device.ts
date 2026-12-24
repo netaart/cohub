@@ -1,4 +1,5 @@
 import { type BoardLod, COMPACT_BOARD_LOD, DEFAULT_BOARD_LOD } from "../render/lod.js";
+import { BOARD_CANVAS_PIXELS } from "../render/text-resolution.js";
 import { COMPACT_LRU_BUDGET, DEFAULT_LRU_BUDGET, type LruBudget } from "./lru.js";
 
 export type BoardDeviceTier = "low" | "standard" | "high";
@@ -27,11 +28,12 @@ export type BoardDeviceBudget = {
 	/** The largest model, with the files it loads, shown live. */
 	modelBytes: number;
 	apps: number;
+	canvasPixels: number;
 };
 
 const BUDGETS: Record<BoardDeviceTier, Omit<BoardDeviceBudget, "tier">> = {
-	low: { lod: COMPACT_BOARD_LOD, lru: COMPACT_LRU_BUDGET, concurrency: 4, prefetch: 0, drawViews: false, blurs: false, media: 2, models: 1, modelBytes: 32 * 1024 * 1024, apps: 2 },
-	standard: { lod: DEFAULT_BOARD_LOD, lru: DEFAULT_LRU_BUDGET, concurrency: 6, prefetch: 0.5, drawViews: true, blurs: true, media: 4, models: 4, modelBytes: 128 * 1024 * 1024, apps: 6 },
+	low: { lod: COMPACT_BOARD_LOD, lru: COMPACT_LRU_BUDGET, concurrency: 4, prefetch: 0, drawViews: false, blurs: false, media: 2, models: 1, modelBytes: 32 * 1024 * 1024, apps: 2, canvasPixels: 10_000_000 },
+	standard: { lod: DEFAULT_BOARD_LOD, lru: DEFAULT_LRU_BUDGET, concurrency: 6, prefetch: 0.5, drawViews: true, blurs: true, media: 4, models: 4, modelBytes: 128 * 1024 * 1024, apps: 6, canvasPixels: BOARD_CANVAS_PIXELS },
 	// Memory and cores say nothing about the GPU, so no tier raises the live budget.
 	high: {
 		lod: DEFAULT_BOARD_LOD,
@@ -44,6 +46,7 @@ const BUDGETS: Record<BoardDeviceTier, Omit<BoardDeviceBudget, "tier">> = {
 		models: 6,
 		modelBytes: 128 * 1024 * 1024,
 		apps: 8,
+		canvasPixels: BOARD_CANVAS_PIXELS,
 	},
 };
 

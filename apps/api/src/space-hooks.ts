@@ -62,6 +62,8 @@ async function readHookDefinitionsFromSpaceFs(spaceId: string): Promise<SpaceHoo
   const readChunk = 50;
   for (let index = 0; index < paths.length; index += readChunk) {
     const batch = await readSpaceFiles(spaceId, paths.slice(index, index + readChunk), { visibility: "full" });
+    const failure = batch.errors.find((error) => error.status >= 500);
+    if (failure) throw new SpaceFsError(failure.status, failure.code, failure.message);
     files.push(...batch.files);
   }
   const definitions: SpaceHookDefinition[] = [];

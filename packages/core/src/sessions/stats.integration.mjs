@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { labelAssignments, labels, sessionTurnSegments, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
 import { refreshSessionStats } from "./stats.ts";
+import { recordTurnGenerationReceipts } from "./generation-turn.ts";
 import { publishSessionSnapshot } from "./snapshot.ts";
 import { drizzle } from "drizzle-orm/pglite";
 import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
@@ -113,6 +114,36 @@ test("generation tasks are counted once without exposing private billing", async
   assert.equal(stats.own.generations, 2);
   assert.equal(stats.own.chargedCostUsd, null);
   assert.equal(stats.own.generationCostUsd, 8);
+});
+
+const receipt = (model, status, costUsd) => ({ model, status, ...(costUsd == null ? {} : { costUsd }), startedAt: 1, completedAt: 2 });
+const record = (sessionId, turnId, receipts) => recordTurnGenerationReceipts(db, { sessionId, turnId, receipts });
+
+test("a Turn's generations count once, before and after their receipts, including late ones and read-aloud", async () => {
+  const original = await session();
+  const agent = await turn(original.id, 1, 10, { meta: { metrics: { version: 1, requests: { r1: { id: "r1", provider: "p", model: "m", startedAt: 1, completedAt: 2, durationMs: 1, status: "completed", usage: { totalTokens: 10 } } } } } });
+  const [image, speech, broken, loose] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  await db.insert(taskRuns).values([
+    { id: image, sessionId: original.id, turnId: agent.id, taskType: "generation", status: "completed", result: { cost: 2 } },
+    { id: speech, sessionId: original.id, turnId: agent.id, taskType: "generation.speech", status: "completed", result: { cost: 1 } },
+    { id: broken, sessionId: original.id, turnId: agent.id, taskType: "generation", status: "failed" },
+    { id: loose, sessionId: original.id, taskType: "generation", status: "completed", result: { cost: 4 } },
+  ]);
+  const expected = { generations: 4, generationFailures: 1, generationCostUsd: 7 };
+  const pick = ({ generations, generationFailures, generationCostUsd }) => ({ generations, generationFailures, generationCostUsd });
+  assert.deepEqual(pick((await refreshSessionStats(db, original.id)).stats.own), expected);
+
+  await record(original.id, agent.id, { [image]: receipt("img", "completed", 2), [speech]: receipt("tts", "completed", 1) });
+  await record(original.id, agent.id, { [broken]: receipt("img", "failed") });
+  const replay = await record(original.id, agent.id, { [broken]: receipt("img", "failed") });
+  assert.equal(Object.keys(replay.meta.metrics.generations).length, 3);
+  assert.ok(replay.meta.metrics.requests.r1);
+
+  const { stats } = await refreshSessionStats(db, original.id);
+  assert.deepEqual(pick(stats.own), expected);
+  assert.equal(stats.own.usage.totalTokens, 10);
+  const [stored] = await db.select({ stats: sessionTurns.stats }).from(sessionTurns).where(eq(sessionTurns.id, agent.id));
+  assert.equal(stored.stats.stats.generations, 3);
 });
 
 test("deleted sessions return no projection", async () => {

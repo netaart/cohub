@@ -1,11 +1,12 @@
 import { resolveGenerationUsageType } from "@cohub/billing";
 import { GenerationValidationError } from "@neta-art/generation";
-import { buildGenerationRequestMessage, buildGenerationResultMessage } from "@cohub/protocol/generation";
+import { buildGenerationRequestMessage, buildGenerationResultMessage, type GenerationContentBlock } from "@cohub/protocol/generation";
 import { readTurnInitiator } from "@cohub/protocol/model";
 import type { RequestSource } from "@cohub/protocol/provenance";
-import { createInitialSpaceSession, getSpaceSessionById, persistMessageNode } from "./space-sessions.js";
+import { generationResultMessageKey, generationTurnTaskIds, settleGenerationTurnTask } from "@cohub/core/sessions";
+import { appendGenerationResultPlaceholders, createInitialSpaceSession, getSpaceSessionById, persistMessageNode } from "./space-sessions.js";
 import { db } from "./db/index.js";
-import { sessionMessages, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
+import { sessionTurns, taskRuns } from "@cohub/db";
 import { and, eq, sql } from "drizzle-orm";
 import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "./db/postgres-error.js";
 import { createSessionTurn, setGenerationTurnAssistantProjection } from "./session-turns.js";
@@ -15,7 +16,9 @@ import { resolveOutputReferences } from "./generations/output-references.js";
 import { enqueueTask } from "./tasks.js";
 import { onTurnSettled } from "./turn-settled.js";
 import { defaultJobRetention } from "@cohub/infra/bullmq";
-import { admitGeneration, GenerationBillingUnavailableError, GenerationPricingUnavailableError, releaseGenerationAdmission, type GenerationAdmission } from "./generation-billing.js";
+import { gateGeneration, releaseGenerationGate } from "./generations/gate.js";
+import { admitGenerations, GenerationBillingUnavailableError, GenerationPricingUnavailableError, releaseGenerationAdmission, type GenerationAdmission } from "./generation-billing.js";
+import { createGenerationEstimate } from "./generations/estimate.js";
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 async function retryDatabaseOperation<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
@@ -38,36 +41,59 @@ export class GenerationSessionExecutionError extends Error {
   }
 }
 
+type ExistingExecution = { taskRunId: string; taskRunIds: string[]; sessionId: string; turnId: string; billing: null; reservation: null };
+
+async function findExistingExecution(sessionId: string, userId: string, clientMessageId: string): Promise<ExistingExecution | null> {
+  const [existing] = await db.select({ id: sessionTurns.id, meta: sessionTurns.meta, status: sessionTurns.status }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.userUuid, userId), eq(sessionTurns.executionKind, "direct_generation"), sql`${sessionTurns.meta}->>'clientMessageId' = ${clientMessageId}`)).limit(1);
+  const taskRunIds = generationTurnTaskIds(existing?.meta);
+  const [first] = taskRunIds;
+  if (!existing || !first) return null;
+  const [task] = await db.select({ status: taskRuns.status }).from(taskRuns).where(eq(taskRuns.id, first)).limit(1);
+  if (!task) throw new GenerationSessionExecutionError(503, "generation_task_unavailable", "The existing generation task could not be found.");
+  if (existing.status === "failed" || (taskRunIds.length === 1 && task.status === "failed")) {
+    throw new GenerationSessionExecutionError(409, "generation_retry_required", "This generation already failed. Retry with a new client message ID.");
+  }
+  return { taskRunId: first, taskRunIds, sessionId, turnId: existing.id, billing: null, reservation: null };
+}
+
 export async function createGenerationSessionExecution(input: {
   spaceId: string;
   userId: string;
   sessionId?: string | null;
   clientMessageId?: string | null;
   model: string;
-  content: import("@cohub/protocol/generation").GenerationContentBlock[];
+  content: GenerationContentBlock[];
   parameters?: Record<string, unknown>;
   meta?: Record<string, unknown>;
+  count?: number;
   source?: string | null;
   requestSource?: RequestSource | null;
   appId?: string | null;
   attribution?: UsageAttribution | null;
 }) {
+  const newSession = {
+    spaceId: input.spaceId,
+    userUuid: input.userId,
+    title: null,
+    source: input.source ?? "web",
+    externalSessionId: null,
+    meta: { createdBy: "direct_generation", ...(input.requestSource ? { requestSource: input.requestSource } : {}) },
+  };
   const requestedSessionId = input.sessionId?.trim() || null;
   const requestedClientMessageId = input.clientMessageId?.trim() || null;
-  if (requestedSessionId && requestedClientMessageId) {
-    const existingSession = await getSpaceSessionById(requestedSessionId);
-    if (existingSession && existingSession.spaceId !== input.spaceId) throw new GenerationSessionExecutionError(404, "generation_session_not_found", "Generation session not found in this space.");
-    if (existingSession) {
-      const [existing] = await db.select({ id: sessionTurns.id, meta: sessionTurns.meta, status: sessionTurns.status }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, requestedSessionId), eq(sessionTurns.userUuid, input.userId), eq(sessionTurns.executionKind, "direct_generation"), sql`${sessionTurns.meta}->>'clientMessageId' = ${requestedClientMessageId}`)).limit(1);
-      const existingMeta = existing?.meta && typeof existing.meta === "object" && !Array.isArray(existing.meta) ? existing.meta as Record<string, unknown> : null;
-      if (existing && typeof existingMeta?.generationTaskId === "string") {
-        const [task] = await db.select({ status: taskRuns.status }).from(taskRuns).where(eq(taskRuns.id, existingMeta.generationTaskId)).limit(1);
-        if (!task) throw new GenerationSessionExecutionError(503, "generation_task_unavailable", "The existing generation task could not be found.");
-        if (task.status === "failed" || existing.status === "failed") throw new GenerationSessionExecutionError(409, "generation_retry_required", "This generation already failed. Retry with a new client message ID.");
-        return { taskRunId: existingMeta.generationTaskId, sessionId: requestedSessionId, turnId: existing.id, billing: null, reservation: null };
-      }
-    }
+  const existingSession = requestedSessionId ? await getSpaceSessionById(requestedSessionId) : null;
+  if (existingSession && existingSession.spaceId !== input.spaceId) throw new GenerationSessionExecutionError(404, "generation_session_not_found", "Generation session not found in this space.");
+  if (existingSession && requestedClientMessageId) {
+    const existing = await findExistingExecution(existingSession.id, input.userId, requestedClientMessageId);
+    if (existing) return existing;
   }
+  const sessionId = existingSession?.id ?? requestedSessionId ?? crypto.randomUUID();
+  let sessionOpened = Boolean(existingSession);
+  const openSession = async () => {
+    if (sessionOpened) return;
+    await createInitialSpaceSession({ ...newSession, sessionId });
+    sessionOpened = true;
+  };
 
   input = { ...input, content: await resolveOutputReferences(input.userId, input.content) };
   const declaration = await loadGenerationDeclaration(input.userId, input.model);
@@ -80,111 +106,124 @@ export async function createGenerationSessionExecution(input: {
     throw error;
   }
   const usageType = resolveGenerationUsageType(declaration.category);
-  const taskRunId = crypto.randomUUID();
-  let admission: GenerationAdmission;
+  const provider = declaration.adapter?.type ?? null;
+  const taskRunIds = Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
+  const [firstTaskId] = taskRunIds as [string, ...string[]];
+  const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
+  const { permit } = await gateGeneration({
+    userId: input.userId, spaceId: input.spaceId, sessionId, model: input.model, provider, usageType,
+    parameters: parameters ?? {}, content: input.content, count: taskRunIds.length, estimate, requestSource: input.requestSource ?? null, caller: null, openSession,
+  });
+  let admissions: GenerationAdmission[];
   try {
-    admission = await admitGeneration({ taskRunId, userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, appId: input.appId ?? null, model: input.model, provider: declaration.adapter?.type ?? null, usageType, parameters });
+    admissions = await admitGenerations({ taskRunIds, userId: input.userId, spaceId: input.spaceId, sessionId: requestedSessionId, appId: input.appId ?? null, model: input.model, provider, usageType, parameters, estimate });
   } catch (error) {
+    await releaseGenerationGate(permit);
     if (error instanceof GenerationPricingUnavailableError) throw new GenerationSessionExecutionError(503, "generation_pricing_unavailable", "Generation pricing is temporarily unavailable.");
     if (error instanceof GenerationBillingUnavailableError) throw new GenerationSessionExecutionError(503, "generation_balance_unavailable", error.message);
     throw error;
   }
-  const { decision: billingDecision, hold, pricing } = admission;
+  const releaseAll = (indexes: number[], reason: Parameters<typeof releaseGenerationAdmission>[1]) => Promise.all(indexes.map((index) => releaseGenerationAdmission(
+    { taskRunId: taskRunIds[index] as string, userId: input.userId, admission: admissions[index] as GenerationAdmission },
+    reason,
+  )));
 
-  const newSession = {
-    spaceId: input.spaceId,
-    userUuid: input.userId,
-    title: null,
-    source: input.source ?? "web",
-    externalSessionId: null,
-    meta: { createdBy: "direct_generation", ...(input.requestSource ? { requestSource: input.requestSource } : {}) },
-  };
   const turnProvenance = {
     source: newSession.source,
     ...(input.requestSource ? { requestSource: input.requestSource } : {}),
     initiator: readTurnInitiator({ source: newSession.source, requestSource: input.requestSource }),
     ...(input.attribution ? { attribution: input.attribution } : {}),
   };
-  let enqueued = false;
-  let sessionId = input.sessionId?.trim() || null;
+  const unqueued = new Set(taskRunIds.map((_, index) => index));
   let turnId: string | null = null;
   try {
-    if (sessionId) {
-      const session = await getSpaceSessionById(sessionId);
-      if (!session) {
-        sessionId = (await createInitialSpaceSession({ ...newSession, sessionId })).id;
-      } else if (session.spaceId !== input.spaceId) {
-        throw new GenerationSessionExecutionError(404, "generation_session_not_found", "Generation session not found in this space.");
-      }
-
-    }
-    if (!sessionId) {
-      sessionId = (await createInitialSpaceSession({ ...newSession, sessionId: crypto.randomUUID() })).id;
-    }
-    const request = buildGenerationRequestMessage({ taskId: taskRunId, model: input.model, provider: declaration.adapter?.type ?? null, parameters, content: input.content });
+    await openSession();
+    const request = buildGenerationRequestMessage({ taskId: firstTaskId, model: input.model, provider, parameters, content: input.content, count: taskRunIds.length });
     let turn: Awaited<ReturnType<typeof createSessionTurn>>;
     try {
-      turn = await createSessionTurn({ id: crypto.randomUUID(), sessionId, userUuid: input.userId, userContent: request.content, executionKind: "direct_generation", intent: "followup", meta: { ...(input.meta ?? {}), ...turnProvenance, executionKind: "direct_generation", generationTaskId: taskRunId, clientMessageId: input.clientMessageId ?? null } });
+      turn = await createSessionTurn({ id: crypto.randomUUID(), sessionId, userUuid: input.userId, userContent: request.content, executionKind: "direct_generation", intent: "followup", meta: { ...(input.meta ?? {}), ...turnProvenance, executionKind: "direct_generation", generationTaskId: firstTaskId, generationTaskIds: taskRunIds, clientMessageId: input.clientMessageId ?? null } });
     } catch (error) {
       const clientMessageId = input.clientMessageId?.trim();
       if (!clientMessageId || !isPostgresUniqueViolation(error) || getPostgresErrorConstraint(error) !== "v2_uq_session_turns_direct_generation_client_message") throw error;
-      const [existing] = await db.select({ id: sessionTurns.id, meta: sessionTurns.meta, status: sessionTurns.status }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.userUuid, input.userId), eq(sessionTurns.executionKind, "direct_generation"), sql`${sessionTurns.meta}->>'clientMessageId' = ${clientMessageId}`)).limit(1);
-      const existingMeta = existing?.meta && typeof existing.meta === "object" && !Array.isArray(existing.meta) ? existing.meta as Record<string, unknown> : null;
-      if (!existing || typeof existingMeta?.generationTaskId !== "string") throw error;
-      const [task] = await db.select({ status: taskRuns.status }).from(taskRuns).where(eq(taskRuns.id, existingMeta.generationTaskId)).limit(1);
-      if (!task) throw new GenerationSessionExecutionError(503, "generation_task_unavailable", "The existing generation task could not be found.");
-      if (task.status === "failed" || existing.status === "failed") throw new GenerationSessionExecutionError(409, "generation_retry_required", "This generation already failed. Retry with a new client message ID.");
-      await releaseGenerationAdmission({ taskRunId, userId: input.userId, admission }, "duplicate_client_message");
-      return { taskRunId: existingMeta.generationTaskId, sessionId, turnId: existing.id, billing: null, reservation: null };
+      const existing = await findExistingExecution(sessionId, input.userId, clientMessageId);
+      if (!existing) throw error;
+      await releaseAll([...unqueued], "duplicate_client_message");
+      unqueued.clear();
+      return existing;
     }
     turnId = turn.id;
-    await persistMessageNode({ spaceId: input.spaceId, sessionId, userId: input.userId, idempotencyKey: `generation:${taskRunId}:request`, message: { role: "user", content: request.content, meta: { ...request.meta, messageKind: "generation_request", turnId, generationTaskId: taskRunId } } });
-    const placeholder = buildGenerationResultMessage({ taskId: taskRunId, model: input.model, provider: declaration.adapter?.type ?? null, parameters, status: "queued" });
-    const placeholderText = placeholder.content.find((block) => block.type === "text")?.text ?? null;
-    await persistMessageNode({ spaceId: input.spaceId, sessionId, userId: input.userId, idempotencyKey: `generation:${taskRunId}:result`, message: { role: "assistant", content: placeholder.content, text: placeholderText, model: input.model, meta: { ...placeholder.meta, messageKind: "generation_result", turnId, generationTaskId: taskRunId, generationStatus: "queued" } } });
-    await setGenerationTurnAssistantProjection({ sessionId, turnId, content: placeholder.content, text: placeholderText, model: input.model, taskId: taskRunId });
-    await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId, turnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention }).catch(() => {
-      throw new GenerationSessionExecutionError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable.");
+    await persistMessageNode({ spaceId: input.spaceId, sessionId, userId: input.userId, idempotencyKey: `generation:${firstTaskId}:request`, message: { role: "user", content: request.content, meta: { ...request.meta, messageKind: "generation_request", turnId, generationTaskId: firstTaskId } } });
+    const placeholders = taskRunIds.map((taskId) => {
+      const placeholder = buildGenerationResultMessage({ taskId, model: input.model, provider, parameters, status: "queued" });
+      return {
+        taskId,
+        content: placeholder.content,
+        text: placeholder.content.find((block) => block.type === "text")?.text ?? null,
+        meta: { ...placeholder.meta, messageKind: "generation_result", turnId, generationTaskId: taskId, generationStatus: "queued" },
+      };
     });
-    enqueued = true;
-    return {
-      taskRunId,
+    const [first, ...siblings] = placeholders as [(typeof placeholders)[number], ...typeof placeholders];
+    await persistMessageNode({ spaceId: input.spaceId, sessionId, userId: input.userId, idempotencyKey: generationResultMessageKey(firstTaskId), message: { role: "assistant", content: first.content, text: first.text, model: input.model, meta: first.meta } });
+    await appendGenerationResultPlaceholders({
       sessionId,
       turnId,
-      billing: billingDecision,
-      reservation: hold ? { amountUsd: hold.amountUsd, status: "held" as const } : null,
+      userId: input.userId,
+      messages: siblings.map((placeholder) => ({ idempotencyKey: generationResultMessageKey(placeholder.taskId), content: placeholder.content, text: placeholder.text, model: input.model, meta: placeholder.meta })),
+    });
+    await setGenerationTurnAssistantProjection({
+      sessionId,
+      turnId,
+      content: placeholders.flatMap((placeholder) => placeholder.content),
+      text: placeholders.map((placeholder) => placeholder.text).filter(Boolean).join("\n") || null,
+      model: input.model,
+    });
+
+    const enqueuedSessionId = sessionId;
+    const enqueuedTurnId = turnId;
+    const results = await Promise.allSettled(taskRunIds.map(async (taskRunId, index) => {
+      const { hold, pricing } = admissions[index] as GenerationAdmission;
+      await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId: enqueuedSessionId, turnId: enqueuedTurnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention });
+      unqueued.delete(index);
+    }));
+    if (unqueued.size === taskRunIds.length) {
+      throw new GenerationSessionExecutionError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable.");
+    }
+    const queued = taskRunIds.flatMap((taskRunId, index) => (unqueued.has(index) ? [] : [{ taskRunId, hold: admissions[index]?.hold }]));
+    if (unqueued.size > 0) {
+      const reason = results.find((result) => result.status === "rejected")?.reason;
+      console.error("[GenerationSession] some generation tasks could not be queued", { sessionId, turnId, failed: unqueued.size, error: reason });
+      await failUnqueued(new Error("Generation queue is temporarily unavailable."));
+    }
+    const reserved = queued.flatMap((task) => (task.hold ? [task.hold.amountUsd] : []));
+    return {
+      taskRunId: (queued[0] as (typeof queued)[number]).taskRunId,
+      taskRunIds: queued.map((task) => task.taskRunId),
+      sessionId,
+      turnId,
+      billing: (admissions[0] as GenerationAdmission).decision,
+      reservation: reserved.length > 0 ? { amountUsd: Number(reserved.reduce((total, amount) => total + amount, 0).toFixed(6)), status: "held" as const } : null,
     };
   } catch (error) {
-    if (!enqueued) await releaseGenerationAdmission({ taskRunId, userId: input.userId, admission }, "session_creation_failed");
-    if (sessionId && turnId) {
-      const failureSessionId = sessionId;
-      const failureTurnId = turnId;
-      const message = error instanceof Error ? error.message : String(error);
-      const failed = buildGenerationResultMessage({ taskId: taskRunId, model: input.model, parameters, status: "failed", error: { message } });
-      const failedText = failed.content.find((block) => block.type === "text")?.text ?? null;
+    await failUnqueued(error);
+    throw error;
+  }
+
+  async function failUnqueued(error: unknown) {
+    const indexes = [...unqueued];
+    unqueued.clear();
+    if (indexes.length === 0) return;
+    if (indexes.length === taskRunIds.length) await releaseGenerationGate(permit);
+    await releaseAll(indexes, turnId ? "enqueue_failed" : "session_creation_failed");
+    if (!sessionId || !turnId) return;
+    const message = error instanceof Error ? error.message : String(error);
+    for (const index of indexes) {
+      const outcome = { taskRunId: taskRunIds[index] as string, status: "failed" as const, model: input.model, provider, parameters, error: message };
       try {
-        const settled = await retryDatabaseOperation(async () => db.transaction(async (tx) => {
-          const completedAt = new Date();
-          const [turn] = await tx.update(sessionTurns).set({
-            status: "failed",
-            assistantContent: failed.content,
-            assistantText: failedText,
-            model: input.model,
-            errorMessage: message,
-            summary: { text: failedText, finishReason: "failed" },
-            completedAt,
-            updatedAt: completedAt,
-          }).where(and(eq(sessionTurns.id, failureTurnId), eq(sessionTurns.sessionId, failureSessionId), eq(sessionTurns.executionKind, "direct_generation"), sql`${sessionTurns.status} in ('queued', 'running')`)).returning({ id: sessionTurns.id, status: sessionTurns.status, meta: sessionTurns.meta });
-          if (!turn) return null;
-          await tx.update(sessionMessages).set({ content: failed.content, text: failedText, meta: { ...failed.meta, messageKind: "generation_result", turnId, generationTaskId: taskRunId, generationStatus: "failed" }, completedAt }).where(and(eq(sessionMessages.sessionId, failureSessionId), eq(sessionMessages.idempotencyKey, `generation:${taskRunId}:result`)));
-          await tx.update(spaceSessions).set({ latestMessageText: failedText, lastMessageAt: completedAt, updatedAt: completedAt }).where(eq(spaceSessions.id, failureSessionId));
-          return turn;
-        }));
-        if (settled) void onTurnSettled(settled);
+        const settled = await retryDatabaseOperation(() => settleGenerationTurnTask(db, { sessionId: sessionId as string, turnId: turnId as string, outcome }));
+        if (settled?.settled) void onTurnSettled(settled.turn);
       } catch (cleanupError) {
-        console.error("[GenerationSession] failed to persist generation failure after retries", { sessionId: failureSessionId, turnId: failureTurnId, taskRunId, cleanupError });
+        console.error("[GenerationSession] failed to persist generation failure after retries", { sessionId, turnId, taskRunId: outcome.taskRunId, cleanupError });
       }
     }
-    throw error;
   }
 }

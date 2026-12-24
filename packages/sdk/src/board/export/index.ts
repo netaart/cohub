@@ -1,6 +1,6 @@
 
 import { type BoardDocument, isBoardDepthActive, resolveBoardDepth } from "@cohub/protocol";
-import { resolveBoardAnimationCamera, type BoardAnimationSampler } from "../model/sampling.js";
+import { type BoardShotPlacement, boardShotPlacement, resolveBoardAnimationCamera, type BoardAnimationSampler } from "../model/sampling.js";
 import { boardProjection, boardViewRect, isBoardViewLevel } from "../model/view-camera.js";
 import { type BoardViewport, pointToWorld } from "../model/geometry.js";
 import type { BoardCameraOverride } from "../model/animation.js";
@@ -37,7 +37,7 @@ import { flattenBoardEffects } from "../render/effects.js";
 import { ensureBoardTextMeasurement } from "../render/text-measurement.js";
 import type { BoardCardRendererResolver, BoardScriptHost } from "../render/renderers/board-renderer-registry.js";
 import type { BoardShaderLayers } from "../render/shader/layers.js";
-import { isBoardScriptScreenRoot } from "../model/script-scene.js";
+import { type BoardScriptScreen, isBoardScriptScreenRoot } from "../model/script-scene.js";
 import { createBoardExportScene } from "./scene.js";
 
 export type {
@@ -142,10 +142,10 @@ export function prepareBoardExport(input: BoardDocument, options: BoardExportOpt
     plan.height = Math.max(1, Math.floor(output.height * fit));
     view = { view: { ...camera, x: camera.x * fit, y: camera.y * fit, zoom: camera.zoom * fit }, width: plan.width, height: plan.height };
   }
-  if (options.screen && options.scripts?.document) {
-    const shown = view?.view ?? boardExportView(plan).camera;
-    const projection = isBoardViewLevel(shown) ? null : boardProjection(shown, plan);
-    document = options.scripts.document(sampled, time, { ...shown, ...(projection ? { place: (point) => pointToWorld(projection.project(point.x, point.y), shown) } : {}) });
+  const shot = view ? boardShotPlacement(view, options.viewport ?? sample?.evaluation.cameraViewport) : null;
+  const screened = (options.screen || shot) && options.scripts?.document ? options.scripts.document(sampled, time, screenFor(view?.view ?? boardExportView(plan).camera, plan, shot, Boolean(options.screen))) : null;
+  if (screened && (options.screen || Object.keys(screened.items).some(isBoardScriptScreenRoot))) {
+    document = screened;
     const composed = buildBoardScene(document);
     const onScreen = (item: BoardSceneItem) => {
       for (let at: BoardSceneItem | undefined = item, depth = 0; at && depth < 64; at = at.parent ? composed.get(at.parent) : undefined, depth++)
@@ -158,6 +158,11 @@ export function prepareBoardExport(input: BoardDocument, options: BoardExportOpt
     scene = composed;
   }
   return { document, scene, plan, sampler, camera: view };
+}
+
+function screenFor(shown: BoardViewport, plan: BoardExportPlan, shot: BoardShotPlacement | null, hud: boolean): BoardScriptScreen {
+  const projection = isBoardViewLevel(shown) ? null : boardProjection(shown, plan);
+  return { ...shown, shot, hud, ...(projection ? { place: (point) => pointToWorld(projection.project(point.x, point.y), shown) } : {}) };
 }
 
 type PreparedBoardExport = NonNullable<ReturnType<typeof prepareBoardExport>>;

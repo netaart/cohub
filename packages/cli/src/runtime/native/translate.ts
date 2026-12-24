@@ -1,7 +1,8 @@
 import type { ContentBlock, NativeTurnProgress, RuntimeExecutionEvent, RuntimeMessage } from "@neta-art/cohub";
 import { codexContext, codexTokenTotals, codexUsage, subtractCodexTokens, type CodexTokenTotals } from "../codex-usage.js";
 import { endpointHost, type ConfiguredEndpoints } from "../harnesses/endpoints.js";
-import { epochSecondsIso, identifiable, runningTool } from "../harnesses/process.js";
+import { epochSecondsIso, identifiable, runningTool, toolTiming } from "../harnesses/process.js";
+import { RequestClock } from "../harnesses/request-clock.js";
 import { record, type JsonRecord } from "../json-rpc.js";
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
@@ -50,36 +51,47 @@ export type Translator = {
 };
 
 /** Pi emits the same event shapes to its extensions as over RPC. */
-export function piTranslator(emit: (event: RuntimeExecutionEvent) => void, endpoints?: ConfiguredEndpoints | null): Translator {
+export function piTranslator(emit: (event: RuntimeExecutionEvent) => void, endpoints?: ConfiguredEndpoints | null, clock = new RequestClock()): Translator {
   let ordinal = -1;
   let current: ContentBlock[] = [];
   let last: RuntimeMessage = { ordinal: 0, content: [] };
+  const toolStarts = new Map<string, string>();
+  const toolEnds = new Map<string, string>();
+  const timing = (id: string) => toolTiming(toolStarts.get(id), toolEnds.get(id));
   return {
     last: () => last,
     push(event) {
       const type = text(event.type);
       const message = record(event.message);
-      if (type === "message_start" && message.role === "assistant") { ordinal += 1; current = []; emit({ type: "message.start", ordinal }); }
+      if (type === "message_start" && message.role === "assistant") { ordinal += 1; current = []; emit({ type: "message.start", ordinal }); clock.running(); }
       if (type === "message_end" && message.role === "assistant") {
         current = piContent(message.content);
         emit({ type: "content.replace", ordinal, content: current });
+        const stopReason = text(message.stopReason);
+        clock.end({ provider: text(message.provider) || null, model: text(message.model) || null, usage: message.usage as RuntimeMessage["usage"],
+          status: stopReason === "error" ? "failed" : stopReason === "aborted" ? "interrupted" : "completed" });
       }
       const toolCallId = text(event.toolCallId);
       if (type === "tool_execution_start") {
+        const startedAt = new Date().toISOString();
+        if (identifiable(toolCallId)) toolStarts.set(toolCallId, startedAt);
         if (identifiable(toolCallId) && identifiable(event.toolName) && !hasToolCall(current, toolCallId)) {
-          current.push({ type: "tool_use", id: toolCallId, name: event.toolName, input: record(event.args), _meta: { toolStatus: "running" } });
+          current.push(runningTool({ type: "tool_use", id: toolCallId, name: event.toolName, input: record(event.args) }, startedAt));
           emit({ type: "content.replace", ordinal, content: [...current] });
         }
       }
       if ((type === "tool_execution_update" || type === "tool_execution_end") && hasToolCall(current, toolCallId)) {
         const raw = type === "tool_execution_end" ? event.result : event.partialResult;
         const resultContent = typeof raw === "string" ? raw : piContent(record(raw).content);
+        if (type === "tool_execution_end") toolEnds.set(toolCallId, new Date().toISOString());
         current = current.filter((block) => block.type !== "tool_result" || block.tool_use_id !== toolCallId);
-        current.push({ type: "tool_result", tool_use_id: toolCallId, content: resultContent, is_error: Boolean(event.isError), _meta: { toolStatus: type === "tool_execution_end" ? "done" : "running" } });
+        current.push({ type: "tool_result", tool_use_id: toolCallId, content: resultContent, is_error: Boolean(event.isError), _meta: { toolStatus: type === "tool_execution_end" ? "done" : "running", ...timing(toolCallId)._meta } });
         emit({ type: "content.replace", ordinal, content: [...current] });
+        if (type === "tool_execution_end") clock.ready();
       }
       if (type === "message_update") {
         const delta = record(event.assistantMessageEvent);
+        if (["text_delta", "thinking_delta", "toolcall_delta"].includes(text(delta.type))) clock.output();
         if (delta.type === "text_delta" || delta.type === "thinking_delta") emit({ type: "text.delta", ordinal, index: Number(delta.contentIndex ?? 0), kind: delta.type === "text_delta" ? "text" : "thinking", delta: text(delta.delta) });
       }
       if (type === "turn_end") {
@@ -87,7 +99,7 @@ export function piTranslator(emit: (event: RuntimeExecutionEvent) => void, endpo
         for (const value of list(event.toolResults)) {
           const result = record(value);
           const id = text(result.toolCallId);
-          if (hasToolCall(content, id)) content.push({ type: "tool_result", tool_use_id: id, content: typeof result.content === "string" ? result.content : piContent(result.content), is_error: Boolean(result.isError) });
+          if (hasToolCall(content, id)) content.push({ type: "tool_result", tool_use_id: id, content: typeof result.content === "string" ? result.content : piContent(result.content), is_error: Boolean(result.isError), ...timing(id) });
         }
         const stopReason = text(message.stopReason);
         const provider = text(message.provider) || null, model = text(message.model) || null;
@@ -103,8 +115,29 @@ export function piTranslator(emit: (event: RuntimeExecutionEvent) => void, endpo
   };
 }
 
+const CODEX_MODEL_ITEMS = ["agentMessage", "reasoning", "plan"];
+const CODEX_UNTIMED_ITEMS = ["userMessage", "contextCompaction"];
+
+export function codexResponses(clock: RequestClock, source: () => { provider: string | null; model: string | null }) {
+  let open = false, awaited = false;
+  const close = (status: "completed" | "failed" = "completed") => { if (open) clock.settle({ ...source(), status }); open = false; };
+  return {
+    wrote(at?: number, first = false) {
+      if (awaited) close();
+      if (first) clock.output(at); else clock.running(at);
+      open = true; awaited = false;
+    },
+    returned(at?: number) { clock.ready(at); awaited = true; },
+    counted(usage: RuntimeMessage["usage"], at?: number) {
+      if (open) clock.end({ ...source(), usage }, at);
+      open = false;
+    },
+    ended(status: "completed" | "failed" | "interrupted") { if (status !== "interrupted") close(status); },
+  };
+}
+
 /** Codex app-server notifications for one Turn of one thread. */
-export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string | null; host?: string | null; model: string | null }): Translator {
+export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string | null; host?: string | null; model: string | null }, clock = new RequestClock()): Translator {
   let ordinal = -1;
   const items = new Map<string, JsonRecord>();
   const ordinals = new Map<string, number>();
@@ -117,6 +150,7 @@ export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, id
   let exhaustedUntil: string | null = null;
   const { provider, model } = identity;
   const host = identity.host ? { host: identity.host } : {};
+  const responses = codexResponses(clock, () => ({ provider, model }));
   const latest = (): RuntimeMessage => {
     if (pending && pending.ordinal >= ordinal) return pending;
     const item = [...items.entries()].find(([id]) => ordinals.get(id) === ordinal)?.[1];
@@ -132,10 +166,12 @@ export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, id
         const total = codexTokenTotals(tokenUsage.total);
         baseline ??= subtractCodexTokens(total, codexTokenTotals(tokenUsage.last));
         usage = { ...codexUsage(subtractCodexTokens(total, baseline)), ...codexContext(record(tokenUsage.last).totalTokens, tokenUsage.modelContextWindow) };
+        responses.counted(codexUsage(codexTokenTotals(tokenUsage.last)));
       }
       if (method === "item/started") {
         const item = record(params.item);
         if (item.type === "userMessage" || completed.has(text(item.id))) return false;
+        if (!CODEX_UNTIMED_ITEMS.includes(text(item.type))) responses.wrote();
         const existing = ordinals.get(text(item.id));
         if (pending && (existing == null || existing > pending.ordinal)) { emit({ type: "message.commit", message: pending }); pending = null; }
         if (existing != null) {
@@ -152,6 +188,7 @@ export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, id
       if (method === "item/agentMessage/delta" || method === "item/reasoning/textDelta" || method === "item/reasoning/summaryTextDelta") {
         const id = text(params.itemId);
         if (completed.has(id)) return false;
+        responses.wrote(undefined, true);
         const itemOrdinal = ordinals.get(id);
         const item = items.get(id);
         if (item) {
@@ -175,6 +212,8 @@ export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, id
         const item = record(params.item);
         if (item.type === "userMessage" || completed.has(text(item.id))) return false;
         completed.add(text(item.id));
+        if (CODEX_MODEL_ITEMS.includes(text(item.type))) responses.wrote();
+        else if (!CODEX_UNTIMED_ITEMS.includes(text(item.type))) responses.returned();
         const itemOrdinal = ordinals.get(text(item.id)) ?? ++ordinal;
         if (!ordinals.has(text(item.id))) { ordinals.set(text(item.id), itemOrdinal); emit({ type: "message.start", ordinal: itemOrdinal }); }
         items.set(text(item.id), item);
@@ -193,6 +232,7 @@ export function codexTranslator(emit: (event: RuntimeExecutionEvent) => void, id
       }
       if (method === "turn/completed") {
         const turn = record(params.turn);
+        responses.ended(turn.status === "interrupted" ? "interrupted" : turn.status === "failed" ? "failed" : "completed");
         const error = record(turn.error);
         const code = typeof error.codexErrorInfo === "string" ? error.codexErrorInfo : Object.keys(record(error.codexErrorInfo))[0];
         const limited = turn.status === "failed" && (code === "usageLimitExceeded" || code === "rateLimitExceeded");

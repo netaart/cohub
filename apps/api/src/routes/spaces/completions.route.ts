@@ -1,5 +1,4 @@
-import { extname } from "node:path";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import * as z from "zod";
 import {
   BillingAccessBlockedError,
@@ -9,6 +8,7 @@ import {
   normalizePositiveUsd,
   serializeBillingBlocked,
 } from "@cohub/billing";
+import { PROMPT_CACHE_TTLS } from "@cohub/protocol";
 import type {
   CompletionMessage,
   CreateSpaceCompletionInput,
@@ -23,16 +23,11 @@ import {
   RequestError,
   requestErrorFrom,
   requestErrorResponse,
-  type RequestErrorStatus,
   zodIssueDetails,
 } from "../../lib/request-error.js";
 import { hasPermission } from "../../permissions.js";
 import { getSpaceById } from "../../space-sessions.js";
-import {
-  readSpaceFile,
-  SpaceFsError,
-  spaceFsJsonError,
-} from "../../space-fs-backend.js";
+import { loadSpaceSystemPrompt } from "../../llm/system-prompt.js";
 import { archiveCompletionBestEffort, createModelCallId } from "../../model-call-archive.js";
 import { resolveCompletionModel } from "../../llm/models.js";
 import { loadImageToTextConfig } from "../../llm/image-to-text-config.js";
@@ -51,23 +46,28 @@ import { usageCredentialMeta } from "@cohub/protocol/runtime";
 import { getRequestAttribution } from "../../lib/request-attribution.js";
 import { chargedBy } from "@cohub/core/model-usage";
 import { recordRequestModelUsage } from "../../model-usage.js";
+import { MAX_PROMPT_CACHE_BREAKPOINTS } from "@cohub/model-runtime/prompt-cache";
+import { requestCacheControl } from "../../llm/completion-cache.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
 
 const billingUsageGate = spaceWalletBilling.gate;
 
-const MAX_SYSTEM_PROMPT_CHARS = 500_000;
-const ALLOWED_SYSTEM_PROMPT_EXTENSIONS = [".md", ".markdown", ".txt", ".prompt"] as const;
-const ALLOWED_SYSTEM_PROMPT_EXTENSION_SET = new Set<string>(ALLOWED_SYSTEM_PROMPT_EXTENSIONS);
-
 const contentBlockSchema = z.object({
   type: z.string().min(1),
 }).passthrough();
 
+const cacheControlSchema = z.object({
+  type: z.literal("ephemeral"),
+  ttl: z.enum(PROMPT_CACHE_TTLS).optional(),
+});
+
 const completionMessageSchema = z.object({
   role: z.enum(["user", "assistant", "system"]),
   content: z.union([z.string().min(1), z.array(contentBlockSchema).min(1)]),
+  clearAt: z.enum(["never", "next_user_message"]).nullish(),
+  cacheControl: cacheControlSchema.nullish(),
 });
 
 const createCompletionSchema = z.object({
@@ -80,7 +80,42 @@ const createCompletionSchema = z.object({
   temperature: z.number().finite().nullish(),
   maxTokens: z.number().finite().positive().nullish(),
   thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).nullish(),
+  promptCacheKey: z.string().trim().min(1).max(256).nullish(),
+  cacheControl: cacheControlSchema.nullish(),
   stream: z.boolean().nullish(),
+}).superRefine((body, ctx) => {
+  const ttls = new Set([body.cacheControl, ...body.messages.map((message) => message.cacheControl)].flatMap((control) => control?.ttl ?? []));
+  if (ttls.size > 1) {
+    ctx.addIssue({ code: "custom", path: ["cacheControl", "ttl"], message: `a request uses one cache ttl (got ${[...ttls].join(", ")})` });
+  }
+  const lastUser = body.messages.map((message) => message.role).lastIndexOf("user");
+  const clearableTurn = body.messages.some((message, index) => index > lastUser && message.clearAt === "next_user_message");
+  let breakpoints = 0;
+  let seenUser = false;
+  body.messages.forEach((message, index) => {
+    const path = ["messages", index];
+    if (message.role === "user") seenUser = true;
+    if (message.clearAt && message.role !== "system") {
+      ctx.addIssue({ code: "custom", path: [...path, "clearAt"], message: "clearAt applies to system messages only" });
+    }
+    if (message.clearAt === "next_user_message" && !seenUser) {
+      ctx.addIssue({ code: "custom", path: [...path, "clearAt"], message: "a system message with clearAt \"next_user_message\" must follow a user message" });
+    }
+    if (message.clearAt === "next_user_message" && Array.isArray(message.content) && message.content.some((block) => block.type !== "text")) {
+      ctx.addIssue({ code: "custom", path: [...path, "content"], message: "a system message with clearAt \"next_user_message\" takes text only" });
+    }
+    if (!message.cacheControl) return;
+    breakpoints += 1;
+    if (clearableTurn && index > lastUser) {
+      ctx.addIssue({ code: "custom", path: [...path, "cacheControl"], message: "cacheControl cannot be set after the last user message when that turn has a system message with clearAt \"next_user_message\"" });
+    }
+    if (message.role === "system") {
+      ctx.addIssue({ code: "custom", path: [...path, "cacheControl"], message: "cacheControl applies to user and assistant messages; the system prompt is always cached" });
+    }
+  });
+  if (breakpoints > MAX_PROMPT_CACHE_BREAKPOINTS) {
+    ctx.addIssue({ code: "custom", path: ["messages"], message: `at most ${MAX_PROMPT_CACHE_BREAKPOINTS} messages can set cacheControl (got ${breakpoints})` });
+  }
 });
 
 function summarizeMessagesShape(raw: unknown): {
@@ -121,6 +156,8 @@ function summarizeMessagesShape(raw: unknown): {
 function normalizeMessages(raw: z.infer<typeof createCompletionSchema>["messages"]): CompletionMessage[] {
   return raw.map((message) => ({
     role: message.role,
+    ...(message.clearAt === "next_user_message" ? { clearAt: "next_user_message" as const } : {}),
+    ...(message.cacheControl ? { cacheControl: message.cacheControl } : {}),
     content: typeof message.content === "string"
       ? [{ type: "text" as const, text: message.content }]
       : normalizeContentBlocksSafe(message.content, {
@@ -131,83 +168,7 @@ function normalizeMessages(raw: z.infer<typeof createCompletionSchema>["messages
 
 async function loadSystemPrompt(spaceId: string, systemPromptPath: string | null | undefined): Promise<{ path: string | null; text: string }> {
   const path = systemPromptPath?.trim() || null;
-  if (!path) return { path: null, text: "" };
-
-  const extension = extname(path).toLowerCase();
-  if (extension && !ALLOWED_SYSTEM_PROMPT_EXTENSION_SET.has(extension)) {
-    throw new RequestError(
-      400,
-      "system_prompt_invalid",
-      `System prompt must be ${ALLOWED_SYSTEM_PROMPT_EXTENSIONS.join("/")} (got ${extension}).`,
-      {
-        path,
-        extension,
-        allowedExtensions: [...ALLOWED_SYSTEM_PROMPT_EXTENSIONS],
-      },
-    );
-  }
-
-  try {
-    const file = await readSpaceFile(spaceId, path, { visibility: "full" });
-    if (!("content" in file) || typeof file.content !== "string") {
-      throw new RequestError(
-        503,
-        "system_prompt_preparing",
-        `System prompt not ready: ${path}`,
-        { path },
-      );
-    }
-    if (file.delivery === "url" || file.kind === "binary") {
-      throw new RequestError(
-        400,
-        "system_prompt_unsupported",
-        `System prompt is binary or too large for inline load: ${path}`,
-        {
-          path,
-          kind: file.kind,
-          delivery: file.delivery,
-        },
-      );
-    }
-    if (file.content.length > MAX_SYSTEM_PROMPT_CHARS) {
-      throw new RequestError(
-        413,
-        "system_prompt_too_large",
-        `System prompt exceeds ${MAX_SYSTEM_PROMPT_CHARS} characters (${file.content.length}).`,
-        {
-          path,
-          charCount: file.content.length,
-          maxChars: MAX_SYSTEM_PROMPT_CHARS,
-        },
-      );
-    }
-    return { path, text: file.content };
-  } catch (error) {
-    if (error instanceof RequestError) throw error;
-    if (error instanceof SpaceFsError) {
-      if (error.code === "path_not_found" || error.status === 404) {
-        throw new RequestError(
-          404,
-          "system_prompt_not_found",
-          `System prompt not found: ${path}`,
-          { path, causeCode: error.code },
-        );
-      }
-      throw new RequestError(
-        error.status as RequestErrorStatus,
-        error.code.startsWith("system_prompt_") ? error.code : `system_prompt_${error.code}`,
-        `System prompt load failed (${path}): ${error.message}`,
-        { path, causeCode: error.code },
-      );
-    }
-    const { status, body: errBody } = spaceFsJsonError(error);
-    throw new RequestError(
-      status as RequestErrorStatus,
-      errBody.code.startsWith("system_prompt_") ? errBody.code : `system_prompt_${errBody.code}`,
-      `System prompt load failed (${path}): ${errBody.message}`,
-      { path, causeCode: errBody.code },
-    );
-  }
+  return path ? loadSpaceSystemPrompt(spaceId, path) : { path: null, text: "" };
 }
 
 async function recordCompletionBilling(input: {
@@ -270,25 +231,11 @@ function encodeSse(event: SpaceCompletionStreamEvent) {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
-router.post("/", async (c) => {
-  const user = useAuth(c);
-  if (user instanceof Response) return user;
-
-  const spaceId = c.req.param("id");
-  if (!spaceId || !requireValidId(spaceId)) {
-    return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
-  }
-
-  if (!(await hasPermission(user, "session.prompt.readonly", { spaceId }))) {
-    return authzDenied(c);
-  }
-
-  const space = await getSpaceById(spaceId);
-  if (!space) return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
-
+async function readCompletionRequest(c: Context) {
   let rawBody: unknown;
   try {
-    rawBody = await c.req.json();
+    // Hono's json() caches the full text for re-reads throughout the SSE response.
+    rawBody = await c.req.raw.json();
   } catch {
     return requestErrorResponse(
       c,
@@ -317,9 +264,10 @@ router.post("/", async (c) => {
     );
   }
 
-  const body = parsed.data as CreateSpaceCompletionInput;
-  const rawMessageCount = parsed.data.messages.length;
-  const messages = normalizeMessages(parsed.data.messages);
+  const cacheControl = requestCacheControl(parsed.data as CreateSpaceCompletionInput);
+  const { messages: rawMessages, ...body } = parsed.data;
+  const rawMessageCount = rawMessages.length;
+  const messages = normalizeMessages(rawMessages);
   if (messages.length === 0) {
     return requestErrorResponse(
       c,
@@ -334,6 +282,29 @@ router.post("/", async (c) => {
     );
   }
 
+  return { body, messages, cacheControl };
+}
+
+router.post("/", async (c) => {
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+
+  const spaceId = c.req.param("id");
+  if (!spaceId || !requireValidId(spaceId)) {
+    return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
+  }
+
+  if (!(await hasPermission(user, "session.prompt.readonly", { spaceId }))) {
+    return authzDenied(c);
+  }
+
+  const space = await getSpaceById(spaceId);
+  if (!space) return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
+
+  const request = await readCompletionRequest(c);
+  if (request instanceof Response) return request;
+  const { body, messages, cacheControl } = request;
+  const { signal } = c.req.raw;
   const stream = Boolean(body.stream);
   const completionId = createModelCallId();
   const startedAt = new Date();
@@ -414,10 +385,12 @@ router.post("/", async (c) => {
     temperature: body.temperature,
     maxTokens: body.maxTokens,
     thinkingLevel: body.thinkingLevel,
+    promptCacheKey: body.promptCacheKey,
+    cacheControl,
     userId: user.uuid,
     spaceId,
     imageToTextConfig,
-    signal: c.req.raw.signal,
+    signal,
   };
 
   const attribution = getRequestAttribution(c);
@@ -489,6 +462,8 @@ router.post("/", async (c) => {
         temperature: body.temperature ?? null,
         maxTokens: body.maxTokens ?? null,
         thinkingLevel: body.thinkingLevel ?? null,
+        promptCacheKey: body.promptCacheKey ?? null,
+        cacheControl: body.cacheControl ?? null,
         stream,
       },
       response: {
@@ -573,7 +548,7 @@ router.post("/", async (c) => {
           imageToTextCalls: [],
           archivedMessages: messages,
           raw: null,
-          aborted: Boolean(c.req.raw.signal.aborted),
+          aborted: signal.aborted,
           error: { code: "llm_error", message },
         };
       } finally {

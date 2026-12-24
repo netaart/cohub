@@ -7,11 +7,13 @@ import { harnessArchiveSchema, type HarnessArchive } from "./archive.js";
 import { nativeRuntimeEventSchema } from "./native.js";
 import { isLocalHarness, LOCAL_HARNESSES, localHarnessSchema, type LocalHarness } from "./harnesses.js";
 import { clampThinkingLevel, isModelThinkingLevel, modelThinkingLevelSchema, type ModelThinkingLevel } from "../model/thinking.js";
+import { turnRequestsSchema, type RequestMetric } from "../model/metrics.js";
 import { usageLimitsSchema } from "../usage-limits.js";
 export * from "./archive.js";
 export * from "./credential.js";
 export * from "./harnesses.js";
 export * from "./native.js";
+export { TURN_MAX_REQUESTS, type RequestMetric } from "../model/metrics.js";
 export {
   fingerprintProjectionTurns,
   isProjectionCompaction,
@@ -20,6 +22,7 @@ export {
   projectNativeSession,
   serializeProjection,
   trimProjectionTurnsToCompaction,
+  projectionContextMessage,
   serializeProjectionRecords,
   type CanonicalProjectionMessage,
   type CanonicalProjectionTurn,
@@ -215,6 +218,8 @@ export const runtimeClientSchema = z.object({
   version: z.string().min(1).max(64),
   catalogRefresh: z.literal(true).optional(),
   taskStop: z.literal(true).optional(),
+  /** Resumes a Turn from what the server persisted, and understands `turn.committed`, `turn.detach` and `runtime.turn.settled`. */
+  durableDelivery: z.literal(true).optional(),
 });
 export type RuntimeClient = z.infer<typeof runtimeClientSchema>;
 
@@ -235,7 +240,7 @@ export function parseRuntimeRegistration(raw: string): RuntimeRegistration | nul
 }
 
 /** Control frames a Gateway accepts beyond the base protocol; older Gateways omit the list. */
-export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks"] as const;
+export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "approvalScopes", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks", "nativeRequests", "asks", "turnRunning"] as const;
 export const runtimeReadySchema = z.object({ type: z.literal("runtime.ready"), connectionId: z.string().uuid(), features: z.array(z.string()).optional() });
 
 export type RuntimeExecutionIdentity = { spaceId: string; sessionId: string; turnId: string; harness: LocalHarness };
@@ -262,6 +267,8 @@ export type RuntimeStatus = {
   limits?: RuntimeLimits | null;
   /** Authoritative file-bridge lease; absent on older servers. */
   workspace?: { online: boolean; observedAt: string | null };
+  /** Set when a paired machine serves the Space. Its name and folder are in `machines.list()`. */
+  machine?: { os: string; online: boolean };
   observedAt?: string;
 };
 export type RuntimeSessionRecoveryStatus = {
@@ -321,9 +328,11 @@ export type RuntimeExecutionEvent =
   | { type: "text.delta"; ordinal: number; index: number; kind: "text" | "thinking"; delta: string }
   | { type: "content.replace"; ordinal: number; content: ContentBlock[] }
   | { type: "message.commit"; message: RuntimeMessage }
-  | { type: "turn.end"; message: RuntimeMessage; archive?: HarnessArchive | null; resume: "native" | "restored" | "handoff" | "new" }
+  | { type: "turn.end"; message: RuntimeMessage; archive?: HarnessArchive | null; resume: "native" | "restored" | "handoff" | "new"; requests?: RequestMetric[] }
   | { type: "context.required"; pendingTurnIds?: string[] }
   | { type: "turn.acknowledged" }
+  /** Answers `turn.recover` while the Turn still runs; its result follows. Sent only to a Gateway with `turnRunning`. */
+  | { type: "turn.running" }
   | { type: "turn.error"; message: string; uncertain?: boolean; notStarted?: boolean };
 
 const id = z.string().uuid();
@@ -349,9 +358,10 @@ export const runtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text.delta"), ordinal, index: ordinal, kind: z.enum(["text", "thinking"]), delta: z.string() }),
   z.object({ type: z.literal("content.replace"), ordinal, content }),
   z.object({ type: z.literal("message.commit"), message: runtimeMessageSchema }),
-  z.object({ type: z.literal("turn.end"), message: runtimeMessageSchema, archive: harnessArchiveSchema.nullable().optional(), resume: z.enum(["native", "restored", "handoff", "new"]) }),
+  z.object({ type: z.literal("turn.end"), message: runtimeMessageSchema, archive: harnessArchiveSchema.nullable().optional(), resume: z.enum(["native", "restored", "handoff", "new"]), requests: turnRequestsSchema }),
   z.object({ type: z.literal("context.required"), pendingTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional() }),
   z.object({ type: z.literal("turn.acknowledged") }),
+  z.object({ type: z.literal("turn.running") }),
   z.object({ type: z.literal("turn.error"), message: z.string().max(16_384), uncertain: z.boolean().optional(), notStarted: z.boolean().optional() }),
 ]);
 export const runtimeClientFrameSchema = z.discriminatedUnion("type", [
@@ -375,9 +385,12 @@ const runtimeContextSchema = z.object({ complete: z.boolean().optional(), revisi
   stopReason: z.string().nullable().optional(), errorMessage: z.string().nullable().optional(), meta: z.record(z.string(), z.unknown()).nullable().optional(),
 })), archive: harnessArchiveSchema.nullable().optional(), resolvedTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional(), settledTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional() });
 
+/** Ordinals of the Turn's messages the server already holds. Present only when it also confirms each later one with `turn.committed`. */
+const persistedOrdinals = z.array(ordinal).max(100_000).optional();
+
 export const runtimeCommandSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("turn.recover"), requestId: id, execution: z.object({ spaceId: id, sessionId: id, turnId: id, harness: localHarnessSchema }), traceContext: runtimeTraceContextSchema.optional() }),
-  z.object({ type: z.literal("turn.start"), requestId: id, resumeOnly: z.boolean().optional(), input: z.object({
+  z.object({ type: z.literal("turn.recover"), requestId: id, persistedOrdinals, execution: z.object({ spaceId: id, sessionId: id, turnId: id, harness: localHarnessSchema }), traceContext: runtimeTraceContextSchema.optional() }),
+  z.object({ type: z.literal("turn.start"), requestId: id, resumeOnly: z.boolean().optional(), persistedOrdinals, input: z.object({
     spaceId: id, sessionId: id, turnId: id, userMessageId: id, harness: localHarnessSchema,
     messages: z.array(z.object({ turnId: id, userMessageId: id, userId: z.string().nullable(), content })).min(1).max(RUNTIME_MAX_BATCH_MESSAGES),
     context: runtimeContextSchema,
@@ -394,6 +407,8 @@ export const runtimeCommandSchema = z.discriminatedUnion("type", [
   }, "Runtime batch owner or message identity mismatch") }),
   z.object({ type: z.literal("session.context"), requestId: id, context: runtimeContextSchema }),
   z.object({ type: z.literal("turn.abort"), requestId: id }),
+  z.object({ type: z.literal("turn.detach"), requestId: id }),
+  z.object({ type: z.literal("turn.committed"), requestId: id, ordinal }),
   z.object({ type: z.literal("turn.ack"), requestId: id, revision: z.string(), turnId: id }),
 ]);
 export type RuntimeCommand = z.infer<typeof runtimeCommandSchema>;

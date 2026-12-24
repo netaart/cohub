@@ -36,7 +36,7 @@ The exact permission matrix defined in `@cohub/core/permissions`:
 | | `member.manage` (members, invites, Space access, revoke others' offline App grants) | Yes | No | No |
 | **Resource references** | `references.view` | Yes | Yes | No |
 | **External channels** | `channel.view` | Yes | Yes | No |
-| | `channel.manage` (bind, configure, unbind) | Yes | No | No |
+| | `channel.manage` (add, configure, remove; adding a connection, changing its chats, or changing its allowed actions also requires owning that connection) | Yes | No | No |
 | **Cron jobs & task runs** | `cronjob.view`, `cronjob.manage`, `taskrun.view` | Yes | Yes | No |
 | **Sandbox & commands** | `sandbox.view`, `command.execute` | Yes | Yes | No |
 | | `sandbox.manage` | Yes | No | No |
@@ -73,7 +73,7 @@ cohub -s <space-id> spaces members update <user-uuid> builder
 cohub -s <space-id> spaces members remove <user-uuid>
 ```
 
-**Automatic channel cleanup on demotion or removal:** If a member is removed or demoted to a lower role, any external channels owned by that user that are bound to the Space are automatically unbound from the Space and gateway.
+**Automatic channel cleanup on demotion or removal:** If a member is removed or demoted to a lower role, the channels in this Space that use that member's connections are removed automatically. The connections stay in the member's account.
 
 ## Invite links
 
@@ -262,7 +262,7 @@ cohub references aggregate <space-id> --group-by day --days 30
 
 - **Cannot demote or remove the last host (HTTP 400):** Every Space must keep at least one `host`. Trying to demote or remove the sole host returns `cannot demote the last host` or `cannot remove the last host`.
 - **Host-only mutations (HTTP 403):** Updating/removing members, managing invite links, and changing Space-level access policies require `member.manage` (and member mutations additionally require `host` role). Setting `--guest-app` requires `space.edit`.
-- **Automatic channel unbinding on role downgrade:** Demoting or removing a member immediately unbinds any external channels they own from that Space.
+- **Automatic channel removal on role downgrade:** Demoting or removing a member immediately removes the channels in that Space that use their connections.
 - **Invite link limits and errors:**
   - `--days` must be an integer from `1` to `30`; `--max-uses` must be `0` to `10,000`.
   - Combining `--days` and `--never-expires` fails with `Conflicting options`.
@@ -270,8 +270,8 @@ cohub references aggregate <space-id> --group-by day --days 30
   - `cohub spaces invites revoke <code>` requires `-y` / `--yes` when stdin/stdout is not a TTY.
   - Opening or accepting a missing, expired, revoked, or exhausted invite returns HTTP `410`.
 - **Role validation on access policies (HTTP 400):**
-  - `anonymous_user` only accepts `guest` or `null` on both Space and Chat policies (`access role must be guest or null`). Although `cohub spaces sessions access set --help` mentions `host|builder|guest|null`, the API rejects `host` and `builder` for anonymous visitors.
-  - `signed_in_user` only accepts `builder`, `guest`, or `null` (you cannot grant `host` via default policy).
+  - `anonymous_user` only accepts `guest` or `null` on both Space and Chat policies (`access role must be guest or null`).
+  - On Space policies, `signed_in_user` accepts `builder`, `guest`, or `null` (you cannot grant `host` via default policy). On Chat policies both fields accept only `guest` or `null` (`session access role must be guest or null`): a shared Chat is read-only for non-members.
   - Running `cohub spaces access set` with neither `--signed-in` nor `--anonymous` fails with `Nothing to update`.
 - **Invalid or unavailable guest App (HTTP 400):** `cohub spaces config <space> --guest-app <app>` fails with `guest_app_invalid` unless the App belongs to the same Space, is `published`, and has `public` visibility. If a configured guest App is later unpublished or changed to `space` visibility, visitors fall back to the default guest page and settings show **Unavailable App**.
 - **Offline App access restrictions (HTTP 403 / 404):** App Action execution tokens cannot call `spaces app-access ls` or `revoke`. Non-hosts can only revoke offline grants they personally created; other grants return `403`.
