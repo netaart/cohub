@@ -1214,7 +1214,7 @@ $effect(() => {
 								<div class="divide-y divide-border-subtle">
 									{#each env as item (item.name)}
 										<div class="flex flex-wrap items-start gap-x-3 px-3 py-2 sm:flex-nowrap">
-											<code class="min-w-0 flex-1 truncate py-1.5 font-mono text-[11px] leading-4 text-text-primary sm:w-40 sm:flex-none" title={item.name}>{item.name}</code>
+											<code class="min-w-0 flex-1 wrap-anywhere py-1.5 font-mono text-[11px] leading-4 text-text-primary sm:w-40 sm:flex-none" title={item.name}>{item.name}</code>
 											{#if revealedEnvNames.has(item.name)}
 												<code class="order-last max-h-40 w-full min-w-0 overflow-auto whitespace-pre-wrap break-all py-1.5 font-mono text-[11px] leading-4 text-text-tertiary sm:order-none sm:w-auto sm:flex-1">{item.value}</code>
 											{:else}
