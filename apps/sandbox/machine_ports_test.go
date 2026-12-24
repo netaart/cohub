@@ -23,32 +23,17 @@ func TestPortReachesEitherLoopbackAddress(t *testing.T) {
 			t.Logf("skipping %s: %v", address, err)
 			continue
 		}
-		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Location", r.URL.Query().Get("to"))
-			w.WriteHeader(http.StatusFound)
-		})}
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })}
 		go server.Serve(listener)
 		port := listener.Addr().(*net.TCPAddr).Port
-		value := strconv.Itoa(port)
-		for to, want := range map[string]string{
-			"http://" + listener.Addr().String() + "/next%3Fa?b=1": "/next%3Fa?b=1",
-			"http://localhost:" + value:                            "/",
-			"http://localhost:" + value + "//evil.test/":           "http://localhost:" + value + "//evil.test/",
-			"https://login.test/?back=1":                           "https://login.test/?back=1",
-			"next":                                                 "next",
-		} {
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
-			query := request.URL.Query()
-			query.Set("to", to)
-			handler, _, message := portRouter(port).proxyPort([]string{"ports:public"}, "/ports/"+value+"/?"+query.Encode())
-			if handler == nil {
-				t.Fatal(message)
-			}
-			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, request)
-			if response.Code != http.StatusFound || response.Header().Get("Location") != want {
-				t.Errorf("%s: status = %d, location = %q, want %q", address, response.Code, response.Header().Get("Location"), want)
-			}
+		handler, _, message := portRouter(port).proxyPort([]string{"ports:public"}, "/ports/"+strconv.Itoa(port)+"/")
+		if handler == nil {
+			t.Fatal(message)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+		if response.Code != http.StatusTeapot {
+			t.Errorf("%s: status = %d", address, response.Code)
 		}
 		server.Close()
 	}
@@ -80,7 +65,7 @@ func TestPortForwardsRequestsWhole(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if want := "POST /api/a%2Fb?q=1 localhost:" + value + " http://localhost:" + value + " abc123-relay.test Bearer app body"; response.Header().Get("X-Seen") != want {
+	if want := "POST /api/a%2Fb?q=1 abc123-relay.test https://abc123-relay.test abc123-relay.test Bearer app body"; response.Header().Get("X-Seen") != want {
 		t.Errorf("the server saw %q, want %q", response.Header().Get("X-Seen"), want)
 	}
 	if !bytes.Equal(response.Body.Bytes(), packed.Bytes()) || len(response.Header().Values("Set-Cookie")) != 2 {

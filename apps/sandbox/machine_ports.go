@@ -125,7 +125,8 @@ func (r *machineRouter) portTarget(scope []string, path string) (*url.URL, int, 
 
 const portNotAllowed = "This port is closed"
 
-// proxyPort forwards a request to an allowed port on this computer.
+// proxyPort forwards a request to an allowed port on this computer, its Host
+// the public one: whatever else names the page's address then matches it.
 func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, int, string) {
 	target, port, status, message := r.portTarget(scope, path)
 	if target == nil {
@@ -135,17 +136,12 @@ func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, in
 		Transport: portTransport,
 		ErrorLog:  log.New(io.Discard, "", 0),
 		Rewrite: func(request *httputil.ProxyRequest) {
-			request.Out.URL, request.Out.Host = target, target.Host
+			request.Out.URL, request.Out.Host = target, request.In.Header.Get("X-Forwarded-Host")
 			for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
 				if value := request.In.Header.Get(name); value != "" {
 					request.Out.Header.Set(name, value)
 				}
 			}
-			localOrigin(request.Out.Header, target.Host)
-		},
-		ModifyResponse: func(response *http.Response) error {
-			localRedirect(response.Header, target)
-			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			http.Error(w, fmt.Sprintf("Nothing answers on port %d of this computer", port), http.StatusBadGateway)
@@ -162,34 +158,6 @@ func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, in
 		ctx = context.WithValue(ctx, http.ServerContextKey, &http.Server{})
 		proxy.ServeHTTP(w, request.WithContext(ctx))
 	}), 0, ""
-}
-
-// localOrigin makes the page's own origin the local one, to match Host: many
-// servers refuse a request whose two differ.
-func localOrigin(header http.Header, host string) {
-	public := header.Get("X-Forwarded-Proto") + "://" + header.Get("X-Forwarded-Host")
-	if header.Get("Origin") == public {
-		header.Set("Origin", "http://"+host)
-	}
-	if rest, ok := strings.CutPrefix(header.Get("Referer"), public+"/"); ok {
-		header.Set("Referer", "http://"+host+"/"+rest)
-	}
-}
-
-// localRedirect keeps a redirect to the local server's own address on the page's origin.
-func localRedirect(header http.Header, target *url.URL) {
-	next, err := url.Parse(header.Get("Location"))
-	if err != nil || next.Scheme != "http" || next.Port() != target.Port() || !slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, next.Hostname()) {
-		return
-	}
-	next.Scheme, next.Host, next.User = "", "", nil
-	if !strings.HasPrefix(next.Path, "/") {
-		next.Path = "/" + next.Path
-	}
-	// A path starting with two slashes would name another host.
-	if location := next.String(); !strings.HasPrefix(location, "//") {
-		header.Set("Location", location)
-	}
 }
 
 // Socket bridges a WebSocket to an allowed port on this computer.
@@ -216,13 +184,13 @@ func (r *machineRouter) Socket(scope []string, path string, header http.Header) 
 				header.Del(name)
 			}
 		}
-		localOrigin(header, target.Host)
 		dialCtx, cancel := context.WithTimeout(ctx, portDialTimeout)
 		defer cancel()
 		defer context.AfterFunc(peer.Context(), cancel)()
 		local, _, err := websocket.Dial(dialCtx, target.String(), &websocket.DialOptions{
 			HTTPClient:   &http.Client{Transport: portTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 			HTTPHeader:   header,
+			Host:         header.Get("X-Forwarded-Host"),
 			Subprotocols: protocols,
 		})
 		if err != nil {
