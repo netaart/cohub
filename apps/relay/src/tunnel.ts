@@ -41,7 +41,7 @@ const MAX_PEERS = 256;
 const MAX_PORT_STREAMS = 192;
 const PRE_OPEN_MAX = 4 * 1024 * 1024;
 const QUEUE_MARK = 256 * 1024;
-const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "content-length"]);
+const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding"]);
 
 type MachineAttachment = { role: "machine"; machineId: string; connectionId: string; instance?: string; replaced?: boolean };
 type Attachment = MachineAttachment | { role: "peer"; id: string; opened: boolean };
@@ -548,9 +548,12 @@ export class MachineTunnel extends DurableObject<Env> {
       for (const item of Array.isArray(value) ? value : [value]) responseHeaders.append(name, item);
     }
     const empty = result.status === 204 || result.status === 304 || request.method === "HEAD";
+    const length = responseHeaders.get("content-length");
     try {
+      // With its length kept, a body cut short does not pass for a whole one.
+      const sized = empty || length === null ? body : body.pipeThrough(new FixedLengthStream(Number(length)));
       // A body the machine sent encoded passes as it is, not encoded once more.
-      return new Response(empty ? null : body, { status: result.status, headers: responseHeaders, encodeBody: responseHeaders.has("content-encoding") ? "manual" : "automatic" });
+      return new Response(empty ? null : sized, { status: result.status, headers: responseHeaders, encodeBody: responseHeaders.has("content-encoding") ? "manual" : "automatic" });
     } catch {
       cancel();
       return json(502, { error: "The machine answered with a status this relay cannot represent" });

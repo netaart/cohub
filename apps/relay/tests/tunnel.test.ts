@@ -3,7 +3,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, get, type IncomingMessage, type Server } from "node:http";
+import { createServer, get, request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -423,14 +423,21 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     let release = () => {};
     const site = createServer(async (request, response) => {
       if (request.url === "/gzip") {
-        response.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
-        return void response.end(gzipSync("packed"));
+        const packed = gzipSync("packed");
+        response.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip", "content-length": packed.length });
+        return void response.end(packed);
       }
       if (request.url === "/stream") {
         response.writeHead(200, { "content-type": "text/event-stream" });
         response.write("data: 1\n\n");
         release = () => response.end("data: 2\n\n");
         return;
+      }
+      if (request.url === "/file" || request.url === "/broken") {
+        response.writeHead(200, { "content-length": 10 });
+        if (request.url === "/file") return void response.end("0123456789");
+        response.write("01234");
+        return void setTimeout(() => request.socket.destroy(), 200);
       }
       const hash = createHash("sha256");
       let size = 0;
@@ -488,6 +495,16 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
         }).on("error", reject);
       });
       assert.deepEqual(packed, gzipSync("packed"));
+      const length = (path: string, method = "GET") => new Promise<{ announced?: string; received: number; complete: boolean }>((resolve, reject) => {
+        httpRequest({ host: base.hostname, port: base.port, path, method, headers: { host } }, async (response) => {
+          let received = 0;
+          await (async () => { for await (const chunk of response) received += (chunk as Buffer).length; })().catch(() => undefined);
+          resolve({ announced: response.headers["content-length"], received, complete: response.complete });
+        }).on("error", reject).end();
+      });
+      assert.deepEqual(await length("/file"), { announced: "10", received: 10, complete: true });
+      assert.deepEqual(await length("/file", "HEAD"), { announced: "10", received: 0, complete: true });
+      assert.deepEqual(await length("/broken"), { announced: "10", received: 5, complete: false });
       const events = ((await worker.fetch(`${origin}/stream`, { headers: { cookie } })).body as ReadableStream<Uint8Array>).getReader();
       assert.equal(Buffer.from((await events.read()).value as Uint8Array).toString(), "data: 1\n\n");
       release();
