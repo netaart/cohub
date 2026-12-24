@@ -83,9 +83,10 @@ and WebSockets with their subprotocol. The machine checks its allowlist on every
 address (127.0.0.1, then ::1) and closes what is open on a port once it is no longer allowed. A body can be as
 large as the Cloudflare plan takes, and a response must start within 120 seconds.
 
-- The local server sees `Host: localhost:<port>`, the page's own `Origin` and `Referer` changed to match, and
-  the public host in `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. A framework that compares
-  `Origin` with `X-Forwarded-Host` instead of `Host` (Next.js Server Actions) needs the public host in its allowed origins.
+- The local server sees the public `Host`, as behind other tunnels, so whatever else names the page's address
+  matches it (`Origin`, `Referer`, WebDAV's `Destination` and `If`). `X-Forwarded-Host`, `X-Forwarded-Proto` and
+  `X-Forwarded-For` are set too. A dev server that only answers for known hosts must be told this one, as with
+  Vite's `server.allowedHosts`.
 - `Set-Cookie` loses its `Domain`, and `Clear-Site-Data` and `Alt-Svc` are dropped: they would reach the other
   hosts beside this one.
 File transfers use a 60-second ticket for one path and method (`transfer:read` or `transfer:write`).

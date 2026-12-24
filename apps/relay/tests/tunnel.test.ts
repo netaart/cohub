@@ -453,7 +453,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     });
     const sockets = new WebSocketServer({ server: site, handleProtocols: (offered) => offered.has("second") ? "second" : false });
     sockets.on("connection", (socket, request) => {
-      socket.send(`${request.url} ${request.headers.origin} ${request.headers.cookie}`);
+      socket.send(`${request.headers.host} ${request.url} ${request.headers.origin} ${request.headers.cookie}`);
       socket.on("message", (data, binary) => String(data) === "bye" ? socket.close(4321, "done") : socket.send(data, { binary }));
     });
     await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
@@ -477,7 +477,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       const upload = await worker.fetch(`${origin}/api/fs/list?x=a%2Fb`, { method: "POST", headers: { cookie, origin, authorization: "app-token" }, body: large });
       assert.equal(upload.status, 201);
       assert.deepEqual(await upload.json(), {
-        method: "POST", url: "/api/fs/list?x=a%2Fb", host: `localhost:${port}`, origin: `http://localhost:${port}`, cookie: "mine=2", authorization: "app-token",
+        method: "POST", url: "/api/fs/list?x=a%2Fb", host, origin, cookie: "mine=2", authorization: "app-token",
         forwarded: host, size: large.length, sha: createHash("sha256").update(large).digest("hex"),
       });
       assert.deepEqual(upload.headers.getSetCookie(), ["app=1; Path=/", "theme=dark"]);
@@ -529,7 +529,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       socket.on("message", (data, binary) => inbox.push([data.toString(), binary]));
       await once(socket, "open");
       assert.equal(socket.protocol, "second");
-      assert.deepEqual(await message(), [`/live?q=1 http://localhost:${port} mine=2`, false]);
+      assert.deepEqual(await message(), [`${host} /live?q=1 ${origin} mine=2`, false]);
       socket.send("text");
       assert.deepEqual(await message(), ["text", false]);
       socket.send(Buffer.from("bytes"));
