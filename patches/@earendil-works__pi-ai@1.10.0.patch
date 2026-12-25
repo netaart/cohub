@@ -1,46 +1,7 @@
 diff --git a/dist/api/google-generative-ai.js b/dist/api/google-generative-ai.js
 --- a/dist/api/google-generative-ai.js
 +++ b/dist/api/google-generative-ai.js
-@@ -14,4 +14,20 @@
- export const stream = (model, context, options) => {
--    const stream = new AssistantMessageEventStream();
-     const normalizedContext = collapseSystemMessages(context);
-+    const request = async () => {
-+        const apiKey = options?.apiKey;
-+        if (!apiKey) {
-+            throw new Error(`No API key for provider: ${model.provider}`);
-+        }
-+        const client = createClient(model, apiKey, options?.headers, options?.identity, options?.fetch);
-+        let params = buildParams(model, normalizedContext, options);
-+        const nextParams = await options?.onPayload?.(params, model);
-+        if (nextParams !== undefined) {
-+            params = nextParams;
-+        }
-+        return retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
-+    };
-+    return readGoogleStream(model, request(), options);
-+};
-+export const readGoogleStream = (model, chunks, options) => {
-+    const stream = new AssistantMessageEventStream();
-     (async () => {
-@@ -34,14 +50,4 @@
-         };
-         try {
--            const apiKey = options?.apiKey;
--            if (!apiKey) {
--                throw new Error(`No API key for provider: ${model.provider}`);
--            }
--            const client = createClient(model, apiKey, options?.headers, options?.identity, options?.fetch);
--            let params = buildParams(model, normalizedContext, options);
--            const nextParams = await options?.onPayload?.(params, model);
--            if (nextParams !== undefined) {
--                params = nextParams;
--            }
--            const googleStream = await retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
-+            const googleStream = await chunks;
-             stream.push({ type: "start", partial: output });
-@@ -62,9 +68,13 @@
-                 const candidate = chunk.candidates?.[0];
+@@ -63,7 +63,10 @@
                  if (candidate?.content?.parts) {
 -                    for (const part of candidate.content.parts) {
 +                    for (const raw of candidate.content.parts) {
@@ -48,62 +9,14 @@ diff --git a/dist/api/google-generative-ai.js b/dist/api/google-generative-ai.js
 +                            ? { ...raw, text: "" } : raw;
                          if (part.text !== undefined) {
                              const isThinking = isThinkingPart(part);
-+                            // A signed part owns its position, even between two deltas of the same type.
                              if (!currentBlock ||
 +                                part.thoughtSignature || currentBlock.thinkingSignature || currentBlock.textSignature ||
                                  (isThinking && currentBlock.type !== "thinking") ||
                                  (!isThinking && currentBlock.type !== "text")) {
-                                 if (currentBlock) {
-diff --git a/dist/api/google-generative-ai.d.ts b/dist/api/google-generative-ai.d.ts
---- a/dist/api/google-generative-ai.d.ts
-+++ b/dist/api/google-generative-ai.d.ts
-@@ -11,2 +11,3 @@
- export declare const stream: StreamFunction<"google-generative-ai", GoogleOptions>;
-+export declare function readGoogleStream(model: Parameters<typeof stream>[0], chunks: AsyncIterable<Pick<import("@google/genai").GenerateContentResponse, "candidates">>, options?: GoogleOptions): ReturnType<typeof stream>;
- export declare const streamSimple: StreamFunction<"google-generative-ai", SimpleStreamOptions>;
 diff --git a/dist/api/google-vertex.js b/dist/api/google-vertex.js
 --- a/dist/api/google-vertex.js
 +++ b/dist/api/google-vertex.js
-@@ -17,4 +17,20 @@
- export const stream = (model, context, options) => {
--    const stream = new AssistantMessageEventStream();
-     const normalizedContext = collapseSystemMessages(context);
-+    const request = async () => {
-+        const apiKey = resolveApiKey(options);
-+        // Create the client using either a Vertex API key, if provided, or ADC with project and location
-+        const client = apiKey
-+            ? createClientWithApiKey(model, apiKey, options?.headers, options?.identity, options?.fetch)
-+            : createClient(model, resolveProject(options), resolveLocation(options), options?.headers, options?.env, options?.identity, options?.fetch);
-+        let params = buildParams(model, normalizedContext, options);
-+        const nextParams = await options?.onPayload?.(params, model);
-+        if (nextParams !== undefined) {
-+            params = nextParams;
-+        }
-+        return retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
-+    };
-+    return readGoogleStream(model, request(), options);
-+};
-+export const readGoogleStream = (model, chunks, options) => {
-+    const stream = new AssistantMessageEventStream();
-     (async () => {
-@@ -37,14 +53,4 @@
-         };
-         try {
--            const apiKey = resolveApiKey(options);
--            // Create the client using either a Vertex API key, if provided, or ADC with project and location
--            const client = apiKey
--                ? createClientWithApiKey(model, apiKey, options?.headers, options?.identity, options?.fetch)
--                : createClient(model, resolveProject(options), resolveLocation(options), options?.headers, options?.env, options?.identity, options?.fetch);
--            let params = buildParams(model, normalizedContext, options);
--            const nextParams = await options?.onPayload?.(params, model);
--            if (nextParams !== undefined) {
--                params = nextParams;
--            }
--            const googleStream = await retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
-+            const googleStream = await chunks;
-             stream.push({ type: "start", partial: output });
-@@ -65,9 +71,13 @@
-                 const candidate = chunk.candidates?.[0];
+@@ -66,7 +66,10 @@
                  if (candidate?.content?.parts) {
 -                    for (const part of candidate.content.parts) {
 +                    for (const raw of candidate.content.parts) {
@@ -111,19 +24,10 @@ diff --git a/dist/api/google-vertex.js b/dist/api/google-vertex.js
 +                            ? { ...raw, text: "" } : raw;
                          if (part.text !== undefined) {
                              const isThinking = isThinkingPart(part);
-+                            // A signed part owns its position, even between two deltas of the same type.
                              if (!currentBlock ||
 +                                part.thoughtSignature || currentBlock.thinkingSignature || currentBlock.textSignature ||
                                  (isThinking && currentBlock.type !== "thinking") ||
                                  (!isThinking && currentBlock.type !== "text")) {
-                                 if (currentBlock) {
-diff --git a/dist/api/google-vertex.d.ts b/dist/api/google-vertex.d.ts
---- a/dist/api/google-vertex.d.ts
-+++ b/dist/api/google-vertex.d.ts
-@@ -13,2 +13,3 @@
- export declare const stream: StreamFunction<"google-vertex", GoogleVertexOptions>;
-+export declare function readGoogleStream(model: Parameters<typeof stream>[0], chunks: AsyncIterable<Pick<import("@google/genai").GenerateContentResponse, "candidates">>, options?: GoogleVertexOptions): ReturnType<typeof stream>;
- export declare const streamSimple: StreamFunction<"google-vertex", SimpleStreamOptions>;
 diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts
 index 71151eb06b7e9b39f8c0fa126c79e949f7e1dcf5..8ac520036ca71a597fd8400a025fdecf9eb0859b 100644
 --- a/dist/api/google-shared.d.ts
@@ -181,14 +85,20 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
              return id;
          return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
      };
-@@ -239,5 +244,5 @@ export function convertMessages(model, context) {
+@@ -232,3 +237,5 @@ export function convertMessages(model, context) {
+             const isSameProviderAndModel = msg.provider === model.provider && msg.model === model.id;
++            const signed = isSameProviderAndModel && msg.content.some((part) =>
++                isValidThoughtSignature(part.textSignature ?? part.thinkingSignature ?? part.thoughtSignature));
+             for (const block of msg.content) {
+                 if (block.type === "text") {
+@@ -239,5 +246,5 @@ export function convertMessages(model, context) {
                      // turns with a thought-only STOP (empty completion, no tool call).
 -                    if ((!block.text || block.text.trim() === "") && !thoughtSignature)
-+                    if (!block.text && !thoughtSignature)
++                    if ((!block.text || (!signed && block.text.trim() === "")) && !thoughtSignature)
                          continue;
                      parts.push({
                          text: sanitizeSurrogates(block.text),
-@@ -274,7 +279,7 @@ export function convertMessages(model, context) {
+@@ -274,7 +281,7 @@ export function convertMessages(model, context) {
                          functionCall: {
                              name: block.name,
                              args: block.arguments ?? {},
@@ -197,7 +107,7 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
                          },
                          ...(thoughtSignature && { thoughtSignature }),
                      };
-@@ -309,7 +314,7 @@ export function convertMessages(model, context) {
+@@ -309,7 +316,7 @@ export function convertMessages(model, context) {
                      data: imageBlock.data,
                  },
              }));
@@ -206,23 +116,55 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
              const functionResponsePart = {
                  functionResponse: {
                      name: msg.toolName,
+diff --git a/dist/api/pi-messages.js b/dist/api/pi-messages.js
+--- a/dist/api/pi-messages.js
++++ b/dist/api/pi-messages.js
+@@ -239,3 +239,21 @@
+ }
++function projectGeminiHistory(message) {
++    if (message.role !== "assistant" || (message.api !== "google-generative-ai" && message.api !== "google-vertex"))
++        return message;
++    if (!message.content.some((part) => part.textSignature || part.thinkingSignature || part.thoughtSignature))
++        return message;
++    const content = [];
++    for (const block of message.content) {
++        if (block.type === "thinking" || (block.type === "text" && !block.text))
++            continue;
++        const { textSignature, thinkingSignature, thoughtSignature, ...part } = block;
++        const last = content.at(-1);
++        if (part.type === "text" && last?.type === "text")
++            last.text += part.text;
++        else
++            content.push(part);
++    }
++    return content.length ? { ...message, content } : [];
++}
+ export const stream = (model, context, options) => {
+     const eventStream = new AssistantMessageEventStream();
+@@ -253,5 +271,5 @@ export const stream = (model, context, options) => {
+             let payload = {
+                 model: model.id,
+-                context,
++                context: { ...context, messages: context.messages.flatMap(projectGeminiHistory) },
+                 options: {
+                     temperature: options?.temperature,
 diff --git a/dist/api/transform-messages.js b/dist/api/transform-messages.js
 --- a/dist/api/transform-messages.js
 +++ b/dist/api/transform-messages.js
 @@ -85,7 +85,17 @@
          if (msg.role === "assistant") {
              const assistantMsg = msg;
-+            const gemini = model.api === "google-generative-ai" || model.api === "google-vertex";
++            const signed = (assistantMsg.api === "google-generative-ai" || assistantMsg.api === "google-vertex") &&
++                assistantMsg.content.some((part) => part.textSignature || part.thinkingSignature || part.thoughtSignature);
 +            const credential = assistantMsg.meta?.credential;
              const isSameModel = assistantMsg.provider === model.provider &&
                  assistantMsg.api === model.api &&
 -                assistantMsg.model === model.id;
 +                assistantMsg.model === model.id &&
-+                (!gemini || (credential === undefined && model.credential === undefined) ||
++                (!signed || (credential === undefined && model.credential === undefined) ||
 +                    ((credential === "platform" || credential === "user") && credential === model.credential));
-+            // Rejoin visible deltas after dropping Gemini signatures, before providers filter whitespace-only parts.
-+            const joinText = !isSameModel && (assistantMsg.api === "google-generative-ai" || assistantMsg.api === "google-vertex") &&
-+                assistantMsg.content.some((part) => part.textSignature || part.thinkingSignature);
++            // Rejoin visible text before other providers discard whitespace-only parts.
++            const joinText = signed && !isSameModel;
 +            let lastText;
              const transformedContent = assistantMsg.content.flatMap((block) => {
 +                if (block.type !== "text" && block.type !== "thinking")

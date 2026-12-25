@@ -365,6 +365,14 @@ function mergeFinalBlockWithStreamMeta(finalBlock: ContentBlock, streamBlock: Co
   } as ContentBlock;
 }
 
+function finalBlockIdentity(block: ContentBlock): string | null {
+  if (block.type === "tool_use") return `tool_use:${block.id}`;
+  if (block.type === "tool_result") return `tool_result:${block.tool_use_id}`;
+  const streamIndex = getContentBlockStreamIndex(block);
+  if (streamIndex != null) return `${block.type}:stream:${streamIndex}`;
+  return null;
+}
+
 function streamBlockIdentity(block: ContentBlock): string | null {
   if (block.type === "tool_use") return `tool_use:${block.id}`;
   if (block.type === "tool_result") return `tool_result:${block.tool_use_id}`;
@@ -393,10 +401,12 @@ export function mergeFinalAssistantContentWithStreamOrder(
   }
 
   // Signed Gemini parts have positional meaning. A partial snapshot may omit an empty part.
-  if (api === "google-generative-ai" || api === "google-vertex") {
+  if ((api === "google-generative-ai" || api === "google-vertex") && normalizedFinal.some((block) =>
+    ("textSignature" in block && block.textSignature) || ("thinkingSignature" in block && block.thinkingSignature)
+    || ("thoughtSignature" in block && block.thoughtSignature) || (block.type === "thinking" && block.signature))) {
     const byIdentity = new Map(streamContent.map((block) => [streamBlockIdentity(block), block]));
     return normalizedFinal.map((block, index) => {
-      const match = byIdentity.get(streamBlockIdentity(block) ?? `${block.type}:stream:${index}`);
+      const match = byIdentity.get(finalBlockIdentity(block) ?? `${block.type}:stream:${index}`);
       return match ? mergeFinalBlockWithStreamMeta(block, match) : stripStreamMeta(block);
     });
   }
@@ -406,7 +416,7 @@ export function mergeFinalAssistantContentWithStreamOrder(
   for (const streamBlock of streamContent) {
     const streamIdentity = streamBlockIdentity(streamBlock);
     const exact = streamIdentity
-      ? normalizedFinal.find((block) => !usedFinal.has(block) && streamBlockIdentity(block) === streamIdentity)
+      ? normalizedFinal.find((block) => !usedFinal.has(block) && finalBlockIdentity(block) === streamIdentity)
       : null;
     const compatible = exact ?? normalizedFinal.find((block) => !usedFinal.has(block) && contentBlocksCompatible(streamBlock, block));
     if (!compatible) continue;

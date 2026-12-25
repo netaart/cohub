@@ -147,7 +147,8 @@ const normalizeToolExecutions = (
         input: (block.type === "toolCall" ? block.arguments : block.input) as Record<string, unknown> ?? existing?.input ?? {},
         resultContent: existing?.resultContent,
         isError: existing?.isError ?? false,
-        thoughtSignature: typeof block.thoughtSignature === "string" ? block.thoughtSignature : undefined,
+        thoughtSignature: (assistantMessage.api === "google-generative-ai" || assistantMessage.api === "google-vertex")
+          && typeof block.thoughtSignature === "string" ? block.thoughtSignature : undefined,
         toolUseMeta: (block._meta as Record<string, unknown> | undefined) ?? existing?.toolUseMeta,
       });
       continue;

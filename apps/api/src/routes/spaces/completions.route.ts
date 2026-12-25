@@ -35,7 +35,6 @@ import { archiveCompletionBestEffort, createModelCallId } from "../../model-call
 import { resolveCompletionModel } from "../../llm/models.js";
 import { loadImageToTextConfig } from "../../llm/image-to-text-config.js";
 import { needsImageToText } from "../../llm/image-to-text.js";
-import { completionArchiveResult } from "../../llm/completion-archive.js";
 import {
   completionErrorMessage,
   runCompletion,
@@ -484,7 +483,17 @@ router.post("/", async (c) => {
         cacheControl: body.cacheControl ?? null,
         stream,
       },
-      ...completionArchiveResult(outcome, startedAt, completedAt),
+      response: {
+        message: outcome.message,
+        usage: outcome.usage,
+        stopReason: outcome.message.stopReason,
+        errorMessage: outcome.message.errorMessage ?? null,
+      },
+      startedAt: startedAt.toISOString(),
+      completedAt: completedAt.toISOString(),
+      durationMs: Math.max(0, completedAt.getTime() - startedAt.getTime()),
+      clientAborted: outcome.aborted,
+      error: outcome.error,
     });
   };
 

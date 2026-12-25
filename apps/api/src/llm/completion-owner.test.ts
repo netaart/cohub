@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@cohub/db";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
 import { createOwnerProofIssuer, createSessionProofIssuer, loadOwnerProofIssuer, loadSessionProofIssuer } from "@cohub/model-runtime/acp-session-proof";
+import { stripSessionProof } from "@cohub/model-runtime/pi-models-adapter";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import type { RequestPrincipal } from "../lib/middleware.js";
 import type { PreviewSessionPrincipal } from "../preview-sessions.js";
@@ -17,6 +18,7 @@ const origin = "https://relay.invalid";
 const config = { origin, tenant: randomUUID(), audience: "offline", signingKey: privateKey, aliasKey: createSecretKey(randomBytes(32)) };
 const issuer = createOwnerProofIssuer(config);
 const owner = { user: randomUUID(), space: randomUUID() };
+const account = { ...owner, session: randomUUID(), branch: randomUUID() };
 const model = { id: "gemini-helium", provider: "cohub", api: "google-generative-ai", credential: "platform", baseUrl: `${origin}/v1beta` };
 const protocol = "acp-gemini-owner-v1";
 const header = "X-ACP-Session-Proof";
@@ -26,6 +28,7 @@ const init = {
   headers: {
     "content-type": "application/json", "x-acp-session-proof": "untrusted", "X-ACP-Archive-Proof": "external",
     "X-ACP-Previous-Response-ID": "external", "X-LiteLLM-Track-Extra": "untrusted", "session-id": "untrusted",
+    "X-Track-Extra": "user", "X-LLM-Track-Extra": "space", session_id: "session",
     traceparent: "trace", "X-Session-Affinity": "route",
   },
 };
@@ -36,6 +39,12 @@ test("owner and session switches are independent and fail closed on invalid conf
   assert.equal(loadSessionProofIssuer({ COHUB_ACP_OWNER_PROOF_ENABLED: "true" }), undefined);
   assert.equal(loadOwnerProofIssuer({ COHUB_ACP_OWNER_PROOF_ENABLED: "false" }), undefined);
   for (const value of ["1", "true"]) assert.throws(() => loadOwnerProofIssuer({ COHUB_ACP_OWNER_PROOF_ENABLED: value }));
+  assert.throws(() => loadSessionProofIssuer({ COHUB_ACP_SESSION_PROOF_ENABLED: "true" }));
+  const seed = privateKey.export({ format: "jwk" }).d;
+  assert.ok(seed);
+  for (const invalid of [{ origin: "http://relay.invalid" }, { origin: `${origin}/prefix` }, { audience: "a:b" },
+    { aliasKey: createSecretKey(Buffer.from(seed, "base64url")) }]) assert.throws(() => createSessionProofIssuer({ ...config, ...invalid }));
+  assert.deepEqual(stripSessionProof({ "x-AcP-session-PrOof": "external", Accept: "text/plain" }), { Accept: "text/plain" });
 });
 
 test("explicit session, archive and response references exclude owner lookup; routing hints do not", () => {
@@ -49,68 +58,43 @@ test("explicit session, archive and response references exclude owner lookup; ro
   }
 });
 
-function aliases(request: Request) {
-  const proof = request.headers.get(header);
-  assert.ok(proof && /^o1:offline:\d{10}(:[0-9a-f]{32}){4}\.[0-9a-f]{128}$/.test(proof));
-  const [prefix, signature] = proof.split(".");
-  assert.ok(prefix && signature);
-  const fields = prefix.split(":");
-  assert.ok(fields.slice(3).every((field) => field !== "0".repeat(32)));
-  assert.ok(Math.abs(Date.now() / 1000 - Number(fields[2])) < 60);
-  return { prefix, signature: Buffer.from(signature, "hex"), nonce: fields[3], scope: fields.slice(4) };
-}
-
-test("first turns and follow-ups sign exact bytes with only the owner aliases and fresh nonces", async () => {
-  const alias = (field: string, ...ids: string[]) => createHmac("sha256", config.aliasKey)
-    .update(JSON.stringify([protocol, config.audience, field, config.tenant, ...ids])).digest("hex").slice(0, 32);
-  const expected = [alias("tenant"), alias("user", owner.user), alias("space", owner.space)];
+test("Chat and owner proofs bind exact bytes to separate domains and rotate nonces", async () => {
+  const large = JSON.stringify([`${"a".repeat(65533)}🌍`, "b".repeat(2 ** 20)]);
   const nonces = new Set();
-  const history = JSON.parse(init.body).contents;
-  const followUp = JSON.stringify({ contents: [...history, { role: "model", parts: [{ text: "answer" }] }, ...history] });
-  for (const id of ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium"]) {
-    for (const action of ["generateContent", "streamGenerateContent?alt=sse"]) {
-      const url = new URL(`${model.baseUrl}/models/${id}:${action}`);
-      for (const body of [init.body, followUp, followUp]) {
-        const out = await issuer.prepare(url.href, { ...model, id }, async () => owner, { ...init, body });
+  for (const [version, signer, domain] of [["o1", issuer, protocol], ["v1", createSessionProofIssuer(config), "acp-gemini-session-v1"]] as const) {
+    const alias = (field: string, ...ids: string[]) => createHmac("sha256", config.aliasKey)
+      .update(JSON.stringify([domain, config.audience, field, config.tenant, ...ids])).digest("hex").slice(0, 32);
+    const expected = [alias("tenant"), alias("user", owner.user), alias("space", owner.space)];
+    if (version === "v1") expected.push(alias("session", owner.user, owner.space, account.session),
+      alias("branch", owner.user, owner.space, account.session, account.branch));
+    for (const id of ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium"]) {
+      for (const action of ["generateContent", "streamGenerateContent?alt=sse"]) {
+        const url = new URL(`${model.baseUrl}/models/${id}:${action}`);
+        const useBlob = version === "o1" && id === model.id && url.search !== "";
+        const body = useBlob ? large : init.body;
+        const request = completionRequestInit({ ...init, body });
+        if (useBlob) assert.ok(request?.body instanceof Blob);
+        const out = await signer.prepare(url.href, { ...model, id }, async () => account, request);
         assert.equal(out.redirect, "error");
-        assert.equal(out.headers.get("traceparent"), "trace");
         assert.equal(out.headers.get("x-session-affinity"), "route");
-        for (const name of ["X-ACP-Archive-Proof", "X-ACP-Previous-Response-ID", "session-id", "X-LiteLLM-Track-Extra"]) {
-          assert.ok(!out.headers.has(name));
-        }
-        const { prefix, signature, nonce, scope } = aliases(out);
-        assert.deepEqual(scope, expected);
-        assert.ok(!nonces.has(nonce));
+        for (const key of Object.keys(init.headers).filter((key) => /track|session[-_]id|archive|previous/i.test(key))) assert.ok(!out.headers.has(key));
+        const [prefix, sig] = out.headers.get(header)?.split(".") ?? [];
+        assert.ok(prefix && sig);
+        const [kind, audience, time, nonce, ...scope] = prefix.split(":");
+        assert.deepEqual([kind, audience, ...scope], [version, config.audience, ...expected]);
+        assert.ok(Math.abs(Date.now() / 1000 - Number(time)) < 60 && nonce && !nonces.has(nonce));
         nonces.add(nonce);
-        const bytes = Buffer.from(await out.arrayBuffer());
-        assert.deepEqual(bytes, Buffer.from(body));
-        const digest = createHash("sha256").update(bytes).digest("hex");
-        const message = [protocol, prefix, "POST", url.pathname, url.search.slice(1), digest].join("\n");
-        assert.ok(verify(null, Buffer.from(message), publicKey, signature));
-        assert.ok(!verify(null, Buffer.from(message.replace(protocol, "acp-gemini-session-v1")), publicKey, signature));
+        assert.equal(await out.text(), body);
+        const digest = createHash("sha256").update(body).digest("hex");
+        const message = [domain, prefix, "POST", url.pathname, url.search.slice(1), digest].join("\n");
+        assert.ok(verify(null, Buffer.from(message), publicKey, Buffer.from(sig, "hex")));
       }
     }
+    const unsigned = await signer.prepare(`${endpoint}generateContent`, model, async () => null, init);
+    assert.ok(!unsigned.headers.has(header));
+    assert.equal(unsigned.headers.get("x-litellm-track-extra"), "untrusted");
+    assert.equal(unsigned.headers.get("session-id"), "untrusted");
   }
-  const chat = await createSessionProofIssuer(config).prepare(`${endpoint}generateContent`, model,
-    async () => ({ ...owner, session: randomUUID(), branch: randomUUID() }), init);
-  const chatAliases = chat.headers.get(header)?.split(":").slice(4, 7);
-  assert.ok(chatAliases?.every((value, index) => value !== expected[index]));
-  for (const key of ["user", "space"]) {
-    const out = await issuer.prepare(`${endpoint}generateContent`, model, async () => ({ ...owner, [key]: randomUUID() }), init);
-    assert.notDeepEqual(aliases(out).scope, expected);
-  }
-});
-
-test("large JSON is signed and sent with identical UTF-8 boundaries", async () => {
-  const body = JSON.stringify([`${"a".repeat(65533)}🌍`, "b".repeat(2 ** 20)]);
-  const request = completionRequestInit({ ...init, body });
-  assert.ok(request?.body instanceof Blob);
-  const url = new URL(`${endpoint}streamGenerateContent?alt=sse`);
-  const out = await issuer.prepare(url, model, async () => owner, request);
-  const { prefix, signature } = aliases(out);
-  const digest = createHash("sha256").update(body).digest("hex");
-  assert.ok(verify(null, Buffer.from([protocol, prefix, "POST", url.pathname, "alt=sse", digest].join("\n")), publicKey, signature));
-  assert.equal(await out.text(), body);
 });
 
 test("untrusted paths and targets never authorize; unsigned tracking survives", async () => {

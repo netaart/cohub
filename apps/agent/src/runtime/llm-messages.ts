@@ -211,26 +211,27 @@ function toLlmToolResultMessage(message: AgentMessage): AgentMessage {
   } as unknown as AgentMessage;
 }
 
-function isGemini(message: Record<string, unknown>) {
-  return message.api === "google-generative-ai" || message.api === "google-vertex";
+function hasSignedGeminiText(message: Record<string, unknown>) {
+  return (message.api === "google-generative-ai" || message.api === "google-vertex") && Array.isArray(message.content)
+    && message.content.some((block) => block?.textSignature || (!block?.redacted && block?.thinkingSignature));
 }
 
 function toChatAssistantMessage(message: AgentMessage, previous: unknown): { message: Record<string, unknown>; merge: boolean } | null {
   const record = message as unknown as Record<string, unknown>;
   if (!Array.isArray(record.content)) return null;
-  const gemini = isGemini(record);
+  const signed = hasSignedGeminiText(record);
   const text = record.content.filter((block) => {
     if (!block || typeof block !== "object") return false;
-    if (gemini && block.type === "thinking") return !block.redacted && !!block.thinkingSignature;
+    if (signed && block.type === "thinking") return !block.redacted && !!block.thinkingSignature;
     if (block.type !== "text" || typeof block.text !== "string") return false;
-    return gemini ? block.text.length > 0 || !!block.textSignature : !!block.text.trim();
+    return signed ? block.text.length > 0 || !!block.textSignature : !!block.text.trim();
   });
   if (text.length === 0) return null;
   const stopReason = record.stopReason === "toolUse" ? "stop" : record.stopReason;
   const prior = previous && typeof previous === "object" ? previous as Record<string, unknown> : null;
   const settled = (value: Record<string, unknown>) => value.stopReason !== "error" && value.stopReason !== "aborted";
   // Keep each Gemini turn's signed blocks bound to its own model and credential.
-  if (!gemini && prior?.role === "assistant" && !isGemini(prior) && Array.isArray(prior.content) && settled(prior) && settled(record)) {
+  if (!signed && prior?.role === "assistant" && !hasSignedGeminiText(prior) && Array.isArray(prior.content) && settled(prior) && settled(record)) {
     return { message: { ...record, content: [...prior.content, ...text], stopReason }, merge: true };
   }
   return { message: { ...record, content: text, stopReason }, merge: false };

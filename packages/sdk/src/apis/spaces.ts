@@ -2239,14 +2239,6 @@ function createSpaceCheckpointsApi(transport: HttpTransport, spaceId: string): S
   });
 }
 
-export function completionRequest(input: Omit<CreateSpaceCompletionInput, "stream">, stream: boolean): RequestInit {
-  return {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(stream ? { Accept: "text/event-stream" } : {}) },
-    body: JSON.stringify({ ...input, stream }),
-  };
-}
-
 export class SpaceClient {
   readonly files: SpaceFilesApi;
   readonly publicFiles: SpacePublicFilesApi;
@@ -2394,7 +2386,11 @@ export class SpaceClient {
   completion(input: Omit<CreateSpaceCompletionInput, "stream"> & { stream?: false | null }) {
     return this.transport.request<SpaceCompletionResult>(
       `/api/spaces/${this.id}/completions`,
-      completionRequest(input, false),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...input, stream: false }),
+      },
     );
   }
 
@@ -2409,20 +2405,18 @@ export class SpaceClient {
     }
 
     const raw = await this.transport.raw(`/api/spaces/${this.id}/completions`, {
-      ...completionRequest(input, true),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({ ...input, stream: true }),
       signal,
     });
-    return yield* SpaceClient.readCompletionStream(raw.response, signal);
-  }
 
-  /** Decode a raw completion response, preserving the final message independently of text deltas. */
-  static async *readCompletionStream(
-    response: Response,
-    signal?: AbortSignal,
-  ): AsyncGenerator<SpaceCompletionStreamEvent, SpaceCompletionResult> {
-    const contentType = response.headers.get("content-type") ?? "";
+    const contentType = raw.response.headers.get("content-type") ?? "";
     if (!contentType.includes("text/event-stream")) {
-      const body = await response.json().catch(() => null);
+      const body = await raw.json().catch(() => null);
       if (body && typeof body === "object" && "completionId" in (body as object)) {
         const result = body as SpaceCompletionResult;
         yield {
@@ -2437,14 +2431,14 @@ export class SpaceClient {
       const message = body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string"
         ? (body as { message: string }).message
         : "Unexpected completion response";
-      throw new HttpError(message, response.status, body);
+      throw new HttpError(message, raw.response.status, body);
     }
 
-    if (!response.body) {
+    if (!raw.response.body) {
       throw new HttpError("Empty completion stream", 502, null);
     }
 
-    const reader = response.body.getReader();
+    const reader = raw.response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let result: SpaceCompletionResult | null = null;

@@ -98,18 +98,20 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
       if (projected.length) result.push({ role: "user", content: projected, timestamp, meta });
       continue;
     }
+    const api = typeof message.meta?.nativeApi === "string" ? message.meta.nativeApi : options.resolveApi?.({ provider: message.provider ?? null, model: message.model ?? null }) ?? "history";
+    const gemini = api === "google-generative-ai" || api === "google-vertex";
     const calls = new Map(message.content.flatMap((block) => block.type === "tool_use" ? [[block.id, block.name] as const] : []));
     const content = message.content.flatMap((block): Record<string, unknown>[] => {
       if (block.type === "tool_result") return [];
-      if (block.type === "tool_use") return [{ type: "toolCall", id: block.id, name: block.name, arguments: block.input, ...(block.thoughtSignature ? { thoughtSignature: block.thoughtSignature } : {}) }];
-      if (block.type === "text" && block.thoughtSignature) return [{ type: "text", text: block.text, textSignature: block.thoughtSignature }];
+      if (block.type === "tool_use") return [{ type: "toolCall", id: block.id, name: block.name, arguments: block.input, ...(gemini && block.thoughtSignature ? { thoughtSignature: block.thoughtSignature } : {}) }];
+      if (gemini && block.type === "text" && block.thoughtSignature) return [{ type: "text", text: block.text, textSignature: block.thoughtSignature }];
       const projected = projectBlock(block, false);
       return projected ? [projected] : [];
     });
-    const api = typeof message.meta?.nativeApi === "string" ? message.meta.nativeApi : options.resolveApi?.({ provider: message.provider ?? null, model: message.model ?? null }) ?? "history";
-    const gemini = api === "google-generative-ai" || api === "google-vertex";
+    const signed = gemini && message.content.some((block) => block.type === "thinking" ? block.signature
+      : (block.type === "tool_use" || block.type === "text") && block.thoughtSignature);
     const credential = message.meta?.credential;
-    const unknownCredential = gemini && credential !== "platform" && credential !== "user";
+    const unknownCredential = signed && credential !== "platform" && credential !== "user";
     if (content.length) result.push({
       role: "assistant", content, api,
       provider: message.provider ?? options.fallbackProvider ?? "history",
@@ -119,8 +121,8 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
       timestamp, meta: unknownCredential ? { ...meta, credential: "unknown" } : meta,
     });
     const results = message.content.filter((block) => block.type === "tool_result");
-    // Parallel Gemini function responses must follow call order, even when tools finish out of order.
-    if (calls.size > 1 && gemini) {
+    // Parallel signed responses follow call order, even when tools finish out of order.
+    if (calls.size > 1 && signed) {
       const order = new Map([...calls.keys()].map((id, index) => [id, index]));
       results.sort((a, b) => (order.get(a.tool_use_id) ?? calls.size) - (order.get(b.tool_use_id) ?? calls.size));
     }

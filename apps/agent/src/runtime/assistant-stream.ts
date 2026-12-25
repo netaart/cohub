@@ -108,15 +108,17 @@ export function wrapAssistantMessageStream(
 }
 
 function attachResponseMeta(message: AssistantMessage, calls: Awaited<ReturnType<typeof prepareAgentImagesForModel>>["calls"], credential?: string) {
-  const gemini = message.api === "google-generative-ai" || message.api === "google-vertex";
-  if (!gemini && calls.length === 0) return;
+  const signed = (message.api === "google-generative-ai" || message.api === "google-vertex") && message.content.some((part) =>
+    ("textSignature" in part && part.textSignature) || ("thinkingSignature" in part && part.thinkingSignature)
+    || ("thoughtSignature" in part && part.thoughtSignature));
+  if (!signed && calls.length === 0) return;
   const record = message as unknown as Record<string, unknown>;
   const meta = record.meta && typeof record.meta === "object" && !Array.isArray(record.meta)
     ? record.meta as Record<string, unknown>
     : {};
   record.meta = {
     ...meta,
-    ...(gemini ? { credential: credential ?? "unknown" } : {}),
+    ...(signed ? { credential: credential ?? "unknown" } : {}),
     ...(calls.length ? { imageToText: { schemaVersion: 1, calls } } : {}),
   };
 }
@@ -244,7 +246,8 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
         const chatTurn = runtime.chatTurn;
         const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
-        const target = runtime.modelRegistry.find(model.provider, model.id);
+        const target = model.api === "google-generative-ai" || model.api === "google-vertex"
+          ? runtime.modelRegistry.find(model.provider, model.id) : undefined;
         const user = runtime.userId;
         const turn = toolCtx?.turnId;
         const proofFetch = sessionProof && target && target.api === model.api && target.baseUrl === model.baseUrl

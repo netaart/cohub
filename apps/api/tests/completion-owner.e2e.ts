@@ -10,10 +10,8 @@ import * as schema from "@cohub/db";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
 import { createOwnerProofIssuer } from "@cohub/model-runtime/acp-session-proof";
 import { drizzle } from "drizzle-orm/pglite";
-import { Hono } from "hono";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
-import { requestErrorResponse } from "../src/lib/request-error.js";
-import { completionArchiveResult, encodeCompletionArchive } from "../src/llm/completion-archive.js";
+import { encodeCompletionArchive } from "../src/llm/completion-archive.js";
 import { completionOwnerFetch } from "../src/llm/completion-owner.js";
 import { CompletionModelRegistry } from "../src/llm/completion-registry.js";
 import { completionErrorMessage, runCompletion, streamCompletionEvents, type RunCompletionInput } from "../src/llm/stream-completion.js";
@@ -26,16 +24,9 @@ async function checkErrors(input: RunCompletionInput, protectedErrors: boolean) 
     if (protectedErrors) assert.ok(message === safeMessage);
     else assert.ok(typeof message === "string" && message.includes(diagnostic));
   };
-  const startedAt = new Date();
   const json = await runCompletion(input);
   assert.ok(json.error && !json.aborted);
-  const { code, message } = json.error;
-  const app = new Hono().get("/", (c) => requestErrorResponse(c, 502, code, message));
-  const response = await app.request("/");
-  assert.equal(response.status, 502);
-  const body = await response.json();
-  check(body.message);
-  check(body.error.message);
+  check(json.error.message);
 
   const events = streamCompletionEvents(input);
   let failures = 0;
@@ -50,11 +41,9 @@ async function checkErrors(input: RunCompletionInput, protectedErrors: boolean) 
   assert.equal(failures, 1);
   check(completionErrorMessage(input, new Error(diagnostic)));
   for (const outcome of [json, next.value]) {
-    const archive = JSON.parse(encodeCompletionArchive(completionArchiveResult(outcome, startedAt, new Date())).toString());
-    check(archive.error.message);
-    check(archive.response.errorMessage);
-    check(archive.response.message.errorMessage);
-    if (protectedErrors) assert.ok(!JSON.stringify(outcome).includes(diagnostic));
+    check(outcome.error?.message);
+    check(outcome.message.errorMessage);
+    if (protectedErrors) assert.ok(!encodeCompletionArchive(outcome).includes(diagnostic));
   }
 }
 

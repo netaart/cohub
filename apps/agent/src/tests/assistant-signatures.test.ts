@@ -1,97 +1,72 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { convertMessages } from "@earendil-works/pi-ai/api/google-shared";
+import { stream as piMessages } from "@earendil-works/pi-ai/api/pi-messages";
+import { transformMessages } from "@earendil-works/pi-ai/api/transform-messages";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { contextToPiMessages } from "@cohub/protocol/runtime";
 import { normalizeAssistantTurn } from "../assistant-message-normalizer.js";
 import { toLlmMessages } from "../runtime/llm-messages.js";
-import { readGoogleStream } from "@earendil-works/pi-ai/api/google-generative-ai";
-import { convertMessages } from "@earendil-works/pi-ai/api/google-shared";
-import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
-import { createTestDatabase } from "../../../../scripts/test/database.mjs";
-import { drizzle } from "drizzle-orm/pglite";
-import * as schema from "@cohub/db";
-import { createRuntimeContextReader } from "../runtime/context-reader.js";
-import {
-  applyAssistantMessageEvent, applyToolExecutionEnd, createAssistantStreamState,
-  mergeFinalAssistantContentWithStreamOrder, projectAssistantStreamState,
-} from "../stream/assistant-stream-state.js";
+import { mergeFinalAssistantContentWithStreamOrder } from "../stream/assistant-stream-state.js";
 
-test("Chat restores Gemini signatures on their original text, thinking and tool blocks", () => {
-  const content = [
-    { type: "thinking", thinking: "", thinkingSignature: btoa("thought") },
-    { type: "text", text: "", textSignature: btoa("text") },
-    { type: "toolCall", id: "call", name: "test", arguments: {}, thoughtSignature: btoa("call") },
-  ];
-  const api = "google-generative-ai";
-  const saved = normalizeAssistantTurn({ api, content }, []);
-  const [restored] = contextToPiMessages([{
-    id: "message", turnId: "turn", role: "assistant", content: saved.content,
-    provider: "cohub", model: "gemini-4-neon", meta: { nativeApi: api },
-  }]);
-  assert.deepEqual(restored?.content, content);
-  assert.equal(restored?.api, api);
-  assert.equal(restored?.model, "gemini-4-neon");
-  assert.equal(restored?.provider, "cohub");
-});
+for (const api of ["google-generative-ai", "google-vertex"] as const) {
+  const model = { api, provider: "cohub", id: "gemini-4-neon", credential: "platform", name: "Gemini",
+    baseUrl: "", input: ["text" as const], reasoning: true, maxTokens: 512, contextWindow: 8192,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  const row = { id: "m", turnId: "t", role: "assistant" as const, provider: model.provider, model: model.id };
+  const text = (value: string) => ({ type: "text" as const, text: value });
 
-test("Chat merges streamed tool calls by id and replays the saved native order from Postgres", async (t) => {
-  const model = {
-    api: "google-generative-ai" as const, provider: "cohub", id: "gemini-4-neon", name: "Gemini", credential: "platform" as const,
-    baseUrl: "https://example.invalid", input: ["text" as const], reasoning: true, maxTokens: 512, contextWindow: 8192,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  };
-  const parts = [
-    { text: "before", thoughtSignature: btoa("text") },
-    { text: "", thought: true, thoughtSignature: btoa("empty") },
-    { functionCall: { id: "one", name: "check", args: { n: 1 } }, thoughtSignature: btoa("call-one") },
-    { functionCall: { id: "two", name: "check", args: { n: 2 } }, thoughtSignature: btoa("call-two") },
-  ];
-  async function* chunks() {
-    yield { candidates: [{ content: { parts } }] };
-    yield JSON.parse('{"candidates":[{"finishReason":"STOP"}]}');
-  }
-  const stream = readGoogleStream(model, chunks());
-  const state = createAssistantStreamState();
-  for await (const event of stream) applyAssistantMessageEvent(state, event);
-  const final = await stream.result();
-  assert.equal(final.stopReason, "toolUse");
-  const results = ["two", "one"].map((toolCallId) => ({ toolCallId, toolName: "check", content: "ok", isError: false }));
-  for (const result of results) applyToolExecutionEnd(state, result);
-  const snapshot = projectAssistantStreamState(state);
-  const merged = mergeFinalAssistantContentWithStreamOrder(final.content, snapshot, model.api);
-  const partial = snapshot.filter((block) => block.type !== "thinking");
-  assert.deepEqual(mergeFinalAssistantContentWithStreamOrder(final.content, partial, model.api), merged);
-  const saved = normalizeAssistantTurn({ ...final, content: merged }, results);
-  const calls = saved.content.filter((block) => block.type === "tool_use");
-  assert.deepEqual(calls.map((call) => call._meta?.toolStatus), ["done", "done"]);
-  assert.deepEqual(calls.map((call) => call.thoughtSignature), [btoa("call-one"), btoa("call-two")]);
-  const engine = await createTestDatabase();
-  t.after(() => engine.close());
-  const db = drizzle(engine, { schema });
-  const sessionId = crypto.randomUUID(), spaceId = crypto.randomUUID(), turnId = crypto.randomUUID();
-  await db.insert(schema.spaceSessions).values({ id: sessionId, spaceId });
-  await db.insert(schema.sessionTurns).values({ id: turnId, sessionId, spaceId, sequence: 1, status: "completed", userContent: [] });
-  await db.insert(schema.sessionMessages).values({
-    sessionId, turnId, sequence: 1, role: "assistant", provider: final.provider, model: final.model,
-    content: saved.content, meta: { nativeApi: final.api, credential: model.credential }, stopReason: final.stopReason,
+  test(`${api}: unsigned turns keep whitespace filtering and Chat merging`, () => {
+    const messages = ["hello", " ", "world"].map((value) => ({ ...row, content: [text(value)], meta: { nativeApi: api } }));
+    const history = contextToPiMessages(messages);
+    const chat: unknown[] = toLlmMessages(JSON.parse(JSON.stringify(history)), "chat");
+    assert.equal(chat.length, 1);
+    for (const input of [chat, history]) {
+      const native = convertMessages(model, normalizeContext({ messages: JSON.parse(JSON.stringify(input)) }));
+      assert.deepEqual(native.flatMap((message) => message.parts), [{ text: "hello" }, { text: "world" }]);
+    }
+    const snapshot = [{ type: "tool_use" as const, id: "one", name: "check", input: {} }, text("first")];
+    assert.deepEqual(mergeFinalAssistantContentWithStreamOrder([...snapshot].reverse(), snapshot, api), snapshot);
   });
-  const read = createRuntimeContextReader(db);
-  await assert.rejects(read({ sessionId, spaceId: crypto.randomUUID() }), /does not belong/);
-  const context = await read({ spaceId, sessionId });
-  const messages = contextToPiMessages(context.messages);
-  assert.deepEqual(messages[0]?.content, final.content);
-  assert.equal(context.messages[0]?.meta?.credential, "platform");
-  const history = JSON.parse(JSON.stringify(messages));
-  const transcript = normalizeContext({ messages: toLlmMessages(history, "agent") });
-  const chat = normalizeContext({ messages: toLlmMessages(history, "chat") });
-  assert.deepEqual(convertMessages(model, chat)[0]?.parts, parts.slice(0, 2));
-  const switched = { ...model, credential: "user" as const };
-  for (const input of [transcript, chat]) {
-    const changed = convertMessages(switched, input);
-    assert.ok(changed.every((item) => item.parts?.every((part) => !part.thoughtSignature && !part.thought)));
-  }
-  const native = convertMessages(model, transcript);
-  assert.deepEqual(native[0]?.parts, parts);
-  assert.deepEqual(native[1]?.parts?.map((part) => part.functionResponse?.id), ["one", "two"]);
-  const other = convertMessages({ ...model, id: "gemini-helium" }, transcript);
-  assert.ok(other.every((item) => item.parts?.every((part) => !part.thoughtSignature && !part.thought)));
-});
+
+  test(`${api}: partial snapshots, parallel tools and credential changes preserve the right history`, async () => {
+    const ids = ["one", "two"];
+    const calls = ids.map((id) => ({ type: "toolCall", id, name: "check", arguments: {}, thoughtSignature: btoa(id) }));
+    const blocks = [{ ...text("hello"), textSignature: btoa("left") }, text(" "),
+      { type: "thinking", thinking: "", thinkingSignature: btoa("thought") },
+      { ...text(""), textSignature: btoa("empty") }, text("world"), ...calls];
+    const merged = mergeFinalAssistantContentWithStreamOrder(blocks,
+      [{ type: "tool_use", id: "one", name: "check", input: {}, _meta: { toolStatus: "done" } }], api);
+    const results = [...ids].reverse().map((toolCallId) => ({ toolCallId, toolName: "check", content: "ok" }));
+    const { content } = normalizeAssistantTurn({ api, content: merged }, results);
+    assert.equal(content.find((block) => block.type === "tool_use")?._meta?.toolStatus, "done");
+    function project(mode: "agent" | "chat", credential?: string) {
+      const history = contextToPiMessages([{ ...row, content, meta: { nativeApi: api, credential } }]);
+      return normalizeContext({ messages: toLlmMessages(JSON.parse(JSON.stringify(history)), mode) });
+    }
+    const chat = project("chat", "platform");
+    const agent = project("agent", "platform");
+    const [native, responses] = convertMessages(model, agent);
+    assert.deepEqual(native?.parts?.slice(-2).map((part) => part.thoughtSignature), ids.map((id) => btoa(id)));
+    assert.deepEqual(responses?.parts?.map((part) => part.functionResponse?.id), ids);
+    const openai = { ...model, api: "openai-completions" as const, provider: "openai" };
+    assert.deepEqual(transformMessages(chat.messages, openai)[0]?.content, [text("hello world")]);
+    const visible = [text("hello world"), ...ids.map((id) => ({ type: "toolCall", id, name: "check", arguments: {} }))];
+    assert.deepEqual(transformMessages(agent.messages, openai)[0]?.content, visible);
+    let outgoing: unknown;
+    await piMessages({ ...model, api: "pi-messages", baseUrl: "https://example.invalid" }, agent, {
+      apiKey: crypto.randomUUID(), fetch: async (url, init) => {
+        outgoing = (await new Request(url, init).json()).context.messages[0].content;
+        return new Response(null, { status: 400 });
+      },
+    }).result();
+    assert.deepEqual(outgoing, visible);
+    for (const credential of ["user", undefined]) {
+      assert.deepEqual(convertMessages(model, project("chat", credential))[0]?.parts, [{ text: "hello world" }]);
+    }
+    assert.deepEqual(convertMessages(model, chat)[0]?.parts, [
+      { text: "hello", thoughtSignature: btoa("left") }, { text: " " }, { text: "", thought: true, thoughtSignature: btoa("thought") },
+      { text: "", thoughtSignature: btoa("empty") }, { text: "world" },
+    ]);
+  });
+}
