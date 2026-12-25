@@ -124,7 +124,7 @@ diff --git a/dist/api/pi-messages.js b/dist/api/pi-messages.js
 +function projectGeminiHistory(message) {
 +    if (message.role !== "assistant" || (message.api !== "google-generative-ai" && message.api !== "google-vertex"))
 +        return message;
-+    if (!message.content.some((part) => part.textSignature || part.thinkingSignature || part.thoughtSignature))
++    if (!message.content.some((part) => part.type === "thinking" || part.textSignature || part.thoughtSignature))
 +        return message;
 +    const content = [];
 +    for (const block of message.content) {
@@ -154,17 +154,17 @@ diff --git a/dist/api/transform-messages.js b/dist/api/transform-messages.js
 @@ -85,7 +85,17 @@
          if (msg.role === "assistant") {
              const assistantMsg = msg;
-+            const signed = (assistantMsg.api === "google-generative-ai" || assistantMsg.api === "google-vertex") &&
-+                assistantMsg.content.some((part) => part.textSignature || part.thinkingSignature || part.thoughtSignature);
++            const replay = (assistantMsg.api === "google-generative-ai" || assistantMsg.api === "google-vertex") &&
++                assistantMsg.content.some((part) => part.type === "thinking" || part.textSignature || part.thoughtSignature);
 +            const credential = assistantMsg.meta?.credential;
              const isSameModel = assistantMsg.provider === model.provider &&
                  assistantMsg.api === model.api &&
 -                assistantMsg.model === model.id;
 +                assistantMsg.model === model.id &&
-+                (!signed || (credential === undefined && model.credential === undefined) ||
++                (!replay || (credential === undefined && model.credential === undefined) ||
 +                    ((credential === "platform" || credential === "user") && credential === model.credential));
 +            // Rejoin visible text before other providers discard whitespace-only parts.
-+            const joinText = signed && !isSameModel;
++            const joinText = replay && !isSameModel;
 +            let lastText;
              const transformedContent = assistantMsg.content.flatMap((block) => {
 +                if (block.type !== "text" && block.type !== "thinking")

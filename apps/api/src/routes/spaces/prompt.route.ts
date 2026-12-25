@@ -13,7 +13,7 @@ import { db } from "../../db/index.js";
 import { spaceSessions, sessionTurns } from "@cohub/db";
 import { eq, and, inArray, desc, sql } from "drizzle-orm";
 import { hostPromptImages } from "../../session-images.js";
-import { useAuth, getAppSessionAppId, getAppSessionPrincipal, getExecutionPrincipal, getPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { useAuth, getAppSessionAppId, getAppSessionPrincipal, getExecutionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { createGenerationSessionExecution, GenerationSessionExecutionError } from "../../generation-session-execution.js";
 import { GenerationGateError } from "../../generations/gate.js";
 import {
@@ -692,12 +692,9 @@ router.post("/:id/prompt", async (c) => {
         env: promptEnv,
         context: { kind: "public_api", requestId: getCurrentRequestId(), auth: await getPromptAuthContext(c, spaceId) },
         attribution: getRequestAttribution(c),
-      }, {}, {
-        directAccountPrompt: getPrincipal(c)?.type === "user",
-        ...(requestedModel && requestedProvider && modelCredential
-          ? { prevalidatedModel: { provider: requestedProvider, model: requestedModel, credential: modelCredential } }
-          : {}),
-      });
+      }, {}, requestedModel && requestedProvider && modelCredential
+        ? { prevalidatedModel: { provider: requestedProvider, model: requestedModel, credential: modelCredential } }
+        : {});
       const response = await buildSpacePromptTurnResponse(await getSpaceSessionById(sessionId), turnId);
       if (!response) return c.json({ message: "turn not found" }, 500);
       return c.json(chat ? { ...response, systemPromptTurnId: systemPromptTurnId ?? null } : response);

@@ -146,17 +146,6 @@ test("aborting before dispatch keeps the whole unsent batch out of the next cont
   assert.deepEqual(context.messages.map((message) => message.content[0].text), ["input"]);
 });
 
-test("Gemini history retains signed empty parts and credential provenance in storage", async () => {
-  const { spaceId, sessionId, turnId } = await setup();
-  const content = [{ type: "text", text: "", thoughtSignature: btoa("empty") }];
-  await database.insert(schema.sessionMessages).values({ sessionId, turnId, sequence: 2, role: "assistant",
-    provider: "cohub", model: "gemini-4-neon", content, meta: { nativeApi: "google-generative-ai", credential: "platform" } });
-  await database.update(schema.sessionTurns).set({ status: "completed" }).where(eq(schema.sessionTurns.id, turnId));
-  const { messages } = await createRuntimeContextReader(database)({ spaceId, sessionId });
-  assert.deepEqual(messages.at(-1).content, content);
-  assert.equal(messages.at(-1).meta.credential, "platform");
-});
-
 const promote = (target) => database.transaction(async (tx) => {
   const ids = await rotateQueuedTurnSequences(tx, target);
   await tx.update(schema.sessionTurns).set({ intent: "steer" }).where(eq(schema.sessionTurns.id, target.id));

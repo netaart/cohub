@@ -19,10 +19,6 @@ import { prepareAgentImagesForModel } from "./image-to-text.js";
 import { isContextOverflowFailure } from "./provider-errors.js";
 import { observeContextOverflow } from "./token-calibration.js";
 import { applyLlmRequestSizeGuard } from "./llm-messages.js";
-import { loadSessionProofIssuer } from "@cohub/model-runtime/acp-session-proof";
-import { readSessionOwner } from "./acp-session-owner.js";
-
-const sessionProof = loadSessionProofIssuer(process.env);
 
 export type ToolLike = AgentTool;
 
@@ -108,17 +104,16 @@ export function wrapAssistantMessageStream(
 }
 
 function attachResponseMeta(message: AssistantMessage, calls: Awaited<ReturnType<typeof prepareAgentImagesForModel>>["calls"], credential?: string) {
-  const signed = (message.api === "google-generative-ai" || message.api === "google-vertex") && message.content.some((part) =>
-    ("textSignature" in part && part.textSignature) || ("thinkingSignature" in part && part.thinkingSignature)
-    || ("thoughtSignature" in part && part.thoughtSignature));
-  if (!signed && calls.length === 0) return;
+  const replay = (message.api === "google-generative-ai" || message.api === "google-vertex") && message.content.some((part) =>
+    part.type === "thinking" || ("textSignature" in part && part.textSignature) || ("thoughtSignature" in part && part.thoughtSignature));
+  if (!replay && calls.length === 0) return;
   const record = message as unknown as Record<string, unknown>;
   const meta = record.meta && typeof record.meta === "object" && !Array.isArray(record.meta)
     ? record.meta as Record<string, unknown>
     : {};
   record.meta = {
     ...meta,
-    ...(signed ? { credential: credential ?? "unknown" } : {}),
+    ...(replay ? { credential: credential ?? "unknown" } : {}),
     ...(calls.length ? { imageToText: { schemaVersion: 1, calls } } : {}),
   };
 }
@@ -248,19 +243,9 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
         const target = model.api === "google-generative-ai" || model.api === "google-vertex"
           ? runtime.modelRegistry.find(model.provider, model.id) : undefined;
-        const user = runtime.userId;
-        const turn = toolCtx?.turnId;
-        const proofFetch = sessionProof && target && target.api === model.api && target.baseUrl === model.baseUrl
-          && sessionProof.eligible(target) && user && toolCtx?.actorUserId === user && turn
-          ? sessionProof.transport(target, async () => {
-              const { db } = await import("../db.js");
-              return readSessionOwner(db, { user, space: toolCtx.spaceId, session: toolCtx.sessionId, turn, model: target.id });
-            })
-          : undefined;
         const requestOptions = {
           ...options,
           ...runtime.sampling,
-          ...(proofFetch ? { fetch: proofFetch } : {}),
           ...(chatTurn ? {
             onPayload: promptCachePayloadHook({ turnBlocks }, undefined, options?.onPayload),
             ...(chatTurn.cacheControl ? { cacheRetention: cacheRetentionFor(chatTurn.cacheControl) } : {}),

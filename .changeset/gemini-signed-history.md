@@ -1,5 +1,5 @@
 ---
-"@neta-art/cohub": minor
+"@neta-art/cohub": patch
 ---
 
-Preserve signed Gemini parts and their origin when a caller appends `result.message` or the SSE `done.message` unchanged. Raw completions accept an optional conversation `sessionId`, scoped to the authenticated user and space independently of `promptCacheKey`.
+Preserve Gemini thinking and signatures when continuing with `result.message` or the SSE `done.message`.

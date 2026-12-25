@@ -69,8 +69,6 @@ export type CreateSpaceCompletionInput = {
   thinkingLevel?: ModelThinkingLevel | null;
   /** As OpenAI's `prompt_cache_key`. Defaults to one per user and conversation. */
   promptCacheKey?: string | null;
-  /** Stable caller conversation ID for platform Gemini. Scoped to the authenticated user and Space. */
-  sessionId?: string | null;
   cacheControl?: PromptCacheControl | null;
   /** When true, respond with SSE. Default false (JSON). */
   stream?: boolean | null;

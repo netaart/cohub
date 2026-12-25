@@ -48,12 +48,10 @@ class JsonBody extends Blob {
   }
 }
 
-export function completionRequestInit(init?: RequestInit) {
+export const completionFetch: typeof fetch = (url, init) => {
   const json = init?.body;
-  if (typeof json !== "string" || json.length < STREAM_THRESHOLD) return init;
+  if (typeof json !== "string" || json.length < STREAM_THRESHOLD) return fetch(url, init);
   const type = new Headers(init?.headers).get("content-type");
-  if (!type?.toLowerCase().startsWith("application/json")) return init;
-  return { ...init, body: new JsonBody(json) };
-}
-
-export const completionFetch: typeof fetch = (url, init) => fetch(url, completionRequestInit(init));
+  if (!type?.toLowerCase().startsWith("application/json")) return fetch(url, init);
+  return fetch(url, { ...init, body: new JsonBody(json) });
+};

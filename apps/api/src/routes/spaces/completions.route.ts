@@ -17,10 +17,7 @@ import type {
 } from "@cohub/protocol";
 import { normalizeContentBlocksSafe } from "@cohub/core/content/normalize";
 import { createLogger } from "@cohub/infra/logging";
-import { authzDenied, getAppSessionAppId, getPrincipal, requireValidId, useAuth } from "../../lib/middleware.js";
-import { db } from "../../db/index.js";
-import { loadOwnerProofIssuer } from "@cohub/model-runtime/acp-session-proof";
-import { completionOwnerFetch, hasCompletionReference } from "../../llm/completion-owner.js";
+import { authzDenied, getAppSessionAppId, requireValidId, useAuth } from "../../lib/middleware.js";
 import {
   formatZodIssues,
   RequestError,
@@ -36,10 +33,8 @@ import { resolveCompletionModel } from "../../llm/models.js";
 import { loadImageToTextConfig } from "../../llm/image-to-text-config.js";
 import { needsImageToText } from "../../llm/image-to-text.js";
 import {
-  completionErrorMessage,
   runCompletion,
   streamCompletionEvents,
-  type RunCompletionInput,
   type RunCompletionOutcome,
 } from "../../llm/stream-completion.js";
 import { spaceWalletBilling } from "../../space-wallet-billing.js";
@@ -58,7 +53,6 @@ const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
 
 const billingUsageGate = spaceWalletBilling.gate;
-const ownerProof = loadOwnerProofIssuer(process.env);
 
 const contentBlockSchema = z.object({
   type: z.string().min(1),
@@ -93,7 +87,6 @@ const createCompletionSchema = z.object({
   maxTokens: z.number().finite().positive().nullish(),
   thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).nullish(),
   promptCacheKey: z.string().trim().min(1).max(256).nullish(),
-  sessionId: z.string().trim().min(1).max(256).nullish(),
   cacheControl: cacheControlSchema.nullish(),
   stream: z.boolean().nullish(),
 }).superRefine((body, ctx) => {
@@ -296,8 +289,7 @@ async function readCompletionRequest(c: Context) {
     );
   }
 
-  const ownerIssuer = ownerProof && !hasCompletionReference(rawBody, c.req.raw.headers) ? ownerProof : undefined;
-  return { body, messages, cacheControl, ownerIssuer };
+  return { body, messages, cacheControl };
 }
 
 router.post("/", async (c) => {
@@ -391,7 +383,7 @@ router.post("/", async (c) => {
     return c.json(serializeBillingBlocked(blocked), 402);
   }
 
-  const runInput: RunCompletionInput = {
+  const runInput = {
     completionId,
     registry,
     model,
@@ -401,14 +393,12 @@ router.post("/", async (c) => {
     maxTokens: body.maxTokens,
     thinkingLevel: body.thinkingLevel,
     promptCacheKey: body.promptCacheKey,
-    sessionId: body.sessionId,
     cacheControl,
     userId: user.uuid,
     spaceId,
     imageToTextConfig,
     signal,
   };
-  if (request.ownerIssuer) runInput.ownerFetch = completionOwnerFetch(request.ownerIssuer, db, getPrincipal(c), runInput);
 
   const attribution = getRequestAttribution(c);
   const finalize = async (outcome: RunCompletionOutcome) => {
@@ -546,7 +536,7 @@ router.post("/", async (c) => {
           push(next.value);
         }
       } catch (error) {
-        const message = completionErrorMessage(runInput, error);
+        const message = error instanceof Error ? error.message : String(error);
         push({
           type: "error",
           code: "llm_error",

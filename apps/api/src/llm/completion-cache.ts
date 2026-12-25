@@ -16,15 +16,15 @@ function sendable(block: ContentBlock) {
     || block.type === "image";
 }
 
-export function hasGeminiSignature(block: ContentBlock) {
-  return (block.type === "thinking" && !block.redacted && hasText(block.signature))
+export function hasGeminiHistory(block: ContentBlock) {
+  return (block.type === "thinking" && !block.redacted && (hasText(block.signature) || hasText(block.thinking)))
     || (block.type === "text" && hasText(block.thoughtSignature));
 }
 
 export function sameGeminiSource(message: CompletionMessage, target?: CompletionGeminiSource) {
   const source = message.geminiSource;
   return !!source && !!target && source.api === target.api && source.model === target.model
-    && source.provider === target.provider && source.scope === target.scope && message.content.some(hasGeminiSignature);
+    && source.provider === target.provider && source.scope === target.scope && message.content.some(hasGeminiHistory);
 }
 
 function hasContent(message: CompletionMessage, target?: CompletionGeminiSource) {
