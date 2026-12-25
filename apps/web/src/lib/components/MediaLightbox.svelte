@@ -420,7 +420,8 @@ $effect(() => {
 		document.activeElement instanceof HTMLElement
 			? document.activeElement
 			: null;
-	root.focus({ preventScroll: true });
+	// Leaving an iframe fires window focus synchronously; its listeners must not become dependencies.
+	untrack(() => root.focus({ preventScroll: true }));
 	return () => previous?.focus({ preventScroll: true });
 });
 

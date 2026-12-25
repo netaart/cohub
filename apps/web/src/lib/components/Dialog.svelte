@@ -1,5 +1,6 @@
 <script lang="ts">
 import { X } from "lucide-svelte";
+import { untrack } from "svelte";
 import { portal } from "#lib/actions/portal.ts";
 import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -43,7 +44,9 @@ const sheet = $derived(mobile && useNarrowShell());
 /** Holds the keyboard while open: Escape closes, and focus goes back where it was. */
 function holdKeyboard(node: HTMLElement) {
 	const returnTo = document.activeElement;
-	if (!node.contains(returnTo)) node.focus({ preventScroll: true });
+	// Leaving an iframe fires window focus synchronously; its listeners must not become dependencies.
+	if (!node.contains(returnTo))
+		untrack(() => node.focus({ preventScroll: true }));
 
 	// Focus drops to the body when the focused control is disabled or removed.
 	const owns = (focused: Element | null) =>
