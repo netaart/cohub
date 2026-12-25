@@ -4,6 +4,22 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.143 — 2026-12-25
+
+- **Live machine screen**: open a machine and watch its screen live in the Space screen component — stills through the relay first, then WebRTC video with direct connections where networks allow, falling back to the relay when video is lost. Linux Wayland desktops are now supported too (niri, Sway, Hyprland via wlr-screencopy; GNOME via xdg-desktop-portal), and unreachable screens report why.
+- **Public port tunnels**: every allowed port on a machine now opens at a fixed public address reachable without signing in until the port is closed, with full support for all HTTP methods, cookies, uploads, streaming responses, redirects and WebSockets. Ports allowed before this version become public once the machine updates.
+- **Resumable local Turns**: the CLI runtime journals finished messages and sends only what the server does not yet have, continues live progress from a snapshot after reconnect instead of replaying results, survives 32 MiB payloads without dropping the connection, and ends the local process when a stop is confirmed.
+- **Long-running generation recovery**: generations wait as long as the model's `max_wait` instead of stopping at 30 minutes, retry transient gateway errors while polling, and persist provider submissions so requeued tasks poll the existing render rather than paying for a second one.
+- **Signed-out model catalog and structured billing**: `GET /api/models` and `cohub models ls/show` list the public platform catalog without a token, returning an allowlist of model fields; billing activities now carry structured `model`, `pricing` and `counterparty` instead of clients parsing the reason string. Platform session affinity is shared across models and Anthropic cache retention is configurable.
+
+### Bug Fixes
+
+- Billing activity feed no longer freezes or drops rows after leaving the page, and refreshes on realtime reconnect even with cached rows on screen.
+- Machine port relay passes through the real `Host` and response lengths: downloads show their size, truncated ones no longer look complete, and WebDAV move/copy works through a tunnel.
+- Space filesystem reads isolate per-file failures instead of failing the whole batch, and storage errors return 500 instead of masquerading as missing files or Spaces.
+- Billing keeps charges whose attribution tag exceeded the reason length limit instead of silently dropping them, and long environment variable names wrap in space settings.
+- Resending a local Turn while it is still preparing joins the running Turn instead of being refused as busy, and a stop reaches both server and machine.
+
 ## v2.142 — 2026-12-23
 
 - **Local Harnesses on machine Spaces**: Spaces served by a paired machine now run the Harnesses installed on it — Claude Code, Codex, Pi and others appear in the composer's model picker with their own logins and models, as under `cohub runtime up`. The CLI runs one Runtime worker per served Space, signing in with a short-lived Space-scoped `runtime-token`; files and terminals stay on the relay, and Spaces of people a machine is shared with stay on Cohub.
