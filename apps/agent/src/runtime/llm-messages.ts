@@ -211,16 +211,27 @@ function toLlmToolResultMessage(message: AgentMessage): AgentMessage {
   } as unknown as AgentMessage;
 }
 
+export function hasGeminiHistory(message: { api?: unknown; content?: unknown }) {
+  return (message.api === "google-generative-ai" || message.api === "google-vertex") && Array.isArray(message.content)
+    && message.content.some((part) => part?.type === "thinking" || part?.textSignature || part?.thoughtSignature);
+}
+
 function toChatAssistantMessage(message: AgentMessage, previous: unknown): { message: Record<string, unknown>; merge: boolean } | null {
   const record = message as unknown as Record<string, unknown>;
-  const text = Array.isArray(record.content)
-    ? record.content.filter((block) => Boolean(block && typeof block === "object" && (block as Record<string, unknown>).type === "text" && String((block as Record<string, unknown>).text ?? "").trim()))
-    : [];
+  if (!Array.isArray(record.content)) return null;
+  const replay = hasGeminiHistory(record);
+  const text = record.content.filter((block) => {
+    if (!block || typeof block !== "object") return false;
+    if (replay && block.type === "thinking") return !block.redacted && !!(block.thinking || block.thinkingSignature);
+    if (block.type !== "text" || typeof block.text !== "string") return false;
+    return replay ? block.text.length > 0 || !!block.textSignature : !!block.text.trim();
+  });
   if (text.length === 0) return null;
   const stopReason = record.stopReason === "toolUse" ? "stop" : record.stopReason;
   const prior = previous && typeof previous === "object" ? previous as Record<string, unknown> : null;
   const settled = (value: Record<string, unknown>) => value.stopReason !== "error" && value.stopReason !== "aborted";
-  if (prior?.role === "assistant" && Array.isArray(prior.content) && settled(prior) && settled(record)) {
+  // Keep each Gemini turn's signed blocks bound to its own model and credential.
+  if (!replay && prior?.role === "assistant" && !hasGeminiHistory(prior) && Array.isArray(prior.content) && settled(prior) && settled(record)) {
     return { message: { ...record, content: [...prior.content, ...text], stopReason }, merge: true };
   }
   return { message: { ...record, content: text, stopReason }, merge: false };

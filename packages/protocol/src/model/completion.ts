@@ -20,9 +20,19 @@ export const isPromptCacheControl = (value: unknown): value is PromptCacheContro
     && (ttl === undefined || PROMPT_CACHE_TTLS.some((candidate) => candidate === ttl));
 };
 
+/** Keep the entire assistant message, including this origin, when continuing a Gemini turn. */
+export type CompletionGeminiSource = {
+  provider: string;
+  model: string;
+  api: "google-generative-ai" | "google-vertex";
+  /** Opaque replay scope. Copy unchanged; never used for authentication. */
+  scope: string;
+};
+
 /** Raw completion message. Reuses session ContentBlock content shape. */
 export type CompletionMessage = {
   role: CompletionMessageRole;
+  geminiSource?: CompletionGeminiSource;
   content: ContentBlock[];
   clearAt?: SystemMessageClearAt;
   cacheControl?: PromptCacheControl;
@@ -34,6 +44,7 @@ export type CompletionImageInput =
 
 export type CompletionMessageInput = {
   role: CompletionMessageRole;
+  geminiSource?: CompletionGeminiSource;
   content: string | Array<ContentBlock | CompletionImageInput>;
   /** System messages only. */
   clearAt?: SystemMessageClearAt | null;
@@ -67,6 +78,7 @@ export type CompletionUsage = Usage;
 
 export type CompletionAssistantMessage = {
   role: "assistant";
+  geminiSource?: CompletionGeminiSource;
   content: ContentBlock[];
   stopReason: "stop" | "length" | "error" | "aborted";
   errorMessage?: string | null;
