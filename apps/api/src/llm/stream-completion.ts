@@ -72,7 +72,9 @@ function geminiHistory(blocks: ContentBlock[]): AssistantMessage["content"] {
   return parts;
 }
 
-export function toPiMessages(messages: CompletionMessage[], target?: CompletionGeminiSource): Message[] {
+type GeminiReplayTarget = CompletionGeminiSource & Pick<RuntimeLlmModel, "credential">;
+
+export function toPiMessages(messages: CompletionMessage[], target?: GeminiReplayTarget): Message[] {
   return messages.map((message): Message => {
     const timestamp = Date.now();
     if (message.role !== "assistant") return { role: "user", content: contentBlocksToPiContent(message.content), timestamp };
@@ -83,6 +85,7 @@ export function toPiMessages(messages: CompletionMessage[], target?: CompletionG
       api: source?.api ?? "openai-completions",
       provider: source?.provider ?? "unknown",
       model: source?.model ?? "unknown",
+      ...(source?.credential ? { meta: { credential: source.credential } } : {}),
       usage: emptyPiUsage(),
       stopReason: "stop",
       timestamp,
@@ -171,7 +174,9 @@ export function toCompletionAssistantMessage(message: AssistantMessage, target?:
   return {
     role: "assistant",
     content,
-    ...(gemini && content.some(hasGeminiSignature) ? { geminiSource: target } : {}),
+    ...(gemini && content.some(hasGeminiSignature)
+      ? { geminiSource: { api: target.api, model: target.model, provider: target.provider, scope: target.scope } }
+      : {}),
     stopReason,
     ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
   };
@@ -231,11 +236,11 @@ export type RunCompletionOutcome = {
 
 type Conversation = Pick<RunCompletionInput, "userId" | "spaceId" | "model" | "sessionId">;
 
-export function geminiReplayTarget({ userId, spaceId, model, sessionId }: Conversation): CompletionGeminiSource | undefined {
+export function geminiReplayTarget({ userId, spaceId, model, sessionId }: Conversation): GeminiReplayTarget | undefined {
   const api: string = model.api;
   if (api !== "google-generative-ai" && api !== "google-vertex") return undefined;
   const scope = stableUuid("gemini-replay", userId, spaceId, model.credential ?? "", sessionId?.trim() ?? "");
-  return { api, model: model.id, provider: model.provider, scope };
+  return { api, model: model.id, provider: model.provider, scope, credential: model.credential };
 }
 
 export function completionTracking(input: Conversation & Pick<RunCompletionInput, "completionId">) {

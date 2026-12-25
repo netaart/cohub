@@ -107,17 +107,20 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
       return projected ? [projected] : [];
     });
     const api = typeof message.meta?.nativeApi === "string" ? message.meta.nativeApi : options.resolveApi?.({ provider: message.provider ?? null, model: message.model ?? null }) ?? "history";
+    const gemini = api === "google-generative-ai" || api === "google-vertex";
+    const credential = message.meta?.credential;
+    const unknownCredential = gemini && credential !== "platform" && credential !== "user";
     if (content.length) result.push({
       role: "assistant", content, api,
       provider: message.provider ?? options.fallbackProvider ?? "history",
       model: message.model ?? "history", usage: { ...createEmptyUsage(), ...message.usage },
       stopReason: message.stopReason === "tool_use" ? "toolUse" : message.stopReason ?? (calls.size ? "toolUse" : "stop"),
       ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
-      timestamp, meta,
+      timestamp, meta: unknownCredential ? { ...meta, credential: "unknown" } : meta,
     });
     const results = message.content.filter((block) => block.type === "tool_result");
     // Parallel Gemini function responses must follow call order, even when tools finish out of order.
-    if (calls.size > 1 && (api === "google-generative-ai" || api === "google-vertex")) {
+    if (calls.size > 1 && gemini) {
       const order = new Map([...calls.keys()].map((id, index) => [id, index]));
       results.sort((a, b) => (order.get(a.tool_use_id) ?? calls.size) - (order.get(b.tool_use_id) ?? calls.size));
     }

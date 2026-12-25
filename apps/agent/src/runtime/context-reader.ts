@@ -118,7 +118,8 @@ function appendTurnPage(messages: RuntimeContextMessage[], { turns, rows, fallba
       id: message.id, turnId, role: message.role as RuntimeContextMessage["role"], content: message.content,
       provider: message.provider, model: message.model, usage: message.usage, stopReason: message.stopReason, errorMessage: message.errorMessage,
       meta: { agentSessionEntryId: meta.agentSessionEntryId ?? null, messageKind: shellResult ? "shell_command_result" : meta.messageKind,
-        compaction: meta.compaction, nativeApi: meta.nativeApi, generationTaskId: meta.generationTaskId, generationStatus: meta.generationStatus,
+        compaction: meta.compaction, nativeApi: meta.nativeApi, credential: meta.credential,
+        generationTaskId: meta.generationTaskId, generationStatus: meta.generationStatus,
         command: meta.command, llmContextText: meta.llmContextText, filename: meta.filename, createdAt: message.createdAt?.toISOString(),
       },
     });

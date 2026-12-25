@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contextToPiMessages } from "@cohub/protocol/runtime";
 import { normalizeAssistantTurn } from "../assistant-message-normalizer.js";
+import { toLlmMessages } from "../runtime/llm-messages.js";
 import { readGoogleStream } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { convertMessages } from "@earendil-works/pi-ai/api/google-shared";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
@@ -34,7 +35,7 @@ test("Chat restores Gemini signatures on their original text, thinking and tool 
 
 test("Chat merges streamed tool calls by id and replays the saved native order from Postgres", async (t) => {
   const model = {
-    api: "google-generative-ai" as const, provider: "cohub", id: "gemini-4-neon", name: "Gemini",
+    api: "google-generative-ai" as const, provider: "cohub", id: "gemini-4-neon", name: "Gemini", credential: "platform" as const,
     baseUrl: "https://example.invalid", input: ["text" as const], reasoning: true, maxTokens: 512, contextWindow: 8192,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
@@ -71,14 +72,23 @@ test("Chat merges streamed tool calls by id and replays the saved native order f
   await db.insert(schema.sessionTurns).values({ id: turnId, sessionId, spaceId, sequence: 1, status: "completed", userContent: [] });
   await db.insert(schema.sessionMessages).values({
     sessionId, turnId, sequence: 1, role: "assistant", provider: final.provider, model: final.model,
-    content: saved.content, meta: { nativeApi: final.api }, stopReason: final.stopReason,
+    content: saved.content, meta: { nativeApi: final.api, credential: model.credential }, stopReason: final.stopReason,
   });
   const read = createRuntimeContextReader(db);
   await assert.rejects(read({ sessionId, spaceId: crypto.randomUUID() }), /does not belong/);
   const context = await read({ spaceId, sessionId });
   const messages = contextToPiMessages(context.messages);
   assert.deepEqual(messages[0]?.content, final.content);
-  const transcript = normalizeContext({ messages: JSON.parse(JSON.stringify(messages)) });
+  assert.equal(context.messages[0]?.meta?.credential, "platform");
+  const history = JSON.parse(JSON.stringify(messages));
+  const transcript = normalizeContext({ messages: toLlmMessages(history, "agent") });
+  const chat = normalizeContext({ messages: toLlmMessages(history, "chat") });
+  assert.deepEqual(convertMessages(model, chat)[0]?.parts, parts.slice(0, 2));
+  const switched = { ...model, credential: "user" as const };
+  for (const input of [transcript, chat]) {
+    const changed = convertMessages(switched, input);
+    assert.ok(changed.every((item) => item.parts?.every((part) => !part.thoughtSignature && !part.thought)));
+  }
   const native = convertMessages(model, transcript);
   assert.deepEqual(native[0]?.parts, parts);
   assert.deepEqual(native[1]?.parts?.map((part) => part.functionResponse?.id), ["one", "two"]);

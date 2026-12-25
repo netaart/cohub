@@ -107,13 +107,18 @@ export function wrapAssistantMessageStream(
   return wrapped;
 }
 
-function attachImageToTextCalls(message: AssistantMessage, calls: Awaited<ReturnType<typeof prepareAgentImagesForModel>>["calls"]) {
-  if (calls.length === 0) return;
+function attachResponseMeta(message: AssistantMessage, calls: Awaited<ReturnType<typeof prepareAgentImagesForModel>>["calls"], credential?: string) {
+  const gemini = message.api === "google-generative-ai" || message.api === "google-vertex";
+  if (!gemini && calls.length === 0) return;
   const record = message as unknown as Record<string, unknown>;
   const meta = record.meta && typeof record.meta === "object" && !Array.isArray(record.meta)
     ? record.meta as Record<string, unknown>
     : {};
-  record.meta = { ...meta, imageToText: { schemaVersion: 1, calls } };
+  record.meta = {
+    ...meta,
+    ...(gemini ? { credential: credential ?? "unknown" } : {}),
+    ...(calls.length ? { imageToText: { schemaVersion: 1, calls } } : {}),
+  };
 }
 
 export type StreamRuntime = {
@@ -320,7 +325,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
               llmRound.markFirstToken();
             }
             if (event.type === "done") {
-              attachImageToTextCalls(event.message, prepared.calls);
+              attachResponseMeta(event.message, prepared.calls, target?.credential);
               recordLlmUsage(llmRound.span, {
                 inputTokens: event.message.usage?.input,
                 outputTokens: event.message.usage?.output,
@@ -332,7 +337,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
               llmRound.finish({ finishReason: event.reason, outcome: "ok" });
               return finishReceipt(event.message, "completed");
             } else if (event.type === "error") {
-              attachImageToTextCalls(event.error, prepared.calls);
+              attachResponseMeta(event.error, prepared.calls, target?.credential);
               if (isContextOverflowFailure(event.error)) {
                 const overflow = observeContextOverflow(model, transcript.messages, event.error.errorMessage);
                 llmRound.span.setAttribute("agent.context_overflow.estimated_tokens", overflow.estimatedTokens);
