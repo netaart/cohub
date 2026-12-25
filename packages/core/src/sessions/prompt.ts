@@ -224,6 +224,8 @@ export type SubmitSessionPromptHooks = {
 };
 
 export type SubmitSessionPromptOptions = {
+  /** Set only by the authenticated account route, never derived from prompt context or headers. */
+  directAccountPrompt?: boolean;
   prevalidatedModel?: { provider: string; model: string; credential: UsageCredential };
 };
 
@@ -765,6 +767,7 @@ export const submitSessionPrompt = async (
   const attribution = resolvePromptAttribution(input);
   const baseMeta = {
     source: input.source,
+    ...(options.directAccountPrompt && input.context?.kind === "public_api" && !input.context.auth ? { directAccountPrompt: true } : {}),
     initiator: readTurnInitiator({ source: input.source, context: input.context, origin, requestSource }),
     ...(requestSource ? { requestSource } : {}),
     ...(origin ? { origin } : {}),

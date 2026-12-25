@@ -19,6 +19,10 @@ import { prepareAgentImagesForModel } from "./image-to-text.js";
 import { isContextOverflowFailure } from "./provider-errors.js";
 import { observeContextOverflow } from "./token-calibration.js";
 import { applyLlmRequestSizeGuard } from "./llm-messages.js";
+import { loadSessionProofIssuer } from "./acp-session-proof.js";
+import { readSessionOwner } from "./acp-session-owner.js";
+
+const sessionProof = loadSessionProofIssuer(process.env);
 
 export type ToolLike = AgentTool;
 
@@ -235,9 +239,20 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
         const chatTurn = runtime.chatTurn;
         const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
+        const target = runtime.modelRegistry.find(model.provider, model.id);
+        const user = runtime.userId;
+        const turn = toolCtx?.turnId;
+        const proofFetch = sessionProof && target && target.api === model.api && target.baseUrl === model.baseUrl
+          && sessionProof.eligible(target) && user && toolCtx?.actorUserId === user && turn
+          ? sessionProof.transport(target, async () => {
+              const { db } = await import("../db.js");
+              return readSessionOwner(db, { user, space: toolCtx.spaceId, session: toolCtx.sessionId, turn, model: target.id });
+            })
+          : undefined;
         const requestOptions = {
           ...options,
           ...runtime.sampling,
+          ...(proofFetch ? { fetch: proofFetch } : {}),
           ...(chatTurn ? {
             onPayload: promptCachePayloadHook({ turnBlocks }, undefined, options?.onPayload),
             ...(chatTurn.cacheControl ? { cacheRetention: cacheRetentionFor(chatTurn.cacheControl) } : {}),

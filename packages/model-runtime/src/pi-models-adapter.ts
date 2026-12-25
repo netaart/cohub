@@ -73,12 +73,36 @@ function withByokReports(streams: ProviderStreams, provider: string, byok: ByokA
   };
 }
 
+// The agent may issue a proof only inside its final fetch. Provider and per-call headers are untrusted.
+export function stripSessionProof<T extends Record<string, string | null>>(headers: T | undefined) {
+  if (!headers) return headers;
+  const clean = { ...headers };
+  for (const key of Object.keys(clean)) {
+    if (key.trim().toLowerCase() === "x-acp-session-proof") delete clean[key];
+  }
+  return clean;
+}
+
+function nativeGoogleStreams(streams: ProviderStreams): ProviderStreams {
+  return {
+    ...streams,
+    stream: (model, context, options) => streams.stream(
+      { ...model, headers: stripSessionProof(model.headers) }, context,
+      { ...options, headers: stripSessionProof(options?.headers) },
+    ),
+    streamSimple: (model, context, options) => streams.streamSimple(
+      { ...model, headers: stripSessionProof(model.headers) }, context,
+      { ...options, headers: stripSessionProof(options?.headers) },
+    ),
+  };
+}
+
 const PI_API_STREAMS = {
   "anthropic-messages": withCacheRetention(withoutMessageThreads(anthropicMessagesApi())),
   "azure-openai-responses": azureOpenAIResponsesApi(),
   "bedrock-converse-stream": bedrockConverseStreamApi(),
-  "google-generative-ai": googleGenerativeAIApi(),
-  "google-vertex": googleVertexApi(),
+  "google-generative-ai": nativeGoogleStreams(googleGenerativeAIApi()),
+  "google-vertex": nativeGoogleStreams(googleVertexApi()),
   "mistral-conversations": mistralConversationsApi(),
   "openai-codex-responses": openAICodexResponsesApi(),
   "openai-completions": openAICompletionsApi(),
