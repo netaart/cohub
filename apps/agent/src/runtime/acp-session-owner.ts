@@ -3,7 +3,7 @@ import { roleHasPermission } from "@cohub/core/permissions";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { db } from "../db.js";
-import type { SessionOwner } from "./acp-session-proof.js";
+import type { SessionOwner } from "@cohub/model-runtime/acp-session-proof";
 
 export type SessionAttempt = { user: string; space: string; session: string; turn: string; model: string };
 

@@ -17,7 +17,10 @@ import type {
 } from "@cohub/protocol";
 import { normalizeContentBlocksSafe } from "@cohub/core/content/normalize";
 import { createLogger } from "@cohub/infra/logging";
-import { authzDenied, getAppSessionAppId, requireValidId, useAuth } from "../../lib/middleware.js";
+import { authzDenied, getAppSessionAppId, getPrincipal, requireValidId, useAuth } from "../../lib/middleware.js";
+import { db } from "../../db/index.js";
+import { loadOwnerProofIssuer } from "@cohub/model-runtime/acp-session-proof";
+import { completionOwnerFetch, hasCompletionReference } from "../../llm/completion-owner.js";
 import {
   formatZodIssues,
   RequestError,
@@ -35,6 +38,7 @@ import { needsImageToText } from "../../llm/image-to-text.js";
 import {
   runCompletion,
   streamCompletionEvents,
+  type RunCompletionInput,
   type RunCompletionOutcome,
 } from "../../llm/stream-completion.js";
 import { spaceWalletBilling } from "../../space-wallet-billing.js";
@@ -53,6 +57,7 @@ const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
 
 const billingUsageGate = spaceWalletBilling.gate;
+const ownerProof = loadOwnerProofIssuer(process.env);
 
 const contentBlockSchema = z.object({
   type: z.string().min(1),
@@ -290,7 +295,8 @@ async function readCompletionRequest(c: Context) {
     );
   }
 
-  return { body, messages, cacheControl };
+  const ownerIssuer = ownerProof && !hasCompletionReference(rawBody, c.req.raw.headers) ? ownerProof : undefined;
+  return { body, messages, cacheControl, ownerIssuer };
 }
 
 router.post("/", async (c) => {
@@ -384,7 +390,7 @@ router.post("/", async (c) => {
     return c.json(serializeBillingBlocked(blocked), 402);
   }
 
-  const runInput = {
+  const runInput: RunCompletionInput = {
     completionId,
     registry,
     model,
@@ -401,6 +407,7 @@ router.post("/", async (c) => {
     imageToTextConfig,
     signal,
   };
+  if (request.ownerIssuer) runInput.ownerFetch = completionOwnerFetch(request.ownerIssuer, db, getPrincipal(c), runInput);
 
   const attribution = getRequestAttribution(c);
   const finalize = async (outcome: RunCompletionOutcome) => {
@@ -538,7 +545,7 @@ router.post("/", async (c) => {
           push(next.value);
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = runInput.ownerFetch ? "LLM request failed" : error instanceof Error ? error.message : String(error);
         push({
           type: "error",
           code: "llm_error",

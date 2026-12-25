@@ -7,7 +7,7 @@ import * as schema from "@cohub/db";
 import { stripSessionProof } from "@cohub/model-runtime/pi-models-adapter";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import { readSessionOwner } from "../runtime/acp-session-owner.js";
-import { createSessionProofIssuer, loadSessionProofIssuer } from "../runtime/acp-session-proof.js";
+import { createSessionProofIssuer, loadSessionProofIssuer } from "@cohub/model-runtime/acp-session-proof";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const origin = "https://relay.invalid";

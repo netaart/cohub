@@ -209,6 +209,7 @@ export type RunCompletionInput = {
   completionId: string;
   registry: CompletionModelRegistry;
   model: RuntimeLlmModel;
+  ownerFetch?: typeof fetch;
   systemPrompt: string;
   messages: CompletionMessage[];
   temperature?: number | null;
@@ -295,7 +296,7 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
     }, {
       apiKey,
       ...(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"].includes(input.model.api)
-        ? { fetch: completionFetch } : {}),
+        ? { fetch: input.ownerFetch ?? completionFetch } : {}),
       sessionId: cache.sessionId,
       // Explicit promptCacheKey values are space-scoped and can coincide across users.
       affinityId: stableUuid("completion-affinity", input.userId, cache.sessionId),
@@ -348,6 +349,12 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
         message: caught instanceof Error ? caught.message : String(caught),
       };
     }
+  }
+
+  // 中继错误可能包含请求头；对客户端和归档使用同一条安全消息。
+  if (input.ownerFetch) {
+    if (error) error.message = "LLM request failed";
+    if (finalMessage?.errorMessage) finalMessage = { ...finalMessage, errorMessage: aborted ? "aborted" : "LLM request failed" };
   }
 
   if (!finalMessage) {

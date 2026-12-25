@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./acp-session-proof": {
+      "types": "./dist/acp-session-proof.d.ts",
+      "default": "./dist/acp-session-proof.js"
+    },
     "./image-content": {
       "types": "./dist/image-content.d.ts",
       "default": "./dist/image-content.js"

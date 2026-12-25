@@ -19,7 +19,7 @@ import { prepareAgentImagesForModel } from "./image-to-text.js";
 import { isContextOverflowFailure } from "./provider-errors.js";
 import { observeContextOverflow } from "./token-calibration.js";
 import { applyLlmRequestSizeGuard } from "./llm-messages.js";
-import { loadSessionProofIssuer } from "./acp-session-proof.js";
+import { loadSessionProofIssuer } from "@cohub/model-runtime/acp-session-proof";
 import { readSessionOwner } from "./acp-session-owner.js";
 
 const sessionProof = loadSessionProofIssuer(process.env);

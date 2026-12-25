@@ -73,7 +73,7 @@ function withByokReports(streams: ProviderStreams, provider: string, byok: ByokA
   };
 }
 
-// The agent may issue a proof only inside its final fetch. Provider and per-call headers are untrusted.
+// Proofs are issued only inside the final fetch. Provider and per-call headers are untrusted.
 export function stripSessionProof<T extends Record<string, string | null>>(headers: T | undefined) {
   if (!headers) return headers;
   const clean = { ...headers };
