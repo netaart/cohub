@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lte, sql, TransactionRollbackError } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte, sql, TransactionRollbackError } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionAsks } from "@cohub/db";
@@ -22,6 +22,14 @@ export async function findGenerationPermits(db: Pick<Database, "select">, input:
     });
   }
   return permits;
+}
+
+/** What one person answered hooks in a Session: the hook at `path` gets its own answers, latest first. */
+export async function findHookAnswers(db: Pick<Database, "select">, input: { sessionId: string; userId: string }) {
+  const rows = await db.select({ path: sql<string>`${sessionAsks.trigger}->>'path'`, answers: sessionAsks.answers }).from(sessionAsks)
+    .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.answeredBy, input.userId), eq(sessionAsks.status, "answered"), isNotNull(sessionAsks.trigger)))
+    .orderBy(desc(sessionAsks.answeredAt));
+  return (path: string) => rows.flatMap((row) => row.path === path && row.answers ? [row.answers] : []);
 }
 
 export async function consumeGenerationPermits(db: Pick<Database, "transaction">, input: { askIds: string[]; by: string }) {
