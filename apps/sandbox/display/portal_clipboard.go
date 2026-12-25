@@ -3,11 +3,8 @@
 package display
 
 import (
-	"context"
 	"io"
-	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -118,12 +115,8 @@ func (c *portalClipboard) offer(text string, served chan struct{}) error {
 // paste has the focused app take text, and puts back the text that was
 // copied once no more follows.
 func (c *portalClipboard) paste(text string, press func() error) error {
-	c.mu.Lock()
-	restore := c.restore
-	c.restore = nil
-	c.mu.Unlock()
-	if restore == nil || !restore.timer.Stop() {
-		restore = nil
+	restore := c.takeRestore()
+	if restore == nil {
 		if before, ok := c.copied(); ok {
 			restore = &clipboardRestore{text: before}
 		}
@@ -150,11 +143,8 @@ func (c *portalClipboard) paste(text string, press func() error) error {
 
 // close puts back at once what a paste just before still owes.
 func (c *portalClipboard) close() {
-	c.mu.Lock()
-	restore := c.restore
-	c.restore = nil
-	c.mu.Unlock()
-	if restore == nil || !restore.timer.Stop() {
+	restore := c.takeRestore()
+	if restore == nil {
 		return
 	}
 	served := make(chan struct{}, 1)
@@ -167,24 +157,18 @@ func (c *portalClipboard) close() {
 	}
 }
 
+func (c *portalClipboard) takeRestore() *clipboardRestore {
+	c.mu.Lock()
+	restore := c.restore
+	c.restore = nil
+	c.mu.Unlock()
+	if restore == nil || !restore.timer.Stop() {
+		return nil
+	}
+	return restore
+}
+
 type clipboardRestore struct {
 	text  string
 	timer *time.Timer
-}
-
-func (s *portalSession) call(method string, args ...any) error {
-	ctx, cancel := context.WithTimeout(context.Background(), portalReplyTimeout)
-	defer cancel()
-	return s.bus.Object(portalName, portalPath).CallWithContext(ctx, method, 0, args...).Err
-}
-
-// openFile calls a method of this session that answers with an open file.
-func (s *portalSession) openFile(timeout time.Duration, method string, args ...any) (*os.File, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	var fd dbus.UnixFD
-	if err := s.bus.Object(portalName, portalPath).CallWithContext(ctx, method, 0, append([]any{s.path}, args...)...).Store(&fd); err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), strings.TrimPrefix(method, "org.freedesktop.portal.")), nil
 }

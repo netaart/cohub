@@ -116,6 +116,16 @@ func x11Keysym(key string) (uint32, bool) {
 	return runeKeysym(r), true
 }
 
+func textKeysym(r rune) uint32 {
+	switch r {
+	case '\n':
+		return namedKeys["Enter"].x11
+	case '\t':
+		return namedKeys["Tab"].x11
+	}
+	return runeKeysym(r)
+}
+
 func runeKeysym(r rune) uint32 {
 	if r >= 0x20 && r <= 0x7e || r >= 0xa0 && r <= 0xff {
 		return uint32(r)

@@ -38,7 +38,6 @@ type sharedScreen struct {
 	viewers *rtc.Manager
 	stop    context.CancelFunc
 	users   int
-	guarded bool
 }
 
 const (
@@ -81,13 +80,15 @@ func (d *machineDisplay) acquire(ctx context.Context) (screen *sharedScreen, id 
 		screen = &sharedScreen{hub: hub, viewers: rtc.NewManager(hub, d.logger), stop: stop}
 		d.screen = screen
 		go hub.Run(hubCtx)
+		go d.watch(hubCtx, screen)
 	}
 	screen.users++
 	d.mu.Unlock()
 	release = sync.OnceFunc(func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		d.releaseLocked(screen)
+		screen.users--
+		d.dropUnusedLocked(screen)
 	})
 	ready := make(chan string, 1)
 	offer := func(screens []display.Info) {
@@ -109,41 +110,31 @@ func (d *machineDisplay) acquire(ctx context.Context) (screen *sharedScreen, id 
 	}
 }
 
-func (d *machineDisplay) releaseLocked(screen *sharedScreen) {
-	screen.users--
-	if screen.users == 0 {
+func (d *machineDisplay) dropUnusedLocked(screen *sharedScreen) {
+	if d.screen == screen && screen.users == 0 && screen.viewers.Count() == 0 {
 		screen.stop()
 		d.screen = nil
 	}
 }
 
-// guard keeps the screen while someone watches it, and ends every viewer as
-// soon as this computer takes its consent back; one that dials again is told why.
-func (d *machineDisplay) guard(screen *sharedScreen) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if screen.guarded {
-		return
-	}
-	screen.guarded = true
-	screen.users++
-	go func() {
-		ticker := time.NewTicker(consentInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			if !d.enabled() {
-				screen.viewers.CloseAll(rtc.ReasonShutdown)
-			}
-			d.mu.Lock()
-			if screen.viewers.Count() == 0 {
-				screen.guarded = false
-				d.releaseLocked(screen)
-				d.mu.Unlock()
-				return
-			}
-			d.mu.Unlock()
+// watch ends every viewer as soon as this computer takes its consent back, and
+// lets the desktop go after the last one; one that dials again is told why.
+func (d *machineDisplay) watch(ctx context.Context, screen *sharedScreen) {
+	ticker := time.NewTicker(consentInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
-	}()
+		if !d.enabled() {
+			screen.viewers.CloseAll(rtc.ReasonShutdown)
+		}
+		d.mu.Lock()
+		d.dropUnusedLocked(screen)
+		d.mu.Unlock()
+	}
 }
 
 func (d *machineDisplay) shutdown() {
@@ -183,26 +174,8 @@ func (d *machineDisplay) live(scope []string, target *url.URL) (tunnel.SocketFun
 			return ended("unavailable")
 		}
 		defer release()
-		ctx, stop := context.WithCancel(peer.Context())
-		defer stop()
-		go func() {
-			ticker := time.NewTicker(consentInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if !d.enabled() {
-						stop()
-						return
-					}
-				}
-			}
-		}()
-		err = screen.viewers.ServeSocket(ctx, peer, rtc.SocketParams{
+		err = screen.viewers.ServeSocket(peer.Context(), peer, rtc.SocketParams{
 			Display: id, UserID: target.Query().Get("user"), Control: slices.Contains(scope, "display:input"),
-			Opened: func() { d.guard(screen) },
 		})
 		if !d.enabled() {
 			return ended("off")

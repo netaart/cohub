@@ -65,20 +65,17 @@ func TestSocketShowsStillsUntilWebRTCDoes(t *testing.T) {
 		served <- manager.ServeSocket(ctx, socket, SocketParams{Display: "main", Control: true})
 	}()
 
+	drawn := func(id uint32) { socket.tell(map[string]any{"type": "drawn", "id": id}) }
 	id, picture := socket.still(t)
+	drawn(id)
 	socket.quiet(t, "an unchanged screen was sent again")
 	click := map[string]any{"type": "input", "events": []any{map[string]any{"type": "pointer", "action": "move", "x": 0.5, "y": 0.5}}}
 	socket.tell(click)
-	second, changed := socket.still(t)
+	id, changed := socket.still(t)
 	if changed == picture {
 		t.Fatal("the input never reached the screen")
 	}
-	socket.tell(click)
-	socket.quiet(t, "a third still went before the first two were drawn")
-	socket.tell(map[string]any{"type": "drawn", "id": id})
-	socket.tell(map[string]any{"type": "drawn", "id": second})
-	last, _ := socket.still(t)
-	socket.tell(map[string]any{"type": "drawn", "id": last})
+	drawn(id)
 
 	v := newViewer(t)
 	const session = "0b5f7c2e-8c1d-4a3e-9f6b-2d7a1c9e4b10"

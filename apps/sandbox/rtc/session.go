@@ -207,18 +207,13 @@ func (s *session) run() {
 		go s.input.run(s.ctx)
 	}
 	go s.resyncOnBind()
-	stopWatch := s.manager.hub.OnChange(s.onDisplays)
-	defer stopWatch()
+	defer s.manager.follow(s.display, s.control, s.send)()
 	stopPointer := s.manager.hub.OnPointer(func(id string, pointer display.AgentPointer) {
 		if id == s.display {
 			s.send(controlMessage{Type: "agent", Pointer: &pointer})
 		}
 	})
 	defer stopPointer()
-	if s.control {
-		stopFocus := s.manager.hub.OnFocus(s.onFocus)
-		defer stopFocus()
-	}
 	s.watch()
 }
 
@@ -403,14 +398,7 @@ func (s *session) onDataChannel(channel *webrtc.DataChannel) {
 		s.channelMu.Lock()
 		s.channel = channel
 		s.channelMu.Unlock()
-		channel.OnOpen(func() {
-			info, _ := s.manager.hub.Display(s.display)
-			ready := controlMessage{Type: "ready", Display: &info, Control: &s.control}
-			if s.control {
-				ready.Focus = s.manager.hub.Focus(s.display)
-			}
-			s.send(ready)
-		})
+		channel.OnOpen(func() { s.send(s.manager.greeting(s.display, s.control)) })
 		channel.OnMessage(s.onControl)
 	case InputChannel:
 		if !s.control {
@@ -443,21 +431,6 @@ func (s *session) onControl(message webrtc.DataChannelMessage) {
 		go s.resume()
 	case "cursor":
 		s.manager.cursor(s, incoming.X, incoming.Y)
-	}
-}
-
-func (s *session) onDisplays(displays []display.Info) {
-	for _, info := range displays {
-		if info.ID == s.display {
-			s.send(controlMessage{Type: "display", Display: &info})
-			return
-		}
-	}
-}
-
-func (s *session) onFocus(id string, focus *display.Focus) {
-	if id == s.display {
-		s.send(controlMessage{Type: "focus", Focus: focus})
 	}
 }
 

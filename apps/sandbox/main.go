@@ -147,7 +147,7 @@ func main() {
 	logger := slog.New(handler)
 
 	if *allowScreenMode {
-		if err := allowScreen(*machineConfigPath, logger); err != nil {
+		if err := allowScreen(*machineConfigPath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

@@ -33,14 +33,23 @@ const (
 )
 
 // waylandFormats holds, by wl_shm code, where the top 8 bits of red, green and
-// blue sit in a pixel.
-var waylandFormats = map[uint32][3]int{
-	0: {16, 8, 0}, 1: {16, 8, 0}, // ARGB8888, XRGB8888
-	0x34324241: {0, 8, 16}, 0x34324258: {0, 8, 16}, // ABGR8888, XBGR8888
-	0x34324152: {24, 16, 8}, 0x34325852: {24, 16, 8}, // RGBA8888, RGBX8888
-	0x34324142: {8, 16, 24}, 0x34325842: {8, 16, 24}, // BGRA8888, BGRX8888
-	0x30335241: {22, 12, 2}, 0x30335258: {22, 12, 2}, // ARGB2101010, XRGB2101010
-	0x30334241: {2, 12, 22}, 0x30334258: {2, 12, 22}, // ABGR2101010, XBGR2101010
+// blue sit in a pixel, and what ffmpeg calls it.
+var waylandFormats = map[uint32]struct {
+	shifts [3]int
+	pixels string
+}{
+	0:          {[3]int{16, 8, 0}, "bgr0"},       // ARGB8888
+	1:          {[3]int{16, 8, 0}, "bgr0"},       // XRGB8888
+	0x34324241: {[3]int{0, 8, 16}, "rgb0"},       // ABGR8888
+	0x34324258: {[3]int{0, 8, 16}, "rgb0"},       // XBGR8888
+	0x34324152: {[3]int{24, 16, 8}, "0bgr"},      // RGBA8888
+	0x34325852: {[3]int{24, 16, 8}, "0bgr"},      // RGBX8888
+	0x34324142: {[3]int{8, 16, 24}, "0rgb"},      // BGRA8888
+	0x34325842: {[3]int{8, 16, 24}, "0rgb"},      // BGRX8888
+	0x30335241: {[3]int{22, 12, 2}, "x2rgb10le"}, // ARGB2101010
+	0x30335258: {[3]int{22, 12, 2}, "x2rgb10le"}, // XRGB2101010
+	0x30334241: {[3]int{2, 12, 22}, "x2bgr10le"}, // ABGR2101010
+	0x30334258: {[3]int{2, 12, 22}, "x2bgr10le"}, // XBGR2101010
 }
 
 // waylandScreen shares one output through the wlroots protocols that niri,
@@ -330,6 +339,7 @@ func (s *waylandScreen) Capture(ctx context.Context) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.stills.turn = 0 // the picture is copied, so its buffer can take the next
 	return picture.image(), nil
 }
 
@@ -482,7 +492,7 @@ func mounted(transform int, x, y float64) (float64, float64) {
 // image copies the buffer upright.
 func (b *waylandBuffer) image(transform int, inverted bool) *image.RGBA {
 	width, height := int(b.width), int(b.height)
-	shift := waylandFormats[b.code]
+	shift := waylandFormats[b.code].shifts
 	stride, first := int(b.stride), 0
 	if inverted {
 		first, stride = (height-1)*stride, -stride

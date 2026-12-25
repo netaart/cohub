@@ -18,17 +18,7 @@ const (
 	waylandLead = 17 * time.Millisecond
 )
 
-// waylandPixels names ffmpeg's layout of a wl_shm format.
-var waylandPixels = map[uint32]string{
-	0: "bgr0", 1: "bgr0",
-	0x34324241: "rgb0", 0x34324258: "rgb0",
-	0x34324152: "0bgr", 0x34325852: "0bgr",
-	0x34324142: "0rgb", 0x34325842: "0rgb",
-	0x30335241: "x2rgb10le", 0x30335258: "x2rgb10le",
-	0x30334241: "x2bgr10le", 0x30334258: "x2bgr10le",
-}
-
-// nativeEncoder has ffmpeg encode the pictures the compositor draws, each
+// nativeEncoders has ffmpeg encode the pictures the compositor draws, each
 // once the screen changed. They reach it as they lie in the shared memory.
 func (s *waylandScreen) nativeEncoders() []*videoEncoder {
 	f := findFFmpeg()
@@ -72,7 +62,7 @@ func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPi
 	take := func(wait time.Duration, changed bool) {
 		taking = true
 		go func() {
-			if !pause(ctx, wait) {
+			if sleep(ctx, wait); ctx.Err() != nil {
 				results <- result{err: ctx.Err()}
 				return
 			}
@@ -107,7 +97,7 @@ func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPi
 				if taken.picture.waylandFormat != first.waylandFormat || taken.picture.transform != first.transform || taken.picture.inverted != first.inverted {
 					return errPictureChanged
 				}
-				if !pause(ctx, time.Until(due)) {
+				if sleep(ctx, time.Until(due)); ctx.Err() != nil {
 					return ctx.Err()
 				}
 				last, waiting = taken.picture, false
@@ -116,22 +106,12 @@ func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPi
 	}
 }
 
-func pause(ctx context.Context, wait time.Duration) bool {
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-		case <-time.After(wait):
-		}
-	}
-	return ctx.Err() == nil
-}
-
 func (p waylandPicture) upright() bool { return p.transform == 0 && !p.inverted }
 
 // video tells how writeTo lays the picture out.
 func (p waylandPicture) video() (pixels string, width, height int) {
 	if p.upright() {
-		return waylandPixels[p.code], int(p.width), int(p.height)
+		return waylandFormats[p.code].pixels, int(p.width), int(p.height)
 	}
 	width, height = waylandOutput{width: int(p.width), height: int(p.height), transform: p.transform}.size()
 	return "rgba", width, height

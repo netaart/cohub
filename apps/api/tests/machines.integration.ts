@@ -426,11 +426,11 @@ test("display tickets require the owner, not a grant, app or execution token", a
     const response = await request(owner, action);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
-    const ticket = await response.json() as { token: string; url: string };
+    const ticket = await response.json() as { token: string; url: string; iceServers?: unknown };
     assert.equal(ticket.url, `${relay.url}/machines/${machine.id}/display/${action}`);
     const claims = JSON.parse(Buffer.from(ticket.token.split(".")[1] ?? "", "base64url").toString());
     assert.deepEqual([claims.sub, claims.mid, claims.space, claims.scope, claims.exp - claims.iat], ["display-owner", machine.id, "", scope, 30]);
-    assert.equal(Array.isArray((ticket as { iceServers?: unknown }).iceServers), action === "live");
+    assert.equal(Array.isArray(ticket.iceServers), action === "live");
   }
   await machines.removeMachine("display-owner", "gpu");
   assert.equal((await request(owner)).status, 404);

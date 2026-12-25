@@ -2,11 +2,6 @@
 
 package display
 
-import (
-	"context"
-	"log/slog"
-)
-
-func allowOnDesktop(context.Context, Consent, *slog.Logger, func()) (Permission, error) {
+func Allow(Consent, func()) (Permission, error) {
 	return Permission{Remembered: true, Input: true, Clipboard: true}, nil
 }

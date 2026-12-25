@@ -31,7 +31,6 @@ const FIRST_FRAME_MS = 1_500;
 export function problemFromError(error: unknown): DisplayProblem {
 	if (!(error instanceof HttpError)) return "failed";
 	if (error.code === "sandbox_offline") return "offline";
-	if (error.code === "display_off") return "off";
 	if (error.code === "display_unsupported") return "outdated";
 	if (error.code === "display_busy") return "busy";
 	if (
@@ -42,7 +41,6 @@ export function problemFromError(error: unknown): DisplayProblem {
 	return "failed";
 }
 
-/** Where a view gets its screen from. */
 export type DisplaySource = {
 	connect: (control: boolean) => Promise<DisplayLink>;
 	/** What the screen says about itself while it cannot be watched. */
@@ -288,7 +286,8 @@ export function createDisplayView(
 			nudgedWhileOpening = false;
 			if (frameTimer) clearTimeout(frameTimer);
 			frameTimer = null;
-			if (connection?.state === "connected") phase = { kind: "live" };
+			if (connection?.state === "connected" && phase.kind !== "live")
+				phase = { kind: "live" };
 		},
 		reconnect() {
 			stop();

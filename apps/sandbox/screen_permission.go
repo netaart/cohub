@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -28,13 +27,12 @@ func screenPermission(workspace string) string {
 
 // allowScreen has whoever is at this computer answer the desktop's question
 // now, for the owner to open the screen later.
-func allowScreen(configPath string, logger *slog.Logger) error {
+func allowScreen(configPath string) error {
 	if configPath == "" {
 		return errors.New("--allow-screen needs --config")
 	}
-	ctx := context.Background()
-	joinDesktop(ctx)
-	permission, err := display.Allow(ctx, display.Consent{Path: machineScreenPermission(configPath), Ask: true}, logger, func() {
+	joinDesktop(context.Background())
+	permission, err := display.Allow(display.Consent{Path: machineScreenPermission(configPath), Ask: true}, func() {
 		fmt.Println("Answer the dialog on this computer's screen: allow remote control, and let it remember the choice.")
 	})
 	switch {

@@ -1,13 +1,11 @@
 import {
   DISPLAY_PING_INTERVAL_MS,
   type DisplayControlMessage,
-  type DisplayFocus,
-  type DisplayInfo,
   type DisplayInputEvent,
   type RtcIceServer,
 } from "@cohub/protocol";
 import { DISPLAY_LIVE_PROTOCOL, DISPLAY_LIVE_TOKEN } from "@cohub/protocol/relay";
-import { DisplayConnection, type DisplayConnectionState, type DisplayEvents, type DisplayLink } from "./display-session.js";
+import { DisplayConnection, type DisplayLink, DisplayLinkState, INPUT_BACKLOG_BYTES } from "./display-session.js";
 import type { DisplayConnectionStats } from "./display-stats.js";
 
 export type RelayedDisplayTicket = { url: string; token: string; iceServers: RtcIceServer[] };
@@ -21,7 +19,6 @@ const ANSWER_TIMEOUT_MS = 15_000;
 const LOST_AFTER_PINGS = 3;
 /** Pointer moves over the relay go at most this often; the last one always goes. */
 const MOVE_INTERVAL_MS = 33;
-const INPUT_BACKLOG_BYTES = 64 * 1024;
 /** WebRTC is tried again after these waits, and from the start once it held for a while. */
 const UPGRADE_DELAYS_MS = [0, 3_000, 15_000];
 const HEALTHY_MS = 30_000;
@@ -35,14 +32,8 @@ const NO_VIDEO = new Set(["unavailable", "unsupported"]);
  * A screen reached through the relay. Stills come at once over a WebSocket; meanwhile a WebRTC session is
  * agreed over it, and once its video shows, the stills stop. They come back whenever the video does not.
  */
-export class RelayedDisplayConnection implements DisplayLink {
+export class RelayedDisplayConnection extends DisplayLinkState implements DisplayLink {
   readonly control = true;
-  private currentState: DisplayConnectionState = "connecting";
-  private currentDisplay: DisplayInfo | null = null;
-  private currentFocus: DisplayFocus | null = null;
-  private reason: string | null = null;
-  private isPaused = false;
-  private readonly listeners = new Map<keyof DisplayEvents, Set<(value: never) => void>>();
   private readonly abort = new AbortController();
 
   private video: DisplayConnection | null = null;
@@ -71,6 +62,7 @@ export class RelayedDisplayConnection implements DisplayLink {
   private still: { width: number; height: number } | null = null;
 
   private constructor(private readonly socket: WebSocket, private readonly iceServers: RtcIceServer[]) {
+    super();
     socket.binaryType = "arraybuffer";
     socket.onmessage = ({ data }) => (typeof data === "string" ? this.onMessage(data) : this.onStill(data as ArrayBuffer));
     socket.onclose = () => this.socketGone();
@@ -82,34 +74,8 @@ export class RelayedDisplayConnection implements DisplayLink {
     return new RelayedDisplayConnection(new WebSocket(url, [DISPLAY_LIVE_PROTOCOL, `${DISPLAY_LIVE_TOKEN}${ticket.token}`]), ticket.iceServers);
   }
 
-  get state() {
-    return this.currentState;
-  }
-  get display() {
-    return this.currentDisplay;
-  }
-  get focus() {
-    return this.currentFocus;
-  }
-  get paused() {
-    return this.isPaused;
-  }
   get stream(): MediaStream | null {
     return this.video?.state === "connected" ? this.video.stream : null;
-  }
-  get closeReason() {
-    return this.currentState === "closed" ? this.reason : null;
-  }
-
-  on<K extends keyof DisplayEvents>(event: K, listener: (value: DisplayEvents[K]) => void): () => void {
-    const set = this.listeners.get(event) ?? new Set();
-    this.listeners.set(event, set);
-    set.add(listener as (value: never) => void);
-    return () => set.delete(listener as (value: never) => void);
-  }
-
-  private emit<K extends keyof DisplayEvents>(event: K, value: DisplayEvents[K]) {
-    for (const listener of this.listeners.get(event) ?? []) (listener as (value: DisplayEvents[K]) => void)(value);
   }
 
   private get online() {
@@ -165,16 +131,6 @@ export class RelayedDisplayConnection implements DisplayLink {
     }
   }
 
-  private setDisplay(display: DisplayInfo) {
-    this.currentDisplay = display;
-    this.emit("display", display);
-  }
-
-  private setFocus(focus: DisplayFocus | undefined) {
-    this.currentFocus = focus ?? null;
-    this.emit("focus", this.currentFocus);
-  }
-
   /** Stills are decoded off the main thread, one after another, and acknowledged once drawn. */
   private onStill(data: ArrayBuffer) {
     if (data.byteLength <= 4) return;
@@ -201,7 +157,7 @@ export class RelayedDisplayConnection implements DisplayLink {
     const session = crypto.randomUUID();
     try {
       const video = await DisplayConnection.open({
-        iceServers: async () => ({ iceServers: this.iceServers, expiresAt: "" }),
+        iceServers: async () => ({ iceServers: this.iceServers }),
         openSession: (body) => this.offer(session, body.offer),
         closeSession: async () => undefined,
       }, { signal: this.abort.signal });
@@ -218,7 +174,7 @@ export class RelayedDisplayConnection implements DisplayLink {
         } else if (state === "closed") this.videoGone(video);
       });
       video.on("error", (error) => this.emit("error", error));
-      video.on("focus", (focus) => this.setFocus(focus ?? undefined));
+      video.on("focus", (focus) => this.setFocus(focus));
       video.on("display", (display) => this.setDisplay(display));
       if (video.state === "closed") this.videoGone(video);
     } catch (error) {
@@ -277,7 +233,7 @@ export class RelayedDisplayConnection implements DisplayLink {
   private socketGone() {
     // The video has a path of its own and goes on without the relay.
     if (this.currentState === "closed" || this.video?.state === "connected") return this.stopPings();
-    this.close(this.reason ?? "lost");
+    this.close("lost");
   }
 
   private resumeStills() {

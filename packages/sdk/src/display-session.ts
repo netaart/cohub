@@ -55,9 +55,8 @@ export interface DisplayLink {
   setSize?(edge: number): void;
 }
 
-/** How a viewer and the device showing one screen find each other. */
 export type DisplaySignaling = {
-  iceServers(options: { signal?: AbortSignal }): Promise<RtcIceServers>;
+  iceServers(options: { signal?: AbortSignal }): Promise<Pick<RtcIceServers, "iceServers">>;
   openSession(body: { offer: string; control: boolean }, options: { signal?: AbortSignal }): Promise<DisplaySession>;
   closeSession(sessionId: string): Promise<unknown>;
 };
@@ -71,17 +70,64 @@ export type ConnectDisplayOptions = {
 
 const DEFAULT_GATHER_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 20_000;
-const INPUT_BACKLOG_BYTES = 64 * 1024;
+export const INPUT_BACKLOG_BYTES = 64 * 1024;
 const LOST_AFTER_PINGS = 2;
 
-export class DisplayConnection implements DisplayLink {
-  readonly stream = new MediaStream();
-  private currentState: DisplayConnectionState = "connecting";
+/** What every connection to a screen knows about it, and whom it tells. */
+export abstract class DisplayLinkState {
+  protected currentState: DisplayConnectionState = "connecting";
+  protected reason: string | null = null;
+  protected isPaused = false;
   private currentDisplay: DisplayInfo | null = null;
   private currentFocus: DisplayFocus | null = null;
-  private reason: string | null = null;
-  private sessionId: string | null = null;
   private readonly listeners = new Map<keyof DisplayEvents, Set<(value: never) => void>>();
+
+  get state(): DisplayConnectionState {
+    return this.currentState;
+  }
+
+  get display(): DisplayInfo | null {
+    return this.currentDisplay;
+  }
+
+  get focus(): DisplayFocus | null {
+    return this.currentFocus;
+  }
+
+  get paused(): boolean {
+    return this.isPaused;
+  }
+
+  get closeReason(): string | null {
+    return this.currentState === "closed" ? this.reason : null;
+  }
+
+  on<K extends keyof DisplayEvents>(event: K, listener: (value: DisplayEvents[K]) => void): () => void {
+    const set = this.listeners.get(event) ?? new Set();
+    this.listeners.set(event, set);
+    set.add(listener as (value: never) => void);
+    return () => set.delete(listener as (value: never) => void);
+  }
+
+  protected emit<K extends keyof DisplayEvents>(event: K, value: DisplayEvents[K]) {
+    for (const listener of this.listeners.get(event) ?? []) (listener as (value: DisplayEvents[K]) => void)(value);
+  }
+
+  protected setDisplay(display: DisplayInfo) {
+    this.currentDisplay = display;
+    this.emit("display", display);
+  }
+
+  protected setFocus(focus: DisplayFocus | null = null) {
+    if (sameFocus(this.currentFocus, focus)) return;
+    this.currentFocus = focus;
+    this.emit("focus", focus);
+  }
+}
+
+export class DisplayConnection extends DisplayLinkState implements DisplayLink {
+  readonly stream = new MediaStream();
+  private sessionId: string | null = null;
   private readonly controlChannel: RTCDataChannel;
   private readonly inputChannel: RTCDataChannel | null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -91,7 +137,6 @@ export class DisplayConnection implements DisplayLink {
   private unanswered = 0;
   private rtt: number | null = null;
   private counters: DisplayStatsCounters | null = null;
-  private isPaused = false;
   private cursorAt: { x: number; y: number } | null = null;
   private cursorSent = 0;
   private cursorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -101,6 +146,7 @@ export class DisplayConnection implements DisplayLink {
     readonly control: boolean,
     private readonly pc: RTCPeerConnection,
   ) {
+    super();
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.ontrack = (event) => {
       const receiver = event.receiver as RTCRtpReceiver & { jitterBufferTarget?: number | null };
@@ -142,36 +188,6 @@ export class DisplayConnection implements DisplayLink {
     }
   }
 
-  get state(): DisplayConnectionState {
-    return this.currentState;
-  }
-
-  get display(): DisplayInfo | null {
-    return this.currentDisplay;
-  }
-
-  get focus(): DisplayFocus | null {
-    return this.currentFocus;
-  }
-
-  get closeReason(): string | null {
-    return this.currentState === "closed" ? this.reason : null;
-  }
-
-  on<K extends keyof DisplayEvents>(event: K, listener: (value: DisplayEvents[K]) => void): () => void {
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(listener as (value: never) => void);
-    return () => set.delete(listener as (value: never) => void);
-  }
-
-  private emit<K extends keyof DisplayEvents>(event: K, value: DisplayEvents[K]) {
-    for (const listener of this.listeners.get(event) ?? []) (listener as (value: DisplayEvents[K]) => void)(value);
-  }
-
   private setState(state: DisplayConnectionState) {
     if (this.currentState === state || this.currentState === "closed") return;
     this.currentState = state;
@@ -211,10 +227,6 @@ export class DisplayConnection implements DisplayLink {
     this.sendControl({ type: "keyframe" });
   }
 
-  get paused(): boolean {
-    return this.isPaused;
-  }
-
   pause() {
     if (this.isPaused) return;
     this.isPaused = true;
@@ -248,13 +260,6 @@ export class DisplayConnection implements DisplayLink {
     this.emit("state", "closed");
   }
 
-  private setFocus(focus: DisplayFocus | undefined) {
-    const next = focus ?? null;
-    if (sameFocus(this.currentFocus, next)) return;
-    this.currentFocus = next;
-    this.emit("focus", next);
-  }
-
   private startPings() {
     this.ping();
     this.pingTimer = setInterval(() => this.ping(), DISPLAY_PING_INTERVAL_MS);
@@ -284,8 +289,7 @@ export class DisplayConnection implements DisplayLink {
     switch (message.type) {
       case "ready":
       case "display":
-        this.currentDisplay = message.display;
-        this.emit("display", message.display);
+        this.setDisplay(message.display);
         if (message.type === "ready") this.setFocus(message.focus);
         break;
       case "focus":

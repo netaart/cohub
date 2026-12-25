@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 const (
@@ -26,9 +28,6 @@ const (
 	portalSettle           = 150 * time.Millisecond
 	portalKeepAlive        = 1000 // ms between repeats of a picture that does not change
 )
-
-// Both pipelines state pixel-aspect-ratio at the source: KWin's stream has none, and what GStreamer
-// makes up for it overflows videoscale.
 
 // portalScreen reads the shared monitor from PipeWire with GStreamer, which
 // GNOME and KDE use themselves: the pictures reach the encoder without
@@ -53,7 +52,7 @@ func newPortalScreen(session *portalSession) *portalScreen {
 func (s *portalScreen) Info() (Info, error) {
 	select {
 	case <-s.session.ended:
-		return Info{}, errorf(CodeUnavailable, "sharing was stopped on this computer")
+		return Info{}, errStopped
 	default:
 	}
 	width, height := s.stills.size()
@@ -145,7 +144,7 @@ func (s *portalScreen) press(keysym uint32, down bool) error {
 func (s *portalScreen) Text(text string) error {
 	for i, line := range strings.Split(text, "\n") {
 		if i > 0 {
-			if err := s.tap(namedKeys["Enter"].x11); err != nil {
+			if err := s.tap(textKeysym('\n')); err != nil {
 				return err
 			}
 		}
@@ -157,24 +156,21 @@ func (s *portalScreen) Text(text string) error {
 }
 
 func (s *portalScreen) line(text string) error {
-	s.session.mu.Lock()
-	clipboard := s.session.clipboard
-	s.session.mu.Unlock()
 	if strings.ContainsFunc(text, func(r rune) bool { return r > '~' }) {
-		if clipboard == nil {
+		if !s.session.pastes {
 			return errorf(CodeUnsupported, "this text needs the desktop's clipboard, which was not shared")
 		}
-		return clipboard.paste(text, func() error {
+		return s.session.clipboard.paste(text, func() error {
 			control := namedKeys["Control"].x11
 			err := s.press(control, true)
 			if err == nil {
-				err = s.tap(runeKeysym('v'))
+				err = s.tap(textKeysym('v'))
 			}
 			return cmp.Or(s.press(control, false), err)
 		})
 	}
 	for _, r := range text {
-		if err := s.tap(runeKeysym(r)); err != nil {
+		if err := s.tap(textKeysym(r)); err != nil {
 			return err
 		}
 	}
@@ -190,17 +186,20 @@ func (s *portalScreen) tap(keysym uint32) error {
 
 const gstLaunch = "gst-launch-1.0"
 
-var gstElements sync.Map
-
-// gstHas tells whether GStreamer has an element; it asks for each once.
-func gstHas(element string) bool {
-	if has, ok := gstElements.Load(element); ok {
-		return has.(bool)
+var gstElements = sync.OnceValue(func() map[string]bool {
+	names := []string{"pipewiresrc", "videoconvert", "y4menc", "flvmux", "h264parse", "x264enc", "openh264enc"}
+	has := make([]bool, len(names))
+	var asked sync.WaitGroup
+	for i, name := range names {
+		asked.Go(func() { has[i] = exec.Command("gst-inspect-1.0", "--exists", name).Run() == nil })
 	}
-	has := exec.Command("gst-inspect-1.0", "--exists", element).Run() == nil
-	gstElements.Store(element, has)
-	return has
-}
+	asked.Wait()
+	elements := map[string]bool{}
+	for i, name := range names {
+		elements[name] = has[i]
+	}
+	return elements
+})
 
 func gstreamerReady() error {
 	if _, err := exec.LookPath(gstLaunch); err != nil {
@@ -211,49 +210,54 @@ func gstreamerReady() error {
 		{"videoconvert", "GStreamer's base plugins"},
 		{"y4menc", "GStreamer's good plugins"},
 	} {
-		if !gstHas(need[0]) {
+		if !gstElements()[need[0]] {
 			return fmt.Errorf("sharing this desktop needs GStreamer's %s; install %s", need[0], need[1])
 		}
 	}
 	return nil
 }
 
-// pipeline runs a GStreamer pipeline that reads the shared screen from its
-// file descriptor 3, and writes its results to 1 and those after 3.
-func (s *portalSession) pipeline(ctx context.Context, description string, outputs ...*os.File) (*exec.Cmd, func(), error) {
-	remote, err := s.remote()
+// pipeline runs the rest of a GStreamer pipeline on the shared screen, which
+// it reads from its file descriptor 3; it writes to 1 and to outputs from 4 on.
+func (s *portalSession) pipeline(ctx context.Context, fps int, rest string, outputs ...*os.File) (*exec.Cmd, func(), error) {
+	remote, err := s.openFile(portalStreamTimeout, portalScreenCast+".OpenPipeWireRemote", map[string]dbus.Variant{})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errorf(CodeUnavailable, "open the shared screen: %v", err)
 	}
-	cmd := exec.CommandContext(ctx, gstLaunch, append([]string{"-q"}, strings.Fields(fmt.Sprintf(description, s.node))...)...)
+	// KWin's stream has no pixel-aspect-ratio, and what GStreamer makes up for it overflows videoscale.
+	launch := fmt.Sprintf("pipewiresrc fd=3 path=%d always-copy=true do-timestamp=true keepalive-time=%d ! "+
+		"video/x-raw,max-framerate=%d/1,pixel-aspect-ratio=1/1 ! %s", s.node, portalKeepAlive, fps, rest)
+	cmd := exec.CommandContext(ctx, gstLaunch, append([]string{"-q"}, strings.Fields(launch)...)...)
 	cmd.ExtraFiles = append([]*os.File{remote}, outputs...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	return cmd, func() { _ = remote.Close() }, nil
 }
 
-// freshest drops what the rest of the pipeline is too slow for.
-const freshest = "queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0"
+const (
+	// freshest drops what the rest of the pipeline is too slow for.
+	freshest     = "queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0"
+	stillsBranch = freshest + " ! videoconvert ! video/x-raw,format=Y444,colorimetry=1:4:0:0 ! y4menc"
+)
 
-// nativeEncoders has GStreamer encode the screen.
 func (s *portalScreen) nativeEncoders() []*videoEncoder {
-	if !gstHas("flvmux") {
+	has := gstElements()
+	if !has["flvmux"] {
 		return nil
 	}
-	const avc = "h264parse ! video/x-h264,stream-format=avc,alignment=au"
 	var encoders []*videoEncoder
-	add := func(name string, elements func(fps, bitrate, width, height int) []string) {
+	add := func(name string, encode func(fps, bitrate int) string) {
 		encoders = append(encoders, &videoEncoder{name: name, again: true, command: func(ctx context.Context, fps, bitrate, maxSize int) (*encoderRun, error) {
 			width, height := s.stills.size()
-			width, height = fitEven(width, height, maxSize)
+			width, height = fitSize(width, height, maxSize)
 			stills, takeBack, err := s.stills.lend()
 			if err != nil {
 				return nil, err
 			}
-			cmd, done, err := s.session.pipeline(ctx, fmt.Sprintf(
-				"pipewiresrc fd=3 path=%%d always-copy=true do-timestamp=true keepalive-time=%d ! video/x-raw,max-framerate=%d/1,pixel-aspect-ratio=1/1 ! tee name=screen "+
-					"screen. ! %s ! %s ! flvmux streamable=true ! fdsink fd=1 sync=false "+
-					"screen. ! %s ! %s ! fdsink fd=4 sync=false async=false",
-				portalKeepAlive, fps, freshest, strings.Join(elements(fps, bitrate, width, height), " ! "), freshest, stillsBranch), stills)
+			cmd, done, err := s.session.pipeline(ctx, fps, fmt.Sprintf(
+				"tee name=screen "+
+					"screen. ! %s ! videoconvert ! videoscale ! video/x-raw,format=I420,width=%d,height=%d,pixel-aspect-ratio=1/1 ! %s ! flvmux streamable=true ! fdsink fd=1 sync=false "+
+					"screen. ! %s ! fdsink fd=4 sync=false async=false",
+				freshest, width&^1, height&^1, encode(fps, bitrate), stillsBranch), stills)
 			if err != nil {
 				takeBack()
 				return nil, err
@@ -261,30 +265,19 @@ func (s *portalScreen) nativeEncoders() []*videoEncoder {
 			return &encoderRun{Cmd: cmd, close: func() { done(); takeBack() }}, nil
 		}})
 	}
-	software := func(width, height int) []string {
-		return []string{"videoconvert", "videoscale", fmt.Sprintf("video/x-raw,format=I420,width=%d,height=%d,pixel-aspect-ratio=1/1", width, height)}
-	}
-	if gstHas("x264enc") {
-		add("x264enc", func(fps, bitrate, width, height int) []string {
-			return append(software(width, height),
-				fmt.Sprintf("x264enc tune=zerolatency speed-preset=ultrafast bframes=0 bitrate=%d key-int-max=%d", bitrate/1000, fps*keyframeSeconds),
-				"video/x-h264,stream-format=avc,alignment=au,profile=baseline")
+	if has["x264enc"] {
+		add("x264enc", func(fps, bitrate int) string {
+			return fmt.Sprintf("x264enc tune=zerolatency speed-preset=ultrafast bframes=0 bitrate=%d key-int-max=%d ! "+
+				"video/x-h264,stream-format=avc,alignment=au,profile=baseline", bitrate/1000, fps*keyframeSeconds)
 		})
 	}
-	if gstHas("openh264enc") && gstHas("h264parse") {
-		add("openh264enc", func(fps, bitrate, width, height int) []string {
-			return append(software(width, height),
-				fmt.Sprintf("openh264enc usage-type=screen complexity=low rate-control=bitrate bitrate=%d gop-size=%d", bitrate, fps*keyframeSeconds), avc)
+	if has["openh264enc"] && has["h264parse"] {
+		add("openh264enc", func(fps, bitrate int) string {
+			return fmt.Sprintf("openh264enc usage-type=screen complexity=low rate-control=bitrate bitrate=%d gop-size=%d ! "+
+				"h264parse ! video/x-h264,stream-format=avc,alignment=au", bitrate, fps*keyframeSeconds)
 		})
 	}
 	return encoders
-}
-
-func fitEven(width, height, longest int) (int, int) {
-	if edge := max(width, height); edge > longest {
-		width, height = width*longest/edge, height*longest/edge
-	}
-	return max(2, width&^1), max(2, height&^1)
 }
 
 // portalStills keeps the newest picture while someone takes stills. PipeWire
@@ -297,6 +290,7 @@ type portalStills struct {
 	changed chan struct{} // closed at the next change of what follows
 	picture image.YCbCr
 	fresh   bool // the picture is what the screen shows now
+	lent    bool // the picture's bytes are someone else's too
 	wanted  time.Time
 	source  *stillsSource
 	video   bool // reads the screen
@@ -355,8 +349,9 @@ func (p *portalStills) take(ctx context.Context) (image.Image, error) {
 			}
 		}
 		if p.fresh {
-			width, height := p.picture.Rect.Dx(), p.picture.Rect.Dy()
-			return ycbcr444(bytes.Clone(p.picture.Y[:cap(p.picture.Y)]), width, height), nil
+			p.lent = true
+			picture := p.picture
+			return &picture, nil
 		}
 		changed := p.changed
 		p.mu.Unlock()
@@ -376,11 +371,9 @@ func (p *portalStills) take(ctx context.Context) (image.Image, error) {
 	}
 }
 
-const stillsBranch = "videoconvert ! video/x-raw,format=Y444,colorimetry=1:4:0:0 ! y4menc"
-
 func (p *portalStills) startLocked() error {
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd, done, err := p.session.pipeline(ctx, fmt.Sprintf("pipewiresrc fd=3 path=%%d always-copy=true do-timestamp=true keepalive-time=%d ! video/x-raw,max-framerate=30/1,pixel-aspect-ratio=1/1 ! %s ! %s ! fdsink fd=1 sync=false", portalKeepAlive, freshest, stillsBranch))
+	cmd, done, err := p.session.pipeline(ctx, 30, stillsBranch+" ! fdsink fd=1 sync=false")
 	if err != nil {
 		cancel()
 		return err
@@ -468,8 +461,10 @@ func (p *portalStills) follow(source *stillsSource, finish func(error) error) {
 			return
 		}
 		p.mu.Lock()
-		spare = p.picture.Y
-		p.picture = *picture
+		if spare = p.picture.Y; p.lent {
+			spare = nil
+		}
+		p.picture, p.lent = *picture, false
 		source.count++
 		p.fresh = !settling && p.source == source
 		if settling {

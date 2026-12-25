@@ -32,9 +32,6 @@ type SocketParams struct {
 	Display string
 	UserID  string
 	Control bool
-	// Opened runs once a WebRTC session the viewer asked for is open; the
-	// session outlives the socket.
-	Opened func()
 }
 
 type socketMessage struct {
@@ -47,13 +44,15 @@ type socketMessage struct {
 }
 
 // socketViewer watches over a Socket: stills until WebRTC carries the picture,
-// and again whenever it does not. The WebRTC session is agreed over it too.
+// and again whenever it does not. The WebRTC session is agreed over it too,
+// and outlives it.
 type socketViewer struct {
 	manager *Manager
 	socket  Socket
 	params  SocketParams
 	ctx     context.Context
 	input   *inputLane
+	tasks   sync.WaitGroup
 	writeMu sync.Mutex
 	events  chan controlMessage // from the desktop, whose read loop must not wait for the socket
 	wake    chan struct{}       // the still loop has something to look at again
@@ -69,45 +68,30 @@ type socketViewer struct {
 
 // ServeSocket shows a display to one viewer until ctx or the socket ends.
 func (m *Manager) ServeSocket(ctx context.Context, socket Socket, params SocketParams) error {
+	ctx, cancel := context.WithCancel(ctx)
+	v := &socketViewer{manager: m, socket: socket, params: params, ctx: ctx, wake: make(chan struct{}, 1), events: make(chan controlMessage, 64), flow: newStillFlow()}
 	m.mu.Lock()
-	if m.sockets >= MaxSessions {
+	if len(m.sockets) >= MaxSessions {
 		m.mu.Unlock()
+		cancel()
 		return ErrBusy
 	}
-	m.sockets++
+	m.sockets[v] = cancel
 	m.mu.Unlock()
 	defer func() {
+		cancel()
+		v.tasks.Wait()
 		m.mu.Lock()
-		m.sockets--
+		delete(m.sockets, v)
 		m.mu.Unlock()
 	}()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	v := &socketViewer{manager: m, socket: socket, params: params, ctx: ctx, wake: make(chan struct{}, 1), events: make(chan controlMessage, 64), flow: newStillFlow()}
-	info, _ := m.hub.Display(params.Display)
-	ready := controlMessage{Type: "ready", Display: &info, Control: &params.Control}
-	var ended sync.WaitGroup
-	defer ended.Wait()
-	defer cancel()
 	if params.Control {
-		ready.Focus = m.hub.Focus(params.Display)
 		v.input = newInputLane(m.hub, params.Display, v.send)
-		ended.Go(func() { v.input.run(ctx) })
-		defer m.hub.OnFocus(func(id string, focus *display.Focus) {
-			if id == params.Display {
-				v.tell(controlMessage{Type: "focus", Focus: focus})
-			}
-		})()
+		v.tasks.Go(func() { v.input.run(ctx) })
 	}
-	v.send(ready)
-	defer m.hub.OnChange(func(displays []display.Info) {
-		for _, info := range displays {
-			if info.ID == params.Display {
-				v.tell(controlMessage{Type: "display", Display: &info})
-			}
-		}
-	})()
-	ended.Go(func() {
+	defer m.follow(params.Display, params.Control, v.tell)()
+	v.send(m.greeting(params.Display, params.Control))
+	v.tasks.Go(func() {
 		for {
 			select {
 			case <-ctx.Done():
@@ -117,7 +101,7 @@ func (m *Manager) ServeSocket(ctx context.Context, socket Socket, params SocketP
 			}
 		}
 	})
-	ended.Go(v.stills)
+	v.tasks.Go(v.stills)
 	return v.read()
 }
 
@@ -171,7 +155,7 @@ func (v *socketViewer) read() error {
 			v.mu.Unlock()
 			v.poke()
 		case "offer":
-			go v.open(message)
+			v.tasks.Go(func() { v.open(message) })
 		}
 	}
 }
@@ -220,9 +204,6 @@ func (v *socketViewer) open(offer socketMessage) {
 		v.send(controlMessage{Type: "answer", Session: offer.Session, Code: display.ErrorCode(err), Message: err.Error()})
 		return
 	}
-	if v.params.Opened != nil {
-		v.params.Opened()
-	}
 	v.send(controlMessage{Type: "answer", Session: offer.Session, SDP: result.Answer})
 }
 
@@ -233,7 +214,7 @@ func (v *socketViewer) next() (stillSize, bool) {
 		ready, wait := v.flow.ready(time.Now())
 		size, paused := stillSizes[v.flow.size], v.paused
 		if v.edge > 0 {
-			size.edge = min(size.edge, max(v.edge, stillSizes[len(stillSizes)-1].edge))
+			size.edge = min(size.edge, max(v.edge, stillSizes[smallestStill].edge))
 		}
 		v.mu.Unlock()
 		if ready && !paused {
@@ -282,10 +263,9 @@ func (v *socketViewer) stills() {
 			interval = stillRetryInterval
 		} else if sum := maphash.String(seed, shot.Data); sum == shown {
 			interval = min(interval*2, idleStillInterval)
-		} else if image, err := base64.StdEncoding.DecodeString(shot.Data); err == nil {
+		} else if frame, err := base64.StdEncoding.AppendDecode(binary.BigEndian.AppendUint32(nil, id+1), []byte(shot.Data)); err == nil {
 			shown, interval = sum, stillInterval
 			id++
-			frame := append(binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(image)), id), image...)
 			v.mu.Lock()
 			v.flow.sent(id, len(frame), time.Now())
 			v.mu.Unlock()

@@ -15,21 +15,34 @@ import (
 	"github.com/coder/websocket"
 )
 
-func TestMachineDisplay(t *testing.T) {
+type displayFixture struct {
+	machineRouter
+	t             *testing.T
+	config, grant string
+}
+
+func newDisplayFixture(t *testing.T) *displayFixture {
 	config := filepath.Join(t.TempDir(), "machine.json")
-	write := func(path, data string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+	f := &displayFixture{t: t, config: config, grant: config + ".display.json"}
+	f.display = &machineDisplay{configPath: config, machineID: "mine", logger: slog.Default(), spec: "test"}
+	f.write(config, `{"apiUrl":"https://example.test","credential":"chm_test","machineId":"mine"}`)
+	return f
+}
+
+func (f *displayFixture) write(path, data string) {
+	f.t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		f.t.Fatal(err)
 	}
-	write(config, `{"apiUrl":"https://example.test","credential":"chm_test","machineId":"mine"}`)
-	grant := config + ".display.json"
-	allow := func(id string, duration time.Duration) {
-		data, _ := json.Marshal(map[string]any{"machineId": id, "until": time.Now().Add(duration).UnixMilli()})
-		write(grant, string(data))
-	}
-	r := machineRouter{display: &machineDisplay{configPath: config, machineID: "mine", logger: slog.Default(), spec: "test"}}
+}
+
+func (f *displayFixture) allow(id string, duration time.Duration) {
+	data, _ := json.Marshal(map[string]any{"machineId": id, "until": time.Now().Add(duration).UnixMilli()})
+	f.write(f.grant, string(data))
+}
+
+func TestMachineDisplay(t *testing.T) {
+	r := newDisplayFixture(t)
 	const snapshot, input = "/display/snapshot", "/display/input"
 	for _, tc := range []struct {
 		space, scope, verb, path string
@@ -63,11 +76,11 @@ func TestMachineDisplay(t *testing.T) {
 	}
 	const click = `{"type":"click","x":0.1,"y":0.25}`
 	request("", 403)
-	allow("other", time.Minute)
+	r.allow("other", time.Minute)
 	request(click, 403)
-	allow("mine", -time.Second)
+	r.allow("mine", -time.Second)
 	request("", 403)
-	allow("mine", time.Minute)
+	r.allow("mine", time.Minute)
 	request(`{"type":"click","x":1.1,"y":0}`, 400)
 	request(`{"type":"text","text":"`+strings.Repeat("a", 4097)+`"}`, 400)
 	request(`{"type":"key","key":"Enter"}`, 400)
@@ -77,20 +90,19 @@ func TestMachineDisplay(t *testing.T) {
 	}
 	request(click, 204)
 	request(`{"type":"text","text":"Hello 世界"}`, 204)
-	if err := os.Remove(grant); err != nil {
+	if err := os.Remove(r.grant); err != nil {
 		t.Fatal(err)
 	}
 	request(click, 403)
 	request("", 403)
-	allow("mine", time.Minute)
-	write(config, "{")
+	r.allow("mine", time.Minute)
+	r.write(r.config, "{")
 	request(click, 403)
 }
 
 type liveSocket struct {
 	ctx      context.Context
 	accepted string
-	in       chan string
 	out      chan map[string]any
 }
 
@@ -98,12 +110,8 @@ func (s *liveSocket) Context() context.Context                 { return s.ctx }
 func (s *liveSocket) Accept(protocol string) error             { s.accepted = protocol; return nil }
 func (s *liveSocket) Close(websocket.StatusCode, string) error { return nil }
 func (s *liveSocket) ReadMessage(ctx context.Context) (websocket.MessageType, []byte, error) {
-	select {
-	case text := <-s.in:
-		return websocket.MessageText, []byte(text), nil
-	case <-ctx.Done():
-		return 0, nil, ctx.Err()
-	}
+	<-ctx.Done()
+	return 0, nil, ctx.Err()
 }
 func (s *liveSocket) WriteMessage(_ context.Context, kind websocket.MessageType, data []byte) error {
 	message := map[string]any{"type": "still"}
@@ -118,18 +126,7 @@ func (s *liveSocket) WriteMessage(_ context.Context, kind websocket.MessageType,
 }
 
 func TestMachineLiveDisplay(t *testing.T) {
-	config := filepath.Join(t.TempDir(), "machine.json")
-	grant := config + ".display.json"
-	allow := func() {
-		data, _ := json.Marshal(map[string]any{"machineId": "mine", "until": time.Now().Add(time.Minute).UnixMilli()})
-		if err := os.WriteFile(grant, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(config, []byte(`{"apiUrl":"https://example.test","credential":"chm_test","machineId":"mine"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	r := machineRouter{display: &machineDisplay{configPath: config, machineID: "mine", logger: slog.Default(), spec: "test"}}
+	r := newDisplayFixture(t)
 	if serve, _ := r.Socket([]string{"display:input"}, "/display/live", nil); serve != nil {
 		t.Fatal("served a viewer who may not see the screen")
 	}
@@ -138,7 +135,7 @@ func TestMachineLiveDisplay(t *testing.T) {
 		if serve == nil {
 			t.Fatal(message)
 		}
-		socket := &liveSocket{ctx: t.Context(), in: make(chan string, 4), out: make(chan map[string]any, 256)}
+		socket := &liveSocket{ctx: t.Context(), out: make(chan map[string]any, 256)}
 		ended := make(chan error, 1)
 		go func() { ended <- serve(t.Context(), socket) }()
 		return socket, ended
@@ -163,7 +160,7 @@ func TestMachineLiveDisplay(t *testing.T) {
 		t.Fatalf("without consent: %v", closed)
 	}
 
-	allow()
+	r.allow("mine", time.Minute)
 	viewer, viewerEnded := watch("display:read")
 	if ready := expect(viewer, "ready"); ready["control"] != false {
 		t.Fatalf("a viewer got control: %v", ready)
@@ -174,7 +171,7 @@ func TestMachineLiveDisplay(t *testing.T) {
 		t.Fatalf("the owner got no control: %v", ready)
 	}
 
-	if err := os.Remove(grant); err != nil {
+	if err := os.Remove(r.grant); err != nil {
 		t.Fatal(err)
 	}
 	for socket, ended := range map[*liveSocket]chan error{viewer: viewerEnded, owner: ownerEnded} {

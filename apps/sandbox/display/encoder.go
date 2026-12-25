@@ -23,7 +23,6 @@ type videoEncoder struct {
 	again   bool // a run that ended after a while starts anew, as when the screen changes size
 }
 
-// encoderRun is one run of an encoder's command.
 type encoderRun struct {
 	*exec.Cmd
 	feed  func(ctx context.Context, to io.Writer) error // writes the pictures it encodes to its stdin, when it cannot read the screen itself
@@ -132,10 +131,10 @@ func (s *encoderStream) start(ctx context.Context, ended func(error)) {
 	go func() {
 		var err error
 		for ctx.Err() == nil && len(s.encoders) > 0 {
-			encoder := s.encoders[0]
+			encoder, began := s.encoders[0], time.Now()
 			s.mu.Lock()
 			runCtx, cancel := context.WithCancel(ctx)
-			s.cancel, s.runBitrate, s.runFPS, s.runAgain, s.startedAt = cancel, s.bitrate, s.fps, encoder.again, time.Now()
+			s.cancel, s.runBitrate, s.runFPS, s.runAgain, s.startedAt = cancel, s.bitrate, s.fps, encoder.again, began
 			bitrate, fps := s.bitrate, s.fps
 			s.mu.Unlock()
 			var frames int
@@ -145,7 +144,7 @@ func (s *encoderStream) start(ctx context.Context, ended func(error)) {
 			if restarted {
 				continue
 			}
-			if encoder.again && frames > 0 && ctx.Err() == nil && time.Since(s.started()) > restartAgainAfter {
+			if encoder.again && frames > 0 && ctx.Err() == nil && time.Since(began) > restartAgainAfter {
 				s.logger.Info("display encoder starts anew", slog.String("encoder", encoder.name), slog.Any("error", err))
 				continue
 			}
@@ -221,10 +220,7 @@ func (s *encoderStream) run(ctx context.Context, encoder *videoEncoder, fps, bit
 		if sample.Key {
 			s.mu.Lock()
 			s.lastKey = time.Now()
-			if s.keyTimer != nil {
-				s.keyTimer.Stop()
-				s.keyTimer = nil
-			}
+			s.stopKeyTimerLocked()
 			s.mu.Unlock()
 		}
 		if err := s.deliver(sample); err != nil {
@@ -237,12 +233,6 @@ func (s *encoderStream) run(ctx context.Context, encoder *videoEncoder, fps, bit
 		return frames, fmt.Errorf("%s: %v %s", encoder.name, err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	return frames, nil
-}
-
-func (s *encoderStream) started() time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.startedAt
 }
 
 func (s *encoderStream) tellLocked(format string, args ...any) bool {
@@ -331,11 +321,15 @@ func (s *encoderStream) stop() {
 	if s.restart != nil {
 		s.restart.Stop()
 	}
+	s.stopKeyTimerLocked()
+	s.mu.Unlock()
+}
+
+func (s *encoderStream) stopKeyTimerLocked() {
 	if s.keyTimer != nil {
 		s.keyTimer.Stop()
 		s.keyTimer = nil
 	}
-	s.mu.Unlock()
 }
 
 type limitedBuffer struct {

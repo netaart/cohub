@@ -51,14 +51,18 @@ type portalSession struct {
 	node      uint32
 	size      [2]float64 // of the shared monitor, in the units input takes
 	devices   uint32
-	clipboard *portalClipboard // nil when the desktop has none to share
-	ended     chan struct{}    // closed once the desktop, or its user, stops the share
+	clipboard *portalClipboard
+	pastes    bool          // the desktop lets the clipboard be used
+	ended     chan struct{} // closed once the desktop, or its user, stops the share
 
 	mu      sync.Mutex
 	waiting map[dbus.ObjectPath]chan *dbus.Signal
 }
 
-func portalAvailable(ctx context.Context) error {
+// portalReady tells what a desktop lacks to share its screen this way.
+func portalReady() error {
+	ctx, cancel := context.WithTimeout(context.Background(), portalReplyTimeout)
+	defer cancel()
 	bus, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("connect to the desktop session's bus: %w", err)
@@ -69,13 +73,14 @@ func portalAvailable(ctx context.Context) error {
 			return fmt.Errorf("this desktop does not offer %s; it needs xdg-desktop-portal with its GNOME or KDE backend", kind)
 		}
 	}
-	return nil
+	return gstreamerReady()
 }
 
 // A question on the computer's screen that got no yes.
 var (
 	errDeclined   = errorf(CodeUnavailable, "sharing this screen was declined on the computer")
 	errUnanswered = errorf(CodeUnavailable, "nobody allowed sharing on this computer")
+	errStopped    = errorf(CodeUnavailable, "sharing was stopped on this computer")
 )
 
 func openPortal(ctx context.Context, consent Consent) (*portalSession, error) {
@@ -84,6 +89,7 @@ func openPortal(ctx context.Context, consent Consent) (*portalSession, error) {
 		return nil, fmt.Errorf("connect to the desktop session's bus: %w", err)
 	}
 	s := &portalSession{bus: bus, ended: make(chan struct{}), waiting: map[dbus.ObjectPath]chan *dbus.Signal{}}
+	s.clipboard = &portalClipboard{session: s}
 	if err := s.start(ctx, consent); err != nil {
 		s.close()
 		return nil, err
@@ -133,14 +139,10 @@ func (s *portalSession) start(ctx context.Context, consent Consent) error {
 	if _, err := s.request(reply, portalScreenCast+".SelectSources", session, sources); err != nil {
 		return err
 	}
-	clipboard := &portalClipboard{session: s}
 	if s.version(portalClipboardName) > 0 && s.call(portalClipboardName+".RequestClipboard", s.path, map[string]dbus.Variant{}) == nil {
 		if err := s.bus.AddMatchSignal(dbus.WithMatchInterface(portalClipboardName)); err != nil {
 			return err
 		}
-		s.mu.Lock()
-		s.clipboard = clipboard
-		s.mu.Unlock()
 	}
 	patience := portalAskTimeout
 	if !consent.Ask {
@@ -164,11 +166,7 @@ func (s *portalSession) start(ctx context.Context, consent Consent) error {
 		return fmt.Errorf("remember the desktop's permission: %w", err)
 	}
 	s.devices, _ = started["devices"].Value().(uint32)
-	if shared, _ := started["clipboard_enabled"].Value().(bool); !shared {
-		s.mu.Lock()
-		s.clipboard = nil
-		s.mu.Unlock()
-	}
+	s.pastes, _ = started["clipboard_enabled"].Value().(bool)
 	if s.devices&portalKeyboard != 0 {
 		// The desktop loses the first keys of a keyboard it only just made.
 		for _, state := range []uint32{1, 0} {
@@ -198,14 +196,13 @@ func (s *portalSession) follow(signals <-chan *dbus.Signal) {
 	for signal := range signals {
 		s.mu.Lock()
 		waiting := s.waiting[signal.Path]
-		clipboard := s.clipboard
 		stopped := signal.Name == portalSessions+".Closed" && signal.Path == s.path
 		s.mu.Unlock()
 		if stopped {
 			return
 		}
-		if clipboard != nil && strings.HasPrefix(signal.Name, portalClipboardName+".") {
-			clipboard.signal(signal)
+		if strings.HasPrefix(signal.Name, portalClipboardName+".") {
+			s.clipboard.signal(signal)
 		}
 		if waiting != nil && signal.Name == portalRequest+".Response" {
 			select {
@@ -260,12 +257,28 @@ func (s *portalSession) request(ctx context.Context, method string, args []any, 
 	}
 }
 
-func (s *portalSession) property(name string) any {
-	ctx, cancel := context.WithTimeout(context.Background(), portalReplyTimeout)
+func (s *portalSession) ask(timeout time.Duration, method string, args ...any) *dbus.Call {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	return s.bus.Object(portalName, portalPath).CallWithContext(ctx, method, 0, args...)
+}
+
+func (s *portalSession) call(method string, args ...any) error {
+	return s.ask(portalReplyTimeout, method, args...).Err
+}
+
+func (s *portalSession) openFile(timeout time.Duration, method string, args ...any) (*os.File, error) {
+	var fd dbus.UnixFD
+	if err := s.ask(timeout, method, append([]any{s.path}, args...)...).Store(&fd); err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), strings.TrimPrefix(method, "org.freedesktop.portal.")), nil
+}
+
+func (s *portalSession) property(name string) any {
 	dot := strings.LastIndex(name, ".")
 	var value dbus.Variant
-	if s.bus.Object(portalName, portalPath).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, name[:dot], name[dot+1:]).Store(&value) != nil {
+	if s.ask(portalReplyTimeout, "org.freedesktop.DBus.Properties.Get", name[:dot], name[dot+1:]).Store(&value) != nil {
 		return nil
 	}
 	return value.Value()
@@ -276,19 +289,10 @@ func (s *portalSession) version(kind string) uint32 {
 	return version
 }
 
-// remote opens a connection to PipeWire that sees the shared screen alone.
-func (s *portalSession) remote() (*os.File, error) {
-	file, err := s.openFile(portalStreamTimeout, portalScreenCast+".OpenPipeWireRemote", map[string]dbus.Variant{})
-	if err != nil {
-		return nil, errorf(CodeUnavailable, "open the shared screen: %v", err)
-	}
-	return file, nil
-}
-
 func (s *portalSession) notify(method string, args ...any) error {
 	select {
 	case <-s.ended:
-		return errorf(CodeUnavailable, "sharing was stopped on this computer")
+		return errStopped
 	default:
 	}
 	if err := s.call(portalRemote+"."+method, append([]any{s.path, map[string]dbus.Variant{}}, args...)...); err != nil {
@@ -299,11 +303,9 @@ func (s *portalSession) notify(method string, args ...any) error {
 
 func (s *portalSession) close() {
 	s.mu.Lock()
-	path, clipboard := s.path, s.clipboard
+	path := s.path
 	s.mu.Unlock()
-	if clipboard != nil {
-		clipboard.close()
-	}
+	s.clipboard.close()
 	if path != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -334,26 +336,19 @@ func writePortalToken(path, token string) error {
 	if err != nil {
 		return err
 	}
+	defer os.Remove(file.Name())
 	_, err = file.WriteString(token)
-	if err = cmp.Or(err, file.Close()); err == nil {
-		err = os.Rename(file.Name(), path)
+	if err := cmp.Or(err, file.Close()); err != nil {
+		return err
 	}
-	if err != nil {
-		_ = os.Remove(file.Name())
-	}
-	return err
+	return os.Rename(file.Name(), path)
 }
 
 // portalDialer shares the screen through the desktop's portal. Without a
 // remembered permission it asks, if consent lets it, once: neither a refusal
 // nor a share stopped at the computer is asked about again.
 func portalDialer(consent Consent, logger *slog.Logger) (Dialer, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), portalReplyTimeout)
-	defer cancel()
-	if err := portalAvailable(ctx); err != nil {
-		return nil, err
-	}
-	if err := gstreamerReady(); err != nil {
+	if err := portalReady(); err != nil {
 		return nil, err
 	}
 	if !consent.Ask && readPortalToken(consent.Path) == "" {
@@ -380,7 +375,7 @@ func portalDialer(consent Consent, logger *slog.Logger) (Dialer, error) {
 			select {
 			case <-screen.session.ended:
 				mu.Lock()
-				over = errorf(CodeUnavailable, "sharing was stopped on this computer")
+				over = errStopped
 				mu.Unlock()
 			case <-screen.closed:
 			}
@@ -411,7 +406,9 @@ func openPortalScreen(consent Consent, logger *slog.Logger) (*portalScreen, erro
 	return screen, nil
 }
 
-func allowOnDesktop(ctx context.Context, consent Consent, logger *slog.Logger, asking func()) (Permission, error) {
+// Allow asks for the permission that a Dialer without Ask needs, on a desktop
+// that has such a question; asking runs once it is on the screen.
+func Allow(consent Consent, asking func()) (Permission, error) {
 	granted := Permission{Remembered: true, Input: true, Clipboard: true}
 	if os.Getenv("WAYLAND_DISPLAY") == "" {
 		return granted, nil
@@ -423,7 +420,7 @@ func allowOnDesktop(ctx context.Context, consent Consent, logger *slog.Logger, a
 	if !errors.Is(err, errNoWlroots) {
 		return Permission{}, err
 	}
-	if _, err := portalDialer(consent, logger); err != nil {
+	if err := portalReady(); err != nil {
 		return Permission{}, err
 	}
 	// Asked again, the desktop also takes back or widens what it allowed before.
@@ -437,5 +434,5 @@ func allowOnDesktop(ctx context.Context, consent Consent, logger *slog.Logger, a
 	}
 	defer portal.Close()
 	info, err := portal.Info()
-	return Permission{Remembered: readPortalToken(consent.Path) != "", Input: info.Input, Clipboard: portal.session.clipboard != nil}, err
+	return Permission{Remembered: readPortalToken(consent.Path) != "", Input: info.Input, Clipboard: portal.session.pastes}, err
 }

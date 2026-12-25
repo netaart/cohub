@@ -2,7 +2,6 @@ package rtc
 
 import "time"
 
-// stillSize is how large and how sharp a still is.
 type stillSize struct{ edge, quality int }
 
 // stillSizes go from the sharpest to the one for the slowest link.
@@ -35,7 +34,6 @@ type sentStill struct {
 // size follows how long they take.
 type stillFlow struct {
 	inFlight  map[uint32]sentStill
-	bytes     int
 	size      int
 	delivery  time.Duration // smoothed
 	recent    []time.Duration
@@ -49,7 +47,6 @@ func newStillFlow() *stillFlow {
 
 func (f *stillFlow) sent(id uint32, bytes int, now time.Time) {
 	f.inFlight[id] = sentStill{at: now, bytes: bytes}
-	f.bytes += bytes
 }
 
 func (f *stillFlow) acknowledged(id uint32, now time.Time) {
@@ -57,13 +54,8 @@ func (f *stillFlow) acknowledged(id uint32, now time.Time) {
 	if !ok {
 		return
 	}
-	f.forget(id)
-	f.took(now.Sub(still.at), now)
-}
-
-func (f *stillFlow) forget(id uint32) {
-	f.bytes -= f.inFlight[id].bytes
 	delete(f.inFlight, id)
+	f.took(now.Sub(still.at), now)
 }
 
 // roundTrip is the link's own delay, which says nothing about its width.
@@ -95,7 +87,7 @@ func (f *stillFlow) took(took time.Duration, now time.Time) {
 	switch {
 	case own > slowDelivery:
 		f.fastSince = time.Time{}
-		if f.size < len(stillSizes)-1 && now.Sub(f.changedAt) > stepDownInterval {
+		if f.size < smallestStill && now.Sub(f.changedAt) > stepDownInterval {
 			f.size, f.changedAt = f.size+1, now
 		}
 	case own > fastDelivery:
@@ -109,18 +101,19 @@ func (f *stillFlow) took(took time.Duration, now time.Time) {
 
 // ready tells whether another still may go, or how long until one counts as lost.
 func (f *stillFlow) ready(now time.Time) (bool, time.Duration) {
-	wait := lostAfter
+	wait, bytes := lostAfter, 0
 	for id, still := range f.inFlight {
 		if left := lostAfter - now.Sub(still.at); left > 0 {
 			wait = min(wait, left)
+			bytes += still.bytes
 			continue
 		}
-		f.forget(id)
+		delete(f.inFlight, id)
 		f.took(lostAfter, now)
 	}
 	most := maxInFlight
 	if len(f.recent) == 0 || f.delivery-f.roundTrip() > slowDelivery/2 {
 		most = 1
 	}
-	return len(f.inFlight) < most && f.bytes < maxInFlightBytes, wait
+	return len(f.inFlight) < most && bytes < maxInFlightBytes, wait
 }
