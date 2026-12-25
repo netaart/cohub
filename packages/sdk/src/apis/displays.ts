@@ -211,7 +211,11 @@ export class SpaceDisplaysApi {
   }
 
   connect(displayId: string, options?: ConnectDisplayOptions) {
-    return connectDisplay(this, displayId, options);
+    return connectDisplay({
+      iceServers: (request) => this.iceServers(request),
+      openSession: (body, request) => this.openSession(displayId, body, request),
+      closeSession: (sessionId) => this.closeSession(displayId, sessionId),
+    }, options);
   }
 
   openSession(displayId: string, body: { offer: string; control?: boolean }, options: { signal?: AbortSignal } = {}) {

@@ -146,7 +146,7 @@ func loadNative() error {
 	return nativeErr
 }
 
-func (s *macScreen) nativeEncoder() *videoEncoder {
+func (s *macScreen) nativeEncoders() []*videoEncoder {
 	if nativeFailed.Load() || !cg.preflightCapture() || loadNative() != nil {
 		return nil
 	}
@@ -154,15 +154,15 @@ func (s *macScreen) nativeEncoder() *videoEncoder {
 	if err != nil {
 		return nil
 	}
-	return &videoEncoder{
+	return []*videoEncoder{{
 		name:   "screencapturekit",
 		live:   true,
 		failed: func() { nativeFailed.Store(true) },
-		command: func(ctx context.Context, fps, bitrate, maxSize int) *exec.Cmd {
-			return exec.CommandContext(ctx, executable, EncoderCommand,
-				"-fps", strconv.Itoa(fps), "-bitrate", strconv.Itoa(bitrate), "-max-size", strconv.Itoa(maxSize))
+		command: func(ctx context.Context, fps, bitrate, maxSize int) (*encoderRun, error) {
+			return &encoderRun{Cmd: exec.CommandContext(ctx, executable, EncoderCommand,
+				"-fps", strconv.Itoa(fps), "-bitrate", strconv.Itoa(bitrate), "-max-size", strconv.Itoa(maxSize))}, nil
 		},
-	}
+	}}
 }
 
 func RunEncoder(args []string) int {

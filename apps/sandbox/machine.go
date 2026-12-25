@@ -1021,6 +1021,7 @@ func runMachine(logger *slog.Logger, configPath string) int {
 		return 1
 	}
 	runsCtx, stopRuns := context.WithCancel(ctx)
+	defer m.router.display.shutdown()
 	defer func() {
 		stopRuns()
 		m.router.runs.shutdown()

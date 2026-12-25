@@ -3,7 +3,7 @@ import { bearer, verifyRelayToken } from "./auth.js";
 import { PortAddress, ports, portTunnel } from "./ports.js";
 import { spacePreview } from "./preview.js";
 import { transfer, TRANSFER_PATH } from "./transfer.js";
-import { display, DISPLAY_PATH } from "./display.js";
+import { display, DISPLAY_LIVE_PATH, DISPLAY_PATH, liveDisplay } from "./display.js";
 import { MachineTunnel, TUNNEL_HEADERS } from "./tunnel.js";
 
 export { MachineTunnel, PortAddress };
@@ -248,6 +248,8 @@ export default {
     if (foldersMatch) return folders(request, env, url, foldersMatch[1] as string);
     const displayMatch = DISPLAY_PATH.exec(url.pathname);
     if (displayMatch) return display(request, env, displayMatch[1] as string, displayMatch[2] as string);
+    const liveMatch = DISPLAY_LIVE_PATH.exec(url.pathname);
+    if (liveMatch) return liveDisplay(request, env, liveMatch[1] as string);
     const outputMatch = RUN_OUTPUT_PATH.exec(url.pathname);
     if (outputMatch) return runOutput(request, env, url, outputMatch[1] as string, outputMatch[2] as string);
     const controlMatch = CONTROL_PATH.exec(url.pathname);

@@ -5,6 +5,7 @@ package display
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -32,14 +33,23 @@ const (
 )
 
 // waylandFormats holds, by wl_shm code, where the top 8 bits of red, green and
-// blue sit in a pixel.
-var waylandFormats = map[uint32][3]int{
-	0: {16, 8, 0}, 1: {16, 8, 0}, // ARGB8888, XRGB8888
-	0x34324241: {0, 8, 16}, 0x34324258: {0, 8, 16}, // ABGR8888, XBGR8888
-	0x34324152: {24, 16, 8}, 0x34325852: {24, 16, 8}, // RGBA8888, RGBX8888
-	0x34324142: {8, 16, 24}, 0x34325842: {8, 16, 24}, // BGRA8888, BGRX8888
-	0x30335241: {22, 12, 2}, 0x30335258: {22, 12, 2}, // ARGB2101010, XRGB2101010
-	0x30334241: {2, 12, 22}, 0x30334258: {2, 12, 22}, // ABGR2101010, XBGR2101010
+// blue sit in a pixel, and what ffmpeg calls it.
+var waylandFormats = map[uint32]struct {
+	shifts [3]int
+	pixels string
+}{
+	0:          {[3]int{16, 8, 0}, "bgr0"},       // ARGB8888
+	1:          {[3]int{16, 8, 0}, "bgr0"},       // XRGB8888
+	0x34324241: {[3]int{0, 8, 16}, "rgb0"},       // ABGR8888
+	0x34324258: {[3]int{0, 8, 16}, "rgb0"},       // XBGR8888
+	0x34324152: {[3]int{24, 16, 8}, "0bgr"},      // RGBA8888
+	0x34325852: {[3]int{24, 16, 8}, "0bgr"},      // RGBX8888
+	0x34324142: {[3]int{8, 16, 24}, "0rgb"},      // BGRA8888
+	0x34325842: {[3]int{8, 16, 24}, "0rgb"},      // BGRX8888
+	0x30335241: {[3]int{22, 12, 2}, "x2rgb10le"}, // ARGB2101010
+	0x30335258: {[3]int{22, 12, 2}, "x2rgb10le"}, // XRGB2101010
+	0x30334241: {[3]int{2, 12, 22}, "x2bgr10le"}, // ABGR2101010
+	0x30334258: {[3]int{2, 12, 22}, "x2bgr10le"}, // XBGR2101010
 }
 
 // waylandScreen shares one output through the wlroots protocols that niri,
@@ -57,8 +67,7 @@ type waylandScreen struct {
 	positions uint32 // the zxdg_output_manager_v1, which tells where outputs are
 	outputs   []*waylandOutput
 
-	captureMu sync.Mutex
-	buffer    *waylandBuffer // kept between stills
+	stills waylandCapture
 
 	inputMu       sync.Mutex
 	pointer       uint32
@@ -86,12 +95,15 @@ func (o waylandOutput) size() (int, int) {
 	return o.width, o.height
 }
 
+var errNoWlroots = errors.New("this Wayland compositor does not offer wlr-screencopy or virtual input, as niri, Sway and Hyprland do")
+
 func openWayland(display, output, name string) (*waylandScreen, error) {
 	conn, err := dialWayland(display)
 	if err != nil {
 		return nil, err
 	}
 	s := &waylandScreen{name: name, output: output, conn: conn, started: time.Now()}
+	s.stills.screen = s
 	if err := s.bind(); err != nil {
 		conn.Close()
 		return nil, err
@@ -154,7 +166,7 @@ func (s *waylandScreen) bind() error {
 		return err
 	}
 	if !s.captures() && !s.controls() {
-		return fmt.Errorf("this Wayland compositor does not offer wlr-screencopy or virtual input, as niri, Sway and Hyprland do; log in with an X11 session instead")
+		return errNoWlroots
 	}
 	_, err := s.current()
 	return err
@@ -301,11 +313,10 @@ func (s *waylandScreen) newBuffer(format waylandFormat) (*waylandBuffer, error) 
 	return &waylandBuffer{waylandFormat: format, id: id, data: data}, nil
 }
 
-func (s *waylandScreen) dropBuffer() {
-	if s.buffer != nil {
-		_, _ = s.conn.request(s.buffer.id, 0)
-		_ = unix.Munmap(s.buffer.data)
-		s.buffer = nil
+func (s *waylandScreen) dropBuffer(buffer *waylandBuffer) {
+	if buffer != nil {
+		_, _ = s.conn.request(buffer.id, 0)
+		_ = unix.Munmap(buffer.data)
 	}
 }
 
@@ -322,22 +333,70 @@ func memoryFile(name string, size int64) (int, error) {
 }
 
 func (s *waylandScreen) Capture(ctx context.Context) (image.Image, error) {
-	if !s.captures() {
-		return nil, errorf(CodeUnavailable, "this Wayland compositor does not offer wlr-screencopy")
-	}
-	s.captureMu.Lock()
-	defer s.captureMu.Unlock()
-	output, err := s.current()
+	s.stills.mu.Lock()
+	defer s.stills.mu.Unlock()
+	picture, err := s.stills.next(ctx, false)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, waylandTimeout)
-	defer cancel()
+	s.stills.turn = 0 // the picture is copied, so its buffer can take the next
+	return picture.image(), nil
+}
+
+// waylandCapture takes one picture after another, each into the buffer the
+// one before the last left.
+type waylandCapture struct {
+	screen  *waylandScreen
+	pointer bool // is in the pictures
+	mu      sync.Mutex
+	buffers [2]*waylandBuffer
+	turn    int
+}
+
+// waylandPicture stays as it is until the capture has taken two more.
+type waylandPicture struct {
+	*waylandBuffer
+	transform int
+	inverted  bool
+}
+
+func (p waylandPicture) image() *image.RGBA { return p.waylandBuffer.image(p.transform, p.inverted) }
+
+func (c *waylandCapture) close() {
+	for i, buffer := range c.buffers {
+		c.screen.dropBuffer(buffer)
+		c.buffers[i] = nil
+	}
+}
+
+// next takes a picture now, or once the screen no longer looks like the last.
+func (c *waylandCapture) next(ctx context.Context, changed bool) (waylandPicture, error) {
+	s, none := c.screen, waylandPicture{}
+	if !s.captures() {
+		return none, errorf(CodeUnavailable, "this Wayland compositor does not offer wlr-screencopy")
+	}
+	copyRequest := uint16(0)
+	if changed && s.screencopyVersion >= 2 {
+		copyRequest = 2 // copy_with_damage
+	}
+	output, err := s.current()
+	if err != nil {
+		return none, err
+	}
+	if copyRequest == 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, waylandTimeout)
+		defer cancel()
+	}
 
 	type step struct {
 		event  uint16
 		format waylandFormat
 		flags  uint32
+	}
+	overlay := int32(0)
+	if c.pointer {
+		overlay = 1
 	}
 	steps := make(chan step, 16)
 	frame, err := s.conn.request(s.screencopy, 0, wlNew(func(event uint16, args *wlArgs) {
@@ -352,9 +411,9 @@ func (s *waylandScreen) Capture(ctx context.Context) (image.Image, error) {
 		case steps <- next:
 		default:
 		}
-	}), int32(0), output.id)
+	}), overlay, output.id)
 	if err != nil {
-		return nil, errorf(CodeFailed, "%v", err)
+		return none, errorf(CodeFailed, "%v", err)
 	}
 	defer func() { _, _ = s.conn.request(frame, 1) }()
 
@@ -366,11 +425,12 @@ func (s *waylandScreen) Capture(ctx context.Context) (image.Image, error) {
 		select {
 		case next = <-steps:
 		case <-s.conn.done:
-			return nil, errorf(CodeFailed, "%v", s.conn.failure())
+			return none, errorf(CodeFailed, "%v", s.conn.failure())
 		case <-ctx.Done():
 			// The compositor may still write to the buffer.
-			s.dropBuffer()
-			return nil, errorf(CodeTimeout, "the compositor did not capture the screen in time; it may be off")
+			s.dropBuffer(c.buffers[c.turn])
+			c.buffers[c.turn] = nil
+			return none, errorf(CodeTimeout, "the compositor did not capture the screen in time; it may be off")
 		}
 		switch next.event {
 		case frameBuffer:
@@ -382,26 +442,31 @@ func (s *waylandScreen) Capture(ctx context.Context) (image.Image, error) {
 			inverted = next.flags&1 != 0
 		case frameReady:
 			if !copying {
-				return nil, errorf(CodeFailed, "the compositor finished a capture before it began")
+				return none, errorf(CodeFailed, "the compositor finished a capture before it began")
 			}
-			return s.buffer.image(output.transform, inverted), nil
+			picture := waylandPicture{c.buffers[c.turn], output.transform, inverted}
+			c.turn = 1 - c.turn
+			return picture, nil
 		case frameFailed:
-			return nil, errorf(CodeFailed, "the compositor could not capture the screen; it may be off")
+			return none, errorf(CodeFailed, "the compositor could not capture the screen; it may be off")
 		}
 		if last := next.event == frameBufferDone || next.event == frameBuffer && s.screencopyVersion < 3; !last || copying {
 			continue
 		}
 		if format.width == 0 {
-			return nil, errorf(CodeUnsupported, "the compositor offers no pixel format Cohub reads: %s", strings.Join(offered, ", "))
+			return none, errorf(CodeUnsupported, "the compositor offers no pixel format Cohub reads: %s", strings.Join(offered, ", "))
 		}
-		if s.buffer == nil || s.buffer.waylandFormat != format {
-			s.dropBuffer()
-			if s.buffer, err = s.newBuffer(format); err != nil {
-				return nil, err
+		buffer := c.buffers[c.turn]
+		if buffer == nil || buffer.waylandFormat != format {
+			s.dropBuffer(buffer)
+			buffer, err = s.newBuffer(format)
+			c.buffers[c.turn] = buffer
+			if err != nil {
+				return none, err
 			}
 		}
-		if _, err := s.conn.request(frame, 0, s.buffer.id); err != nil {
-			return nil, errorf(CodeFailed, "%v", err)
+		if _, err := s.conn.request(frame, copyRequest, buffer.id); err != nil {
+			return none, errorf(CodeFailed, "%v", err)
 		}
 		copying = true
 	}
@@ -425,9 +490,9 @@ func mounted(transform int, x, y float64) (float64, float64) {
 }
 
 // image copies the buffer upright.
-func (b *waylandBuffer) image(transform int, inverted bool) image.Image {
+func (b *waylandBuffer) image(transform int, inverted bool) *image.RGBA {
 	width, height := int(b.width), int(b.height)
-	shift := waylandFormats[b.code]
+	shift := waylandFormats[b.code].shifts
 	stride, first := int(b.stride), 0
 	if inverted {
 		first, stride = (height-1)*stride, -stride
@@ -616,8 +681,8 @@ func (s *waylandScreen) keys() (*waylandKeyboard, error) {
 
 func (s *waylandScreen) Close() error {
 	s.conn.Close() // first, so a capture under way ends
-	s.captureMu.Lock()
-	defer s.captureMu.Unlock()
-	s.dropBuffer()
+	s.stills.mu.Lock()
+	defer s.stills.mu.Unlock()
+	s.stills.close()
 	return nil
 }

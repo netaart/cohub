@@ -9,9 +9,10 @@ import {
   type DisplayFocus,
   type DisplayInfo,
   type DisplayInputEvent,
+  type DisplaySession,
   type DisplayViewerMessage,
+  type RtcIceServers,
 } from "@cohub/protocol";
-import type { SpaceDisplaysApi } from "./apis/displays.js";
 import { type DisplayConnectionStats, type DisplayStatsCounters, readDisplayStats } from "./display-stats.js";
 import { waitForIceGathering } from "./rtc/index.js";
 
@@ -19,13 +20,45 @@ export type { DisplayConnectionStats } from "./display-stats.js";
 
 export type DisplayConnectionState = "connecting" | "connected" | "closed";
 
-type Events = {
+export type DisplayEvents = {
   state: DisplayConnectionState;
   display: DisplayInfo;
   focus: DisplayFocus | null;
   pointer: DisplayAgentPointer;
   cursors: DisplayCursor[];
   error: { code: string; message: string };
+  /** The video to show from now on, or none: stills carry the picture. */
+  stream: MediaStream | null;
+  /** The next picture while no video shows; draw it at once, it is released right after. */
+  still: ImageBitmap;
+};
+
+/** What a view needs from a connection to a screen, whichever way the picture comes. */
+export interface DisplayLink {
+  readonly state: DisplayConnectionState;
+  readonly display: DisplayInfo | null;
+  readonly focus: DisplayFocus | null;
+  readonly closeReason: string | null;
+  readonly control: boolean;
+  readonly paused: boolean;
+  readonly stream: MediaStream | null;
+  on<K extends keyof DisplayEvents>(event: K, listener: (value: DisplayEvents[K]) => void): () => void;
+  sendInput(events: DisplayInputEvent[]): boolean;
+  sendCursor(point: { x: number; y: number } | null): void;
+  requestKeyframe(): void;
+  pause(): void;
+  resume(): void;
+  stats(): Promise<DisplayConnectionStats>;
+  close(reason?: string): void;
+  /** The video is on screen: nothing else needs to carry the picture. */
+  videoVisible?(): void;
+  setSize?(edge: number): void;
+}
+
+export type DisplaySignaling = {
+  iceServers(options: { signal?: AbortSignal }): Promise<Pick<RtcIceServers, "iceServers">>;
+  openSession(body: { offer: string; control: boolean }, options: { signal?: AbortSignal }): Promise<DisplaySession>;
+  closeSession(sessionId: string): Promise<unknown>;
 };
 
 export type ConnectDisplayOptions = {
@@ -37,17 +70,64 @@ export type ConnectDisplayOptions = {
 
 const DEFAULT_GATHER_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 20_000;
-const INPUT_BACKLOG_BYTES = 64 * 1024;
+export const INPUT_BACKLOG_BYTES = 64 * 1024;
 const LOST_AFTER_PINGS = 2;
 
-export class DisplayConnection {
-  readonly stream = new MediaStream();
-  private currentState: DisplayConnectionState = "connecting";
+/** What every connection to a screen knows about it, and whom it tells. */
+export abstract class DisplayLinkState {
+  protected currentState: DisplayConnectionState = "connecting";
+  protected reason: string | null = null;
+  protected isPaused = false;
   private currentDisplay: DisplayInfo | null = null;
   private currentFocus: DisplayFocus | null = null;
-  private reason: string | null = null;
+  private readonly listeners = new Map<keyof DisplayEvents, Set<(value: never) => void>>();
+
+  get state(): DisplayConnectionState {
+    return this.currentState;
+  }
+
+  get display(): DisplayInfo | null {
+    return this.currentDisplay;
+  }
+
+  get focus(): DisplayFocus | null {
+    return this.currentFocus;
+  }
+
+  get paused(): boolean {
+    return this.isPaused;
+  }
+
+  get closeReason(): string | null {
+    return this.currentState === "closed" ? this.reason : null;
+  }
+
+  on<K extends keyof DisplayEvents>(event: K, listener: (value: DisplayEvents[K]) => void): () => void {
+    const set = this.listeners.get(event) ?? new Set();
+    this.listeners.set(event, set);
+    set.add(listener as (value: never) => void);
+    return () => set.delete(listener as (value: never) => void);
+  }
+
+  protected emit<K extends keyof DisplayEvents>(event: K, value: DisplayEvents[K]) {
+    for (const listener of this.listeners.get(event) ?? []) (listener as (value: DisplayEvents[K]) => void)(value);
+  }
+
+  protected setDisplay(display: DisplayInfo) {
+    this.currentDisplay = display;
+    this.emit("display", display);
+  }
+
+  protected setFocus(focus: DisplayFocus | null = null) {
+    if (sameFocus(this.currentFocus, focus)) return;
+    this.currentFocus = focus;
+    this.emit("focus", focus);
+  }
+}
+
+export class DisplayConnection extends DisplayLinkState implements DisplayLink {
+  readonly stream = new MediaStream();
   private sessionId: string | null = null;
-  private readonly listeners = new Map<keyof Events, Set<(value: never) => void>>();
   private readonly controlChannel: RTCDataChannel;
   private readonly inputChannel: RTCDataChannel | null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -57,17 +137,16 @@ export class DisplayConnection {
   private unanswered = 0;
   private rtt: number | null = null;
   private counters: DisplayStatsCounters | null = null;
-  private isPaused = false;
   private cursorAt: { x: number; y: number } | null = null;
   private cursorSent = 0;
   private cursorTimer: ReturnType<typeof setTimeout> | null = null;
 
   private constructor(
-    private readonly api: SpaceDisplaysApi,
-    readonly displayId: string,
+    private readonly signaling: DisplaySignaling,
     readonly control: boolean,
     private readonly pc: RTCPeerConnection,
   ) {
+    super();
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.ontrack = (event) => {
       const receiver = event.receiver as RTCRtpReceiver & { jitterBufferTarget?: number | null };
@@ -89,16 +168,16 @@ export class DisplayConnection {
     this.inputChannel = control ? pc.createDataChannel(DISPLAY_INPUT_CHANNEL) : null;
   }
 
-  static async open(api: SpaceDisplaysApi, displayId: string, options: ConnectDisplayOptions = {}): Promise<DisplayConnection> {
-    const { iceServers } = await api.iceServers({ signal: options.signal });
+  static async open(signaling: DisplaySignaling, options: ConnectDisplayOptions = {}): Promise<DisplayConnection> {
+    const { iceServers } = await signaling.iceServers({ signal: options.signal });
     const pc = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" });
-    const connection = new DisplayConnection(api, displayId, options.control ?? true, pc);
+    const connection = new DisplayConnection(signaling, options.control ?? true, pc);
     try {
       await pc.setLocalDescription(await pc.createOffer());
       await waitForIceGathering(pc, options.gatherTimeoutMs ?? DEFAULT_GATHER_TIMEOUT_MS, options.signal);
       const offer = pc.localDescription?.sdp;
       if (!offer) throw new Error("The browser produced no offer");
-      const session = await api.openSession(displayId, { offer, control: connection.control }, { signal: options.signal });
+      const session = await signaling.openSession({ offer, control: connection.control }, { signal: options.signal });
       connection.sessionId = session.sessionId;
       await pc.setRemoteDescription({ type: "answer", sdp: session.answer });
       connection.connectTimer = setTimeout(() => connection.close("connect_timeout"), options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
@@ -107,36 +186,6 @@ export class DisplayConnection {
       connection.close("failed");
       throw error;
     }
-  }
-
-  get state(): DisplayConnectionState {
-    return this.currentState;
-  }
-
-  get display(): DisplayInfo | null {
-    return this.currentDisplay;
-  }
-
-  get focus(): DisplayFocus | null {
-    return this.currentFocus;
-  }
-
-  get closeReason(): string | null {
-    return this.currentState === "closed" ? this.reason : null;
-  }
-
-  on<K extends keyof Events>(event: K, listener: (value: Events[K]) => void): () => void {
-    let set = this.listeners.get(event);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(event, set);
-    }
-    set.add(listener as (value: never) => void);
-    return () => set.delete(listener as (value: never) => void);
-  }
-
-  private emit<K extends keyof Events>(event: K, value: Events[K]) {
-    for (const listener of this.listeners.get(event) ?? []) (listener as (value: Events[K]) => void)(value);
   }
 
   private setState(state: DisplayConnectionState) {
@@ -178,10 +227,6 @@ export class DisplayConnection {
     this.sendControl({ type: "keyframe" });
   }
 
-  get paused(): boolean {
-    return this.isPaused;
-  }
-
   pause() {
     if (this.isPaused) return;
     this.isPaused = true;
@@ -207,19 +252,12 @@ export class DisplayConnection {
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.connectTimer) clearTimeout(this.connectTimer);
     if (this.cursorTimer) clearTimeout(this.cursorTimer);
-    if (this.sessionId) void this.api.closeSession(this.displayId, this.sessionId).catch(() => undefined);
+    if (this.sessionId) void this.signaling.closeSession(this.sessionId).catch(() => undefined);
     this.sessionId = null;
     for (const track of this.stream.getTracks()) track.stop();
     this.pc.close();
     this.currentState = "closed";
     this.emit("state", "closed");
-  }
-
-  private setFocus(focus: DisplayFocus | undefined) {
-    const next = focus ?? null;
-    if (sameFocus(this.currentFocus, next)) return;
-    this.currentFocus = next;
-    this.emit("focus", next);
   }
 
   private startPings() {
@@ -251,8 +289,7 @@ export class DisplayConnection {
     switch (message.type) {
       case "ready":
       case "display":
-        this.currentDisplay = message.display;
-        this.emit("display", message.display);
+        this.setDisplay(message.display);
         if (message.type === "ready") this.setFocus(message.focus);
         break;
       case "focus":
@@ -284,6 +321,6 @@ function sameFocus(a: DisplayFocus | null, b: DisplayFocus | null) {
   return a.password === b.password && a.bounds.every((value, index) => value === b.bounds[index]);
 }
 
-export function connectDisplay(api: SpaceDisplaysApi, displayId: string, options?: ConnectDisplayOptions) {
-  return DisplayConnection.open(api, displayId, options);
+export function connectDisplay(signaling: DisplaySignaling, options?: ConnectDisplayOptions) {
+  return DisplayConnection.open(signaling, options);
 }

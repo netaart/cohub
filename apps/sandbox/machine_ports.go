@@ -162,6 +162,9 @@ func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, in
 
 // Socket bridges a WebSocket to an allowed port on this computer.
 func (r *machineRouter) Socket(scope []string, path string, header http.Header) (tunnel.SocketFunc, string) {
+	if target, err := url.Parse(path); err == nil && target.Path == liveDisplayPath && r.display != nil {
+		return r.display.live(scope, target)
+	}
 	target, port, _, message := r.portTarget(scope, path)
 	if target == nil {
 		return nil, message

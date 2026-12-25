@@ -96,6 +96,24 @@ Changing what a machine allows (`settings:write`, POST `/machines/:mid/settings`
 Screen capture and input have separate 30-second tickets (`display:read`, `display:input`) and require
 local consent. These endpoints do not use the preview cookie or relay file links.
 
+### A live screen
+
+`GET /machines/:mid/display/live` is a WebSocket to the machine's screen, for its owner only. The browser
+offers the subprotocols `cohub-display` and `cohub-token.<ticket>`, since it cannot send an `Authorization`
+header and a URL ends up in logs; the ticket needs both display scopes and is not passed on.
+
+1. The machine sends `ready`, then JPEG stills as binary messages, `[id u32][jpeg]`: a small one first, then
+   ones no larger than the viewer shows them (`size`). An unchanged screen is not sent again.
+2. The viewer answers `drawn {id}` once a still is on its screen. At most two are on their way, one on a slow
+   link, so the next is always the newest; how long they take decides their size (`apps/sandbox/rtc/flow.go`).
+3. Meanwhile the viewer sends an `offer`, and the machine its `answer`, for the same WebRTC session a Space's
+   display uses ([displays.md](displays.md)): direct where the networks allow it, otherwise over TURN. Once
+   video shows, the viewer sends `pause`.
+4. When the video is lost, or never comes, `resume` brings the stills back at once, and the viewer tries WebRTC
+   again, three times in all. Input takes the data channel while it is open, else this socket.
+
+Withdrawing consent on the machine ends both within about a second: `closed {reason: "off"}`.
+
 ## Frames
 
 The protocol is alma-relay's protocol 3 (`packages/protocol/src/relay`, fixtures in

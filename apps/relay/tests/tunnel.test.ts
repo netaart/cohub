@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { MACHINE_CREDENTIAL_HEADER, MACHINE_RUN_STATE_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
+import { DISPLAY_LIVE_PROTOCOL, DISPLAY_LIVE_TOKEN, MACHINE_CREDENTIAL_HEADER, MACHINE_RUN_STATE_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
 import {
   disconnectSandboxWsClient,
   relayControlUrl,
@@ -286,6 +286,23 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       assert.match(response.headers.get("cache-control") ?? "", /no-store/);
       assert.match(await response.text(), /Screen control is off/);
     }
+  });
+
+  it("bridges a live screen only for a ticket to this machine's screen", async () => {
+    const live = (protocols: string[], id = machineId) => new Promise<{ status?: number; protocol?: string; message?: unknown }>((resolve, reject) => {
+      const socket = new WebSocket(`ws://${base.host}/machines/${id}/display/live`, protocols);
+      socket.on("unexpected-response", (_request, response) => { resolve({ status: response.statusCode }); socket.terminate(); });
+      socket.on("message", (data) => { resolve({ protocol: socket.protocol, message: JSON.parse(String(data)) }); socket.close(); });
+      socket.on("error", reject);
+    });
+    const offer = (token: string) => [DISPLAY_LIVE_PROTOCOL, `${DISPLAY_LIVE_TOKEN}${token}`];
+    const ticket = peerToken(["display:read", "display:input"], "");
+    assert.equal((await live([DISPLAY_LIVE_PROTOCOL])).status, 401);
+    for (const token of [peerToken(["display:read"], ""), peerToken(["display:read", "display:input"])]) {
+      assert.equal((await live(offer(token))).status, 403);
+    }
+    assert.equal((await live(offer(ticket), randomUUID())).status, 403);
+    assert.deepEqual(await live(offer(ticket)), { protocol: DISPLAY_LIVE_PROTOCOL, message: { type: "closed", reason: "off" } });
   });
 
   it("never serves the owner's mounts to a file link", async () => {

@@ -252,13 +252,28 @@ needs one.
   `GetImage` for stills, `x11grab` for video.
 - **Linux (Wayland)** — a small Wayland client in Go (`wayland_conn.go`: the Go libraries for it ship
   none of the three protocols below) for compositors that offer the wlroots protocols, such as niri,
-  Sway and Hyprland: `wlr-screencopy` for stills, `wlr-virtual-pointer` and `virtual-keyboard` for
-  input. GNOME and KDE offer none of them, and say so when shared. A Wayland session sets `DISPLAY` as
+  Sway and Hyprland: `wlr-screencopy` for stills and for video, `wlr-virtual-pointer` and `virtual-keyboard` for
+  input. For video the compositor is asked for the next picture that differs (`copy_with_damage`), and
+  `ffmpeg` reads it as it lies in the shared memory (`wayland_video.go`), so a still screen costs nothing.
+  A Wayland session sets `DISPLAY` as
   well, for XWayland, whose root window shows nothing, so `WAYLAND_DISPLAY` goes first. One monitor is
   shared: the one at the layout's origin, unless named. Typing uploads a US keymap with the characters
   it lacks on spare codes, a batch at a time, so any text types whatever the layout. niri runs none of
-  its own shortcuts from a virtual keyboard. No live video, element tree or window list yet: Wayland
+  its own shortcuts from a virtual keyboard. No element tree or window list yet: Wayland
   tells apps, and so AT-SPI, nothing about where their windows are.
+- **Linux (GNOME, KDE on Wayland)** — xdg-desktop-portal, over D-Bus (`portal.go`): one RemoteDesktop session
+  carries the monitor, pointer and keyboard. Someone at the computer allows it once in the desktop's dialog;
+  the restore token it answers opens one session and brings the token for the next, so each share keeps its
+  own (0600): a machine beside its config, a Space's Runtime under `~/.config/cohub/screens`. `sandboxd
+  --allow-screen` asks ahead of time, for `cohub machine up` and `display enable`; without a token a machine's
+  screen counts as off, and a share stopped from the desktop's panel is not reopened until someone asks for it.
+  GStreamer (`gst-launch-1.0`) reads the PipeWire stream and encodes it (`x264enc`, else `openh264enc`), so no
+  picture passes through sandboxd. It takes no request for a key frame, so one that is overdue for a new viewer
+  starts the encoder anew. PipeWire serves one reader: stills come from a branch of the video's pipeline, which
+  rests while nobody takes any. The portal presses keys of the current layout alone, so other characters are
+  pasted through its clipboard, and the text copied before is put back; terminals, which paste with other keys, do
+  not take those, and they are refused when the clipboard was not shared. No element tree or window list.
+  Verified on GNOME 48; on KDE Plasma 6.3 only up to the session, since KWin shares no screen without a GPU.
 - **Windows** — Win32 through `golang.org/x/sys/windows` (no cgo), on the primary monitor in physical
   pixels (sandboxd turns on per-monitor DPI awareness, Windows 10 1703+): `SendInput` for absolute
   pointer, wheel and keys (virtual-key codes for named keys and shortcuts, Unicode events for text in

@@ -43,7 +43,7 @@ type FocusScreen interface {
 }
 
 type nativeVideoScreen interface {
-	nativeEncoder() *videoEncoder
+	nativeEncoders() []*videoEncoder
 }
 
 const (
@@ -138,9 +138,7 @@ func (d *desktop) publish() bool {
 func (d *desktop) encoders() []*videoEncoder {
 	var encoders []*videoEncoder
 	if native, ok := d.screen.(nativeVideoScreen); ok {
-		if encoder := native.nativeEncoder(); encoder != nil {
-			encoders = append(encoders, encoder)
-		}
+		encoders = native.nativeEncoders()
 	}
 	if d.ffmpeg != nil && d.screen.Source(DefaultFPS) != nil {
 		encoders = append(encoders, d.ffmpeg.encoder(d.screen.Source))

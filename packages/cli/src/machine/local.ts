@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname, platform } from "node:os";
 import { sep } from "node:path";
@@ -71,7 +71,24 @@ export function displayAllowed(machineId: string): boolean {
   }
 }
 
+/** The desktop's own permission to share its screen, where it asks for one. */
+const screenPermissionPath = () => `${machineConfigPath()}.screen`;
+
+/**
+ * GNOME and KDE on Wayland ask whoever is at the computer before they share its screen. Asks that now, as the
+ * owner opens the screen from elsewhere later; false when it was not allowed. Other desktops ask nothing here.
+ */
+export function askDesktopForScreen(sandboxd: string): boolean {
+  if (platform() !== "linux") return true;
+  const asked = spawnSync(sandboxd, ["--allow-screen", "--config", machineConfigPath()], { stdio: ["inherit", "inherit", "pipe"], encoding: "utf8" });
+  // The CLI ships before the sandboxd it will pin; one that cannot ask shares no such desktop either.
+  if (asked.stderr?.includes("flag provided but not defined")) return true;
+  if (asked.stderr) process.stderr.write(asked.stderr);
+  return asked.status === 0;
+}
+
 export function denyDisplay() {
+  rmSync(screenPermissionPath(), { force: true });
   rmSync(displayGrantPath(), { force: true });
 }
 

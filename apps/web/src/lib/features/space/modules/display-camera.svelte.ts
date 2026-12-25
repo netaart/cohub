@@ -12,7 +12,7 @@ import {
 
 type CameraOptions = {
 	surface: () => HTMLElement | null;
-	video: () => HTMLVideoElement | null;
+	picture: () => { width: number; height: number } | null;
 	stage: () => HTMLElement | null;
 	covered: () => number;
 };
@@ -46,8 +46,8 @@ export function createDisplayCamera(options: CameraOptions) {
 
 	function geometry(): { box: DOMRect; geometry: ViewGeometry } | null {
 		const surface = options.surface();
-		const video = options.video();
-		if (!surface || !video?.videoWidth || !video.videoHeight) return null;
+		const picture = options.picture();
+		if (!surface || !picture) return null;
 		const box = surface.getBoundingClientRect();
 		if (box.width <= 0 || box.height <= 0) return null;
 		return {
@@ -55,11 +55,11 @@ export function createDisplayCamera(options: CameraOptions) {
 			geometry: {
 				content: containedRect(
 					{ left: 0, top: 0, width: box.width, height: box.height },
-					video.videoWidth,
-					video.videoHeight,
+					picture.width,
+					picture.height,
 				),
 				frame: visibleFrame(box, options.covered()),
-				sourceWidth: video.videoWidth,
+				sourceWidth: picture.width,
 			},
 		};
 	}

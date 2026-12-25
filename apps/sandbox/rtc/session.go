@@ -13,7 +13,6 @@ import (
 	"github.com/pion/interceptor/pkg/cc"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
-	"golang.org/x/time/rate"
 
 	"github.com/cohub/apps/sandbox/display"
 )
@@ -22,10 +21,7 @@ const (
 	ControlChannel = "control"
 	InputChannel   = "input"
 
-	inputQueue        = 256
 	relayMaxBitrate   = 6_000_000
-	inputEventsPerSec = 600
-	inputBurst        = 1200
 	maxChannelMessage = 256 << 10
 	// A direct path this close is a LAN: it gets the full frame rate, and
 	// keeps it until the round trip is well past, so the rate never flaps.
@@ -46,6 +42,8 @@ type controlMessage struct {
 	Reason  string                `json:"reason,omitempty"`
 	Code    string                `json:"code,omitempty"`
 	Message string                `json:"message,omitempty"`
+	Session string                `json:"session,omitempty"`
+	SDP     string                `json:"sdp,omitempty"`
 }
 
 type session struct {
@@ -74,16 +72,9 @@ type session struct {
 	lastPing  atomic.Int64
 	channelMu sync.Mutex
 	channel   *webrtc.DataChannel
-	inputs    chan display.InputBatch
-	limiter   *rate.Limiter
-	held      held // what this viewer holds down, touched by applyInput only
+	input     *inputLane
 	lan       bool // touched by watch only
 	closeOnce sync.Once
-}
-
-type held struct {
-	keys    map[string]bool
-	pointer bool
 }
 
 func openSession(ctx context.Context, manager *Manager, params OpenParams, servers []webrtc.ICEServer) (*session, string, error) {
@@ -116,9 +107,8 @@ func openSession(ctx context.Context, manager *Manager, params OpenParams, serve
 		id: params.SessionID, display: params.Display, userID: params.UserID, control: params.Control,
 		manager: manager, logger: logger, pc: pc, track: track, sender: sender,
 		ctx: sessionCtx, cancel: cancel, openedAt: time.Now(),
-		inputs: make(chan display.InputBatch, inputQueue), limiter: rate.NewLimiter(inputEventsPerSec, inputBurst),
-		held: held{keys: map[string]bool{}},
 	}
+	current.input = newInputLane(manager.hub, params.Display, current.send)
 	fail := func(err error) (*session, string, error) {
 		current.close(ReasonFailed)
 		return nil, "", err
@@ -214,21 +204,16 @@ func (s *session) run() {
 	)
 	go s.readRTCP()
 	if s.control {
-		go s.applyInput()
+		go s.input.run(s.ctx)
 	}
 	go s.resyncOnBind()
-	stopWatch := s.manager.hub.OnChange(s.onDisplays)
-	defer stopWatch()
+	defer s.manager.follow(s.display, s.control, s.send)()
 	stopPointer := s.manager.hub.OnPointer(func(id string, pointer display.AgentPointer) {
 		if id == s.display {
 			s.send(controlMessage{Type: "agent", Pointer: &pointer})
 		}
 	})
 	defer stopPointer()
-	if s.control {
-		stopFocus := s.manager.hub.OnFocus(s.onFocus)
-		defer stopFocus()
-	}
 	s.watch()
 }
 
@@ -413,21 +398,14 @@ func (s *session) onDataChannel(channel *webrtc.DataChannel) {
 		s.channelMu.Lock()
 		s.channel = channel
 		s.channelMu.Unlock()
-		channel.OnOpen(func() {
-			info, _ := s.manager.hub.Display(s.display)
-			ready := controlMessage{Type: "ready", Display: &info, Control: &s.control}
-			if s.control {
-				ready.Focus = s.manager.hub.Focus(s.display)
-			}
-			s.send(ready)
-		})
+		channel.OnOpen(func() { s.send(s.manager.greeting(s.display, s.control)) })
 		channel.OnMessage(s.onControl)
 	case InputChannel:
 		if !s.control {
 			_ = channel.Close()
 			return
 		}
-		channel.OnMessage(s.onInput)
+		channel.OnMessage(func(message webrtc.DataChannelMessage) { s.input.take(message.Data) })
 	default:
 		_ = channel.Close()
 	}
@@ -453,88 +431,6 @@ func (s *session) onControl(message webrtc.DataChannelMessage) {
 		go s.resume()
 	case "cursor":
 		s.manager.cursor(s, incoming.X, incoming.Y)
-	}
-}
-
-func (s *session) onInput(message webrtc.DataChannelMessage) {
-	if len(message.Data) > maxChannelMessage {
-		return
-	}
-	var batch display.InputBatch
-	if json.Unmarshal(message.Data, &batch) != nil {
-		return
-	}
-	batch.Display = s.display
-	if !s.limiter.AllowN(time.Now(), len(batch.Events)) {
-		s.send(controlMessage{Type: "error", Code: "rate_limited", Message: "input is arriving too fast"})
-		return
-	}
-	select {
-	case s.inputs <- batch:
-	default:
-		s.send(controlMessage{Type: "error", Code: display.CodeBusy, Message: "input queue is full"})
-	}
-}
-
-func (s *session) applyInput() {
-	for {
-		select {
-		case <-s.ctx.Done():
-			s.releaseHeld()
-			return
-		case batch := <-s.inputs:
-			if err := s.manager.hub.Input(s.ctx, batch, display.InputLive); err != nil && s.ctx.Err() == nil {
-				s.send(controlMessage{Type: "error", Code: display.ErrorCode(err), Message: err.Error()})
-				continue
-			}
-			s.held.track(batch.Events)
-		}
-	}
-}
-
-func (h *held) track(events []display.InputEvent) {
-	for _, event := range events {
-		switch {
-		case event.Type == "key" && event.Action == "down":
-			h.keys[event.Key] = true
-		case event.Type == "key" && event.Action == "up":
-			delete(h.keys, event.Key)
-		case event.Type == "pointer" && event.Action == "down":
-			h.pointer = true
-		case event.Type == "pointer" && (event.Action == "up" || event.Action == "cancel"):
-			h.pointer = false
-		}
-	}
-}
-
-func (s *session) releaseHeld() {
-	var events []display.InputEvent
-	if s.held.pointer {
-		events = append(events, display.InputEvent{Type: "pointer", Action: "cancel", X: new(float64), Y: new(float64)})
-	}
-	for key := range s.held.keys {
-		events = append(events, display.InputEvent{Type: "key", Action: "up", Key: key})
-	}
-	if len(events) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = s.manager.hub.Input(ctx, display.InputBatch{Display: s.display, Events: events}, display.InputCleanup)
-}
-
-func (s *session) onDisplays(displays []display.Info) {
-	for _, info := range displays {
-		if info.ID == s.display {
-			s.send(controlMessage{Type: "display", Display: &info})
-			return
-		}
-	}
-}
-
-func (s *session) onFocus(id string, focus *display.Focus) {
-	if id == s.display {
-		s.send(controlMessage{Type: "focus", Focus: focus})
 	}
 }
 

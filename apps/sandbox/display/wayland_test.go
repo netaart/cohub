@@ -3,6 +3,7 @@
 package display
 
 import (
+	"bytes"
 	"image/color"
 	"log/slog"
 	"strings"
@@ -13,7 +14,7 @@ func TestAutoPrefersWaylandOverXWayland(t *testing.T) {
 	t.Setenv("DISPLAY", ":1")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-none")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	if _, err := DialerFor("auto", slog.Default()); err == nil || !strings.Contains(err.Error(), "Wayland") {
+	if _, err := DialerFor("auto", Consent{}, slog.Default()); err == nil || !strings.Contains(err.Error(), "Wayland") {
 		t.Fatalf("got %v, want a Wayland error", err)
 	}
 }
@@ -31,5 +32,13 @@ func TestWaylandStillsAreUpright(t *testing.T) {
 		if upright := size.X > size.Y; upright != (transform%2 == 0) || img.At(0, 0) != first || img.At(size.X-1, size.Y-1) != last {
 			t.Errorf("transform %d: got %v from %v to %v", transform, size, img.At(0, 0), img.At(size.X-1, size.Y-1))
 		}
+	}
+}
+
+func TestWaylandVideoLeavesOutThePadding(t *testing.T) {
+	picture := waylandPicture{waylandBuffer: &waylandBuffer{waylandFormat: waylandFormat{width: 1, height: 2, stride: 8}, data: []byte{1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 0, 9, 9, 9, 9}}}
+	var raw bytes.Buffer
+	if err := picture.writeTo(&raw); err != nil || !bytes.Equal(raw.Bytes(), []byte{1, 2, 3, 0, 4, 5, 6, 0}) {
+		t.Fatalf("wrote %v: %v", raw.Bytes(), err)
 	}
 }

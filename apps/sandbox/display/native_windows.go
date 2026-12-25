@@ -25,7 +25,7 @@ import (
 
 var nativeFailed atomic.Bool
 
-func (s *windowsScreen) nativeEncoder() *videoEncoder {
+func (s *windowsScreen) nativeEncoders() []*videoEncoder {
 	if nativeFailed.Load() {
 		return nil
 	}
@@ -33,15 +33,15 @@ func (s *windowsScreen) nativeEncoder() *videoEncoder {
 	if err != nil {
 		return nil
 	}
-	return &videoEncoder{
+	return []*videoEncoder{{
 		name:   "mediafoundation",
 		live:   true,
 		failed: func() { nativeFailed.Store(true) },
-		command: func(ctx context.Context, fps, bitrate, maxSize int) *exec.Cmd {
-			return exec.CommandContext(ctx, executable, EncoderCommand,
-				"-fps", strconv.Itoa(fps), "-bitrate", strconv.Itoa(bitrate), "-max-size", strconv.Itoa(maxSize))
+		command: func(ctx context.Context, fps, bitrate, maxSize int) (*encoderRun, error) {
+			return &encoderRun{Cmd: exec.CommandContext(ctx, executable, EncoderCommand,
+				"-fps", strconv.Itoa(fps), "-bitrate", strconv.Itoa(bitrate), "-max-size", strconv.Itoa(maxSize))}, nil
 		},
-	}
+	}}
 }
 
 func RunEncoder(args []string) int {

@@ -66,16 +66,19 @@ type Manager struct {
 	mu           sync.Mutex
 	sessions     map[string]*session
 	reserved     int
+	sockets      map[*socketViewer]context.CancelFunc
 	cursors      map[string]cursorState
 	cursorTimers map[string]*time.Timer
 }
 
 func NewManager(hub *display.Hub, logger *slog.Logger) *Manager {
 	return &Manager{
-		hub: hub, logger: logger.With(slog.String("component", "rtc")), sessions: map[string]*session{},
+		hub: hub, logger: logger.With(slog.String("component", "rtc")), sessions: map[string]*session{}, sockets: map[*socketViewer]context.CancelFunc{},
 		cursors: map[string]cursorState{}, cursorTimers: map[string]*time.Timer{},
 	}
 }
+
+var ErrBusy = &display.Error{Code: display.CodeBusy, Message: fmt.Sprintf("at most %d viewers at once", MaxSessions)}
 
 func invalid(format string, args ...any) error {
 	return &display.Error{Code: display.CodeInvalid, Message: fmt.Sprintf(format, args...)}
@@ -99,7 +102,7 @@ func (m *Manager) Open(ctx context.Context, params OpenParams) (OpenResult, erro
 	}
 	if len(m.sessions)+m.reserved >= MaxSessions {
 		m.mu.Unlock()
-		return OpenResult{}, &display.Error{Code: display.CodeBusy, Message: fmt.Sprintf("at most %d viewers at once", MaxSessions)}
+		return OpenResult{}, ErrBusy
 	}
 	m.reserved++
 	m.mu.Unlock()
@@ -141,16 +144,51 @@ func (m *Manager) CloseAll(reason string) {
 	for _, current := range m.sessions {
 		sessions = append(sessions, current)
 	}
+	for _, cancel := range m.sockets {
+		cancel()
+	}
 	m.mu.Unlock()
 	for _, current := range sessions {
 		current.close(reason)
 	}
 }
 
+// Count tells how many watch, or are about to.
 func (m *Manager) Count() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.sessions)
+	return len(m.sessions) + m.reserved + len(m.sockets)
+}
+
+func (m *Manager) greeting(id string, control bool) controlMessage {
+	info, _ := m.hub.Display(id)
+	ready := controlMessage{Type: "ready", Display: &info, Control: &control}
+	if control {
+		ready.Focus = m.hub.Focus(id)
+	}
+	return ready
+}
+
+func (m *Manager) follow(id string, control bool, tell func(controlMessage)) (stop func()) {
+	stopDisplays := m.hub.OnChange(func(displays []display.Info) {
+		for _, info := range displays {
+			if info.ID == id {
+				tell(controlMessage{Type: "display", Display: &info})
+			}
+		}
+	})
+	if !control {
+		return stopDisplays
+	}
+	stopFocus := m.hub.OnFocus(func(focused string, focus *display.Focus) {
+		if focused == id {
+			tell(controlMessage{Type: "focus", Focus: focus})
+		}
+	})
+	return func() {
+		stopDisplays()
+		stopFocus()
+	}
 }
 
 func (m *Manager) forget(current *session) {

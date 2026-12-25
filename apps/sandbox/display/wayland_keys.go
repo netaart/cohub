@@ -202,14 +202,7 @@ func (k *waylandKeyboard) press(keysym uint32, down bool) error {
 func (k *waylandKeyboard) text(text string) error {
 	keysyms := make([]uint32, 0, len(text))
 	for _, r := range text {
-		switch r {
-		case '\n':
-			keysyms = append(keysyms, namedKeys["Enter"].x11)
-		case '\t':
-			keysyms = append(keysyms, namedKeys["Tab"].x11)
-		default:
-			keysyms = append(keysyms, runeKeysym(r))
-		}
+		keysyms = append(keysyms, textKeysym(r))
 	}
 	for i, keysym := range keysyms {
 		if _, ok := k.find(keysym); !ok {

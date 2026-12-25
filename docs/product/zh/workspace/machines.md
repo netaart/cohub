@@ -96,7 +96,7 @@ cohub machine cp gpu:~/projects/result.mp4 ./
 只有机主能开启这两项。
 
 - **端口：** 像使用内网穿透（tunnel）一样，从任何地方打开电脑 `localhost` 上的服务，例如带热更新的开发服务、文件管理器或管理后台。在 **资源库 → 机器** 的 **公开端口** 中输入端口（例如 `5173`），选择 **公开**，再打开列出的网址。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。支持所有 HTTP 请求和 WebSocket。部分开发服务会拒绝未知域名，需要先允许该网址，例如在 Vite 中把 `server.allowedHosts` 设为 `[".cohub.live"]`。每个端口有自己的公网网址，固定不变，在你关闭端口之前一直有效：任何人拿到网址都能直接访问，无需登录 Cohub，所以只公开自带登录或可以公开的服务。在端口的 ⋯ 菜单中选择关闭，或用 `cohub machine disallow-port` 会立即关闭它。
-- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。打开机器就会显示主屏，每隔几秒更新，点击或输入后更新得更快；页面不可见或两分钟没有操作时暂停。可以点击画面、向当前焦点输入文字，或全屏查看。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话，或 niri、Sway、Hyprland 等 Wayland 合成器（暂不支持 Wayland 下的 GNOME 和 KDE）。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
+- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。打开机器就会显示主屏：画面先经 Cohub 中继立即出现，随后切换为实时视频，双方网络允许时由你和电脑直连传输。视频连不通时画面仍会保留，更新频率较低，并随网速调整。可以像坐在电脑前一样使用鼠标和键盘；在手机上可以点按、双指缩放，或切换到触控板模式。画面不可见时暂停。Linux 的实时视频需要 `ffmpeg`（GNOME 上为 GStreamer），没有时画面仍会更新。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话、GNOME，或 niri、Sway、Hyprland 等 Wayland 合成器。Wayland 下的 GNOME 会在配对或运行 `cohub machine display enable` 时在电脑屏幕上询问，在那里允许一次即可（[所需组件](/zh/docs/workspace/displays)）。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
 
 ## 共享机器
 

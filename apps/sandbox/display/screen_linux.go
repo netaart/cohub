@@ -4,6 +4,7 @@ package display
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,14 +21,14 @@ const defaultXvfbSize = "1280x800"
 
 var xvfbSizePattern = regexp.MustCompile(`^\d{3,4}x\d{3,4}$`)
 
-func platformDialer(spec string, logger *slog.Logger) (Dialer, error) {
+func platformDialer(spec string, consent Consent, logger *slog.Logger) (Dialer, error) {
 	kind, arg, _ := strings.Cut(spec, ":")
 	switch kind {
 	case "auto":
 		// A Wayland session sets DISPLAY too, for the X11 apps in it, but that
 		// one shows neither its screen nor the other apps.
 		if os.Getenv("WAYLAND_DISPLAY") != "" {
-			return waylandDialer("", logger)
+			return waylandDialer("", consent, logger)
 		}
 		if os.Getenv("DISPLAY") == "" {
 			return nil, fmt.Errorf("no desktop session: neither WAYLAND_DISPLAY nor DISPLAY is set")
@@ -36,7 +37,7 @@ func platformDialer(spec string, logger *slog.Logger) (Dialer, error) {
 	case "x11":
 		return x11Dialer(arg, hostName(), logger), nil
 	case "wayland":
-		return waylandDialer(arg, logger)
+		return waylandDialer(arg, consent, logger)
 	case "xvfb":
 		dial, _, err := startVirtual(arg, logger)
 		return dial, err
@@ -50,17 +51,23 @@ func x11Dialer(display, name string, logger *slog.Logger) Dialer {
 }
 
 // waylandDialer opens the session once up front, so a compositor that cannot
-// share its screen says so right away.
-func waylandDialer(output string, logger *slog.Logger) (Dialer, error) {
-	display := cmp.Or(os.Getenv("WAYLAND_DISPLAY"), "wayland-0")
+// share its screen says so right away. GNOME and KDE share theirs through
+// their portal, where the output is chosen in its dialog.
+func waylandDialer(output string, consent Consent, logger *slog.Logger) (Dialer, error) {
+	display := waylandDisplay()
 	open := func() (Screen, error) { return openWayland(display, output, hostName()) }
 	screen, err := open()
+	if errors.Is(err, errNoWlroots) && output == "" {
+		return portalDialer(consent, logger)
+	}
 	if err != nil {
 		return nil, err
 	}
 	_ = screen.Close()
 	return screenDialer("wayland", open, logger), nil
 }
+
+func waylandDisplay() string { return cmp.Or(os.Getenv("WAYLAND_DISPLAY"), "wayland-0") }
 
 // virtualAvailable offers virtual screens to headless machines only, so a
 // desktop session keeps its DISPLAY.

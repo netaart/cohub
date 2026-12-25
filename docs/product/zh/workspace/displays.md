@@ -41,7 +41,7 @@ cohub runtime up --no-display
 - **macOS 权限：** 实时查看与截图需要在**系统设置 → 隐私与安全性 → 屏幕录制**中允许运行 Runtime 的终端或应用；交互输入与读取前台窗口控件树还需要在**辅助功能**中授权。授予权限后请重启 Runtime。
 - **Linux 无障碍：** 控件树通过 AT-SPI 读取（`AT_SPI_BUS_ADDRESS` 或桌面会话的 `org.a11y.Bus`）。如需让 Agent 读取 Chrome 界面树，启动 Chrome 时需加 `--force-renderer-accessibility`（针对 Sandbox 浏览器内的网页内容，通过 CDP 使用 `agent-browser` 更精准）。
 - **视频编码器：** macOS 12.3+ 使用系统原生 ScreenCaptureKit + VideoToolbox；Windows 使用 Media Foundation（Windows N 版本回退到 `ffmpeg`）；其他环境使用 `ffmpeg`（`libx264` / `h264_videotoolbox`）。如果桌面端未安装视频编码器，Agent 仍可正常截图、读取控件树和发送输入，只有实时视频流需要编码器。
-- **Linux Wayland：** 支持 niri、Sway、Hyprland 等提供 wlroots 协议的合成器，不支持 GNOME 和 KDE。Agent 可以截图并发送鼠标和键盘输入；暂不支持实时画面、录像和控件树。`--display wayland:DP-1` 可共享另一块显示器。远程按键不会触发 niri 自己的快捷键。
+- **Linux Wayland：** 支持 niri、Sway、Hyprland 等提供 wlroots 协议的合成器，以及 GNOME。GNOME 会在电脑上询问一次：请允许远程交互，并保持勾选「记住此选择」。它需要 GStreamer 及其 PipeWire 插件和 H.264 编码器（Debian、Ubuntu 上为 `gstreamer1.0-tools`、`-pipewire`、`-plugins-good`、`-plugins-bad` 和 `-plugins-ugly`）。KDE Plasma 走同样的方式，但尚未测试。在 GNOME 上，键盘布局里没有的字符会以粘贴方式输入，终端不接受这种方式。支持截图、实时画面、录像、鼠标和键盘输入；暂不支持控件树。`--display wayland:DP-1` 可共享另一块显示器。远程按键不会触发 niri 自己的快捷键。
 - **桌面端快捷开关：** 桌面应用可以在不重启 Runtime 的情况下随时开关屏幕共享（每次开启都会弹窗确认），同一时间只共享给一个 Space。
 
 ### 云端 Sandbox 虚拟屏幕

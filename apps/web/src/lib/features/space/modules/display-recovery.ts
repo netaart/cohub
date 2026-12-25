@@ -3,6 +3,7 @@ import type { RuntimeStatus } from "@neta-art/cohub";
 export type DisplayProblem =
 	| "unavailable"
 	| "offline"
+	| "off"
 	| "outdated"
 	| "busy"
 	| "failed";
@@ -32,7 +33,13 @@ export function recoverFromClose(
 	reason: string | null,
 	attempt: number,
 ): DisplayRecovery {
-	if (reason === "display_ended" || reason === "closed")
+	if (reason === "off" || reason === "busy" || reason === "outdated")
+		return { kind: "stop", problem: reason };
+	if (
+		reason === "display_ended" ||
+		reason === "closed" ||
+		reason === "unavailable"
+	)
 		return { kind: "wait", problem: "unavailable" };
 	if (reason && LINK_CLOSES.has(reason)) return backoff(attempt, "failed");
 	return { kind: "stop", problem: "failed" };
@@ -43,7 +50,7 @@ export function recoverFromProblem(
 	attempt: number,
 ): DisplayRecovery {
 	if (problem === "failed") return backoff(attempt, problem);
-	if (problem === "outdated" || problem === "busy")
+	if (problem === "off" || problem === "outdated" || problem === "busy")
 		return { kind: "stop", problem };
 	return { kind: "wait", problem };
 }

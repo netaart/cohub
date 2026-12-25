@@ -1,13 +1,12 @@
 import {
 	type DisplayAgentPointer,
-	type DisplayConnection,
 	type DisplayConnectionStats,
 	type DisplayCursor,
 	type DisplayFocus,
 	type DisplayInfo,
+	type DisplayLink,
 	HttpError,
 } from "@neta-art/cohub";
-import { sdk } from "#lib/sdk.ts";
 import {
 	becameReady,
 	type DisplayProblem,
@@ -42,13 +41,21 @@ export function problemFromError(error: unknown): DisplayProblem {
 	return "failed";
 }
 
+export type DisplaySource = {
+	connect: (control: boolean) => Promise<DisplayLink>;
+	/** What the screen says about itself while it cannot be watched. */
+	info?: () => Promise<DisplayInfo | null>;
+};
+
+export type DisplayView = ReturnType<typeof createDisplayView>;
+
 export function createDisplayView(
-	spaceId: () => string,
-	displayId: () => string,
+	source: DisplaySource,
 	control: () => boolean,
 ) {
 	let phase = $state<DisplayPhase>({ kind: "idle" });
-	let connection = $state<DisplayConnection | null>(null);
+	let connection = $state<DisplayLink | null>(null);
+	let stream = $state<MediaStream | null>(null);
 	let display = $state<DisplayInfo | null>(null);
 	let stats = $state<DisplayConnectionStats | null>(null);
 	let focus = $state<DisplayFocus | null>(null);
@@ -69,12 +76,10 @@ export function createDisplayView(
 	let frameTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function refreshDisplay(current: number) {
-		void sdk
-			.space(spaceId())
-			.displays.list()
-			.then(({ displays }) => {
-				if (current === generation)
-					display = displays.find((item) => item.id === displayId()) ?? null;
+		void source
+			.info?.()
+			.then((info) => {
+				if (current === generation) display = info;
 			})
 			.catch(() => undefined);
 	}
@@ -94,9 +99,7 @@ export function createDisplayView(
 		framed = false;
 		phase = { kind: "connecting" };
 		try {
-			const next = await sdk
-				.space(spaceId())
-				.displays.connect(displayId(), { control: control() });
+			const next = await source.connect(control());
 			if (current !== generation) {
 				next.close();
 				return;
@@ -104,6 +107,10 @@ export function createDisplayView(
 			connection = next;
 			display = next.display;
 			focus = next.focus;
+			stream = next.stream;
+			next.on("stream", (value) => {
+				if (current === generation) stream = value;
+			});
 			if (!wanted) pause();
 			next.on("display", (info) => {
 				display = info;
@@ -135,7 +142,7 @@ export function createDisplayView(
 		}
 	}
 
-	function connected(next: DisplayConnection, current: number) {
+	function connected(next: DisplayLink, current: number) {
 		statsTimer ??= setInterval(() => {
 			if (next.paused) return;
 			void next.stats().then((value) => {
@@ -153,6 +160,7 @@ export function createDisplayView(
 	function closed(reason: string | null) {
 		clearTimers();
 		connection = null;
+		stream = null;
 		stats = null;
 		focus = null;
 		pointer = null;
@@ -212,6 +220,7 @@ export function createDisplayView(
 		clearTimers();
 		const current = connection;
 		connection = null;
+		stream = null;
 		stats = null;
 		focus = null;
 		pointer = null;
@@ -228,6 +237,9 @@ export function createDisplayView(
 		},
 		get connection() {
 			return connection;
+		},
+		get stream() {
+			return stream;
 		},
 		get display() {
 			return display;
@@ -274,7 +286,8 @@ export function createDisplayView(
 			nudgedWhileOpening = false;
 			if (frameTimer) clearTimeout(frameTimer);
 			frameTimer = null;
-			if (connection?.state === "connected") phase = { kind: "live" };
+			if (connection?.state === "connected" && phase.kind !== "live")
+				phase = { kind: "live" };
 		},
 		reconnect() {
 			stop();
