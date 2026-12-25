@@ -60,33 +60,27 @@ function contentBlocksToPiContent(blocks: ContentBlock[]): string | Array<{ type
   return parts;
 }
 
-function geminiHistory(blocks: ContentBlock[]): AssistantMessage["content"] {
-  const parts: AssistantMessage["content"] = [];
-  for (const block of blocks) {
-    if (block.type === "text" && typeof block.text === "string") {
-      parts.push({ type: "text", text: block.text, ...(typeof block.thoughtSignature === "string" ? { textSignature: block.thoughtSignature } : {}) });
-    } else if (block.type === "thinking" && typeof block.thinking === "string" && !block.redacted) {
-      parts.push({ type: "thinking", thinking: block.thinking, ...(typeof block.signature === "string" ? { thinkingSignature: block.signature } : {}) });
-    }
-  }
-  return parts;
-}
-
-function toPiMessages(messages: CompletionMessage[], target?: CompletionGeminiSource, credential?: RuntimeLlmModel["credential"]): Message[] {
+function toPiMessages(messages: CompletionMessage[], target?: CompletionGeminiSource): Message[] {
   return messages.map((message): Message => {
-    const timestamp = Date.now();
-    if (message.role !== "assistant") return { role: "user", content: contentBlocksToPiContent(message.content), timestamp };
+    if (message.role !== "assistant") return { role: "user", content: contentBlocksToPiContent(message.content), timestamp: Date.now() };
     const source = sameGeminiSource(message, target) ? target : undefined;
+    const content: AssistantMessage["content"] = [];
+    if (source) {
+      for (const part of message.content) {
+        if (part.type === "text") content.push({ type: "text", text: part.text, textSignature: part.thoughtSignature });
+        if (part.type === "thinking" && !part.redacted) content.push({ type: "thinking", thinking: part.thinking, thinkingSignature: part.signature });
+      }
+    } else {
+      content.push({ type: "text", text: assistantText(message) });
+    }
     return {
-      role: "assistant",
-      content: source ? geminiHistory(message.content) : [{ type: "text", text: assistantText(message) }],
+      role: "assistant", content,
       api: source?.api ?? "openai-completions",
       provider: source?.provider ?? "unknown",
       model: source?.model ?? "unknown",
-      ...(source ? { meta: { credential } } : {}),
       usage: emptyPiUsage(),
       stopReason: "stop",
-      timestamp,
+      timestamp: Date.now(),
     };
   });
 }
@@ -244,7 +238,7 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
     ? { api, provider: model.provider, model: model.id, scope: stableUuid("gemini-replay", userId, spaceId, model.credential ?? "") }
     : undefined;
   const cache = planCompletionCache({ spaceId, userId, promptCacheKey, systemPrompt, messages: remaining, geminiTarget });
-  const piMessages = toPiMessages(cache.messages, geminiTarget, model.credential);
+  const piMessages = toPiMessages(cache.messages, geminiTarget);
   const apiKey = input.registry.getApiKey(input.model.provider);
   const headers = input.registry.getHeaders(input.model.provider, input.model.id);
   const reasoning = resolveThinkingLevelForModel(input.model, input.thinkingLevel);

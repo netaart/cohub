@@ -211,9 +211,9 @@ function toLlmToolResultMessage(message: AgentMessage): AgentMessage {
   } as unknown as AgentMessage;
 }
 
-function hasGeminiHistory(message: Record<string, unknown>) {
+export function hasGeminiHistory(message: { api?: unknown; content?: unknown }) {
   return (message.api === "google-generative-ai" || message.api === "google-vertex") && Array.isArray(message.content)
-    && message.content.some((block) => block?.textSignature || (block?.type === "thinking" && !block.redacted && (block.thinking || block.thinkingSignature)));
+    && message.content.some((part) => part?.type === "thinking" || part?.textSignature || part?.thoughtSignature);
 }
 
 function toChatAssistantMessage(message: AgentMessage, previous: unknown): { message: Record<string, unknown>; merge: boolean } | null {

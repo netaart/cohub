@@ -110,15 +110,13 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
     });
     const signed = gemini && message.content.some((block) => block.type === "thinking" ? block.signature
       : (block.type === "tool_use" || block.type === "text") && block.thoughtSignature);
-    const credential = message.meta?.credential;
-    const unknownCredential = signed && credential !== "platform" && credential !== "user";
     if (content.length) result.push({
       role: "assistant", content, api,
       provider: message.provider ?? options.fallbackProvider ?? "history",
       model: message.model ?? "history", usage: { ...createEmptyUsage(), ...message.usage },
       stopReason: message.stopReason === "tool_use" ? "toolUse" : message.stopReason ?? (calls.size ? "toolUse" : "stop"),
       ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
-      timestamp, meta: unknownCredential ? { ...meta, credential: "unknown" } : meta,
+      timestamp, meta,
     });
     const results = message.content.filter((block) => block.type === "tool_result");
     // Parallel signed responses follow call order, even when tools finish out of order.
