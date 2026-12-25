@@ -209,7 +209,7 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
 diff --git a/dist/api/transform-messages.js b/dist/api/transform-messages.js
 --- a/dist/api/transform-messages.js
 +++ b/dist/api/transform-messages.js
-@@ -85,7 +85,11 @@
+@@ -85,7 +85,17 @@
          if (msg.role === "assistant") {
              const assistantMsg = msg;
 +            const gemini = model.api === "google-generative-ai" || model.api === "google-vertex";
@@ -220,8 +220,31 @@ diff --git a/dist/api/transform-messages.js b/dist/api/transform-messages.js
 +                assistantMsg.model === model.id &&
 +                (!gemini || (credential === undefined && model.credential === undefined) ||
 +                    ((credential === "platform" || credential === "user") && credential === model.credential));
++            // Rejoin visible deltas after dropping Gemini signatures, before providers filter whitespace-only parts.
++            const joinText = !isSameModel && (assistantMsg.api === "google-generative-ai" || assistantMsg.api === "google-vertex") &&
++                assistantMsg.content.some((part) => part.textSignature || part.thinkingSignature);
++            let lastText;
              const transformedContent = assistantMsg.content.flatMap((block) => {
++                if (block.type !== "text" && block.type !== "thinking")
++                    lastText = undefined;
                  if (block.type === "thinking") {
+@@ -105,9 +115,12 @@
+                 if (block.type === "text") {
+                     if (isSameModel)
+                         return block;
+-                    return {
+-                        type: "text",
+-                        text: block.text,
+-                    };
++                    if (joinText && lastText) {
++                        lastText.text += block.text;
++                        return [];
++                    }
++                    const plain = { type: "text", text: block.text };
++                    lastText = plain;
++                    return plain;
+                 }
+                 if (block.type === "toolCall") {
 diff --git a/dist/providers/compat-schema.d.ts b/dist/providers/compat-schema.d.ts
 index f02f19adfeabb3da3362031164849a1d4e1e80c1..05ea92f3319a85b3228c757cd8bf83958ee72818 100644
 --- a/dist/providers/compat-schema.d.ts
