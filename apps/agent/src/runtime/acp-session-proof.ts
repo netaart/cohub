@@ -66,13 +66,11 @@ export function createSessionProofIssuer({ origin, audience, tenant, signingKey,
   async function prepare(request: Request, model: Target, authorize: () => Promise<SessionOwner | null>): Promise<Request> {
     request.headers.delete(HEADER);
     if (!eligible(model) || request.method !== "POST" || !request.body || request.headers.has("host") || request.headers.has("content-encoding")) return request;
+    const endpoint = `${origin}/v1beta/models/${model.id}:`;
+    if (request.url !== `${endpoint}generateContent` && request.url !== `${endpoint}streamGenerateContent?alt=sse`) return request;
     const { pathname, search } = new URL(request.url);
-    const path = `/v1beta/models/${model.id}:`;
-    if ((pathname !== `${path}generateContent` && pathname !== `${path}streamGenerateContent`)
-      || (search !== "" && search !== "?alt=sse") || request.url !== origin + pathname + search) return request;
     const bytes = new Uint8Array(await request.arrayBuffer());
     const outgoing = new Request(request, { body: bytes, redirect: "error" });
-    for (const header of ["x-track-extra", "x-llm-track-extra", "x-litellm-track-extra", "session_id", "session-id"]) outgoing.headers.delete(header);
     if (bytes.length === 0) return outgoing;
     const owner = await authorize();
     if (!owner) return outgoing;
@@ -86,6 +84,7 @@ export function createSessionProofIssuer({ origin, audience, tenant, signingKey,
     const digest = createHash("sha256").update(bytes).digest("hex");
     const message = [PROTOCOL, prefix, "POST", pathname, search.slice(1), digest].join("\n");
     outgoing.headers.set(HEADER, `${prefix}.${sign(null, Buffer.from(message), signingKey).toString("hex")}`);
+    for (const name of ["x-track-extra", "x-llm-track-extra", "x-litellm-track-extra", "session_id", "session-id"]) outgoing.headers.delete(name);
     return outgoing;
   }
   function transport(model: Target, authorize: () => Promise<SessionOwner | null>): typeof fetch {

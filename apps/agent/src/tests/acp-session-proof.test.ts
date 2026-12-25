@@ -18,9 +18,16 @@ const model = { credential: "platform", provider: "cohub", api: "google-generati
 const header = "X-ACP-Session-Proof";
 const body = ' { "contents": [{"parts":[{"text":"test-π"}]}] }\n';
 const path = `/v1beta/models/${model.id}:generateContent`;
+const streamPath = `/v1beta/models/${model.id}:streamGenerateContent`;
+const tracking = {
+  "X-Track-Extra": JSON.stringify({ user_uuid: "example-user", cohub_space_uuid: "example-space" }),
+  "X-LLM-Track-Extra": JSON.stringify({ cohub_session_uuid: "example-session" }),
+  "X-Litellm-Track-Extra": JSON.stringify({ cohub_turn_uuid: "example-turn", cohub_llm_round: 2 }),
+  session_id: "example_session", "session-id": "example-session",
+};
 function request(url = origin + path, method = "POST") {
   return new Request(url, { method, body, redirect: "follow", headers: {
-    [header]: "external", "content-type": "application/json", "X-Litellm-Track-Extra": "external", "X-Session-Affinity": "route",
+    [header]: "external", "content-type": "application/json", ...tracking, "X-Session-Affinity": "route",
   } });
 }
 
@@ -40,35 +47,58 @@ test("session proofs are opt-in, with separate Ed25519 and HMAC keys", () => {
 test("four native models bind exact bytes, method, path, query and audience; redirects are forbidden", async () => {
   const nonces = new Set();
   for (const id of ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium"]) {
-    for (const action of ["generateContent", "streamGenerateContent"]) {
-      for (const query of ["", "alt=sse"]) {
-        const pathname = `/v1beta/models/${id}:${action}`;
-        const input = request(origin + pathname + (query ? `?${query}` : ""));
-        const out = await issuer.prepare(input, { ...model, id }, async () => owner);
-        assert.equal(out.redirect, "error");
-        assert.equal(out.headers.has("x-litellm-track-extra"), false);
-        assert.equal(out.headers.get("x-session-affinity"), "route");
-        const actual = Buffer.from(await out.arrayBuffer());
-        assert.deepEqual(actual, Buffer.from(body));
-        const proof = out.headers.get(header);
-        assert.ok(proof);
-        assert.match(proof, /^v1:db_A-9:\d{10}(:[0-9a-f]{32}){6}\.[0-9a-f]{128}$/);
-        for (const raw of [...Object.values(owner), config.tenant]) assert.ok(!proof.includes(raw));
-        const [prefix, signature] = proof.split(".");
-        assert.ok(prefix && signature);
-        const fields = prefix.split(":");
-        assert.ok(fields.slice(3).every((field) => field !== "0".repeat(32)));
-        assert.ok(Math.abs(Date.now() / 1000 - Number(fields[2])) < 60);
-        assert.ok(!nonces.has(fields[3]));
-        nonces.add(fields[3]);
-        const signed = ["acp-gemini-session-v1", prefix, "POST", pathname, query, createHash("sha256").update(actual).digest("hex")].join("\n");
-        const bytes = Buffer.from(signature, "hex");
-        assert.ok(verify(null, Buffer.from(signed), publicKey, bytes));
-        for (const altered of [`${signed}\n`, signed.replace("POST", "GET"), signed.replace(id, "other"), signed.replace("db_A-9", "other"), signed.slice(0, -1)]) {
-          assert.ok(!verify(null, Buffer.from(altered), publicKey, bytes));
-        }
+    for (const [action, query] of [["generateContent", ""], ["streamGenerateContent", "alt=sse"]] as const) {
+      const pathname = `/v1beta/models/${id}:${action}`;
+      const input = request(origin + pathname + (query ? `?${query}` : ""));
+      const out = await issuer.prepare(input, { ...model, id }, async () => owner);
+      assert.equal(out.redirect, "error");
+      for (const name of Object.keys(tracking)) assert.equal(out.headers.has(name), false);
+      assert.equal(out.headers.get("x-session-affinity"), "route");
+      const actual = Buffer.from(await out.arrayBuffer());
+      assert.deepEqual(actual, Buffer.from(body));
+      const proof = out.headers.get(header);
+      assert.ok(proof);
+      assert.match(proof, /^v1:db_A-9:\d{10}(:[0-9a-f]{32}){6}\.[0-9a-f]{128}$/);
+      for (const raw of [...Object.values(owner), config.tenant]) assert.ok(!proof.includes(raw));
+      const [prefix, signature] = proof.split(".");
+      assert.ok(prefix && signature);
+      const fields = prefix.split(":");
+      assert.ok(fields.slice(3).every((field) => field !== "0".repeat(32)));
+      assert.ok(Math.abs(Date.now() / 1000 - Number(fields[2])) < 60);
+      assert.ok(!nonces.has(fields[3]));
+      nonces.add(fields[3]);
+      const signed = ["acp-gemini-session-v1", prefix, "POST", pathname, query, createHash("sha256").update(actual).digest("hex")].join("\n");
+      const bytes = Buffer.from(signature, "hex");
+      assert.ok(verify(null, Buffer.from(signed), publicKey, bytes));
+      for (const altered of [`${signed}\n`, signed.replace("POST", "GET"), signed.replace(id, "other"), signed.replace("db_A-9", "other"), signed.slice(0, -1)]) {
+        assert.ok(!verify(null, Buffer.from(altered), publicKey, bytes));
       }
     }
+  }
+  assert.equal(nonces.size, 8);
+});
+
+test("unsigned native requests retain all tracking and never retain an incoming proof", async () => {
+  for (const endpoint of [path, `${streamPath}?alt=sse`]) {
+    for (const payload of [body, ""]) {
+      const input = new Request(request(origin + endpoint), { body: payload });
+      input.headers.append("x-acp-session-proof", "second-external");
+      const expected = new Headers(input.headers);
+      expected.delete(header);
+      const out = await issuer.prepare(input, model, async () => null);
+      assert.deepEqual([...out.headers], [...expected]);
+      assert.equal(await out.text(), payload);
+    }
+  }
+});
+
+test("query must match the exact native action before authorization", async () => {
+  for (const endpoint of [`${path}?alt=sse`, `${path}?`, streamPath, `${streamPath}?`, `${streamPath}?alt=json`,
+    `${streamPath}?alt=sse&alt=sse`, `${streamPath}?alt=%73se`, `${streamPath}?alt=sse&`, `${streamPath}?alt=sse#fragment`]) {
+    const out = await issuer.prepare(request(origin + endpoint), model, async () => assert.fail("unexpected authorization"));
+    assert.equal(out.headers.has(header), false);
+    for (const [key, value] of Object.entries(tracking)) assert.equal(out.headers.get(key), value);
+    assert.equal(await out.text(), body);
   }
 });
 

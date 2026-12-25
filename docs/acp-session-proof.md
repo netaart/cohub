@@ -14,7 +14,7 @@ Signing is off by default. Explicit `COHUB_ACP_SESSION_PROOF_ENABLED=true` requi
 - `COHUB_ACP_SESSION_SIGNING_KEY_FILE`: absolute path to a dedicated Ed25519 private PEM.
 - `COHUB_ACP_SESSION_ALIAS_KEY_FILE`: absolute path to a separate random 32-byte binary HMAC key. Both files must be private regular files without group or other permissions. Do not reuse inference, gateway, archive or authentication keys.
 
-Only `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen` and `gemini-helium` on `google-generative-ai` are eligible. Signed requests use POST with `generateContent` or `streamGenerateContent` and an empty query or `alt=sse`. Each attempt uses a fresh nonce. The verifier must enforce the 60-second validity window, audience and nonce replay protection. Redirects are rejected. Keep proof values and signature material out of logs.
+Only `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen` and `gemini-helium` on `google-generative-ai` are eligible. Sign only `POST /v1beta/models/<model>:generateContent` without a query and `POST /v1beta/models/<model>:streamGenerateContent?alt=sse` with exactly that query. Always discard incoming `X-ACP-Session-Proof` values. Unsigned requests retain their original tracking and session headers. Only a freshly signed request replaces those headers with the proof; `X-Session-Affinity` remains a routing hint. Each attempt uses a fresh nonce. The verifier must enforce the 60-second validity window, audience and nonce replay protection. Redirects are rejected. Keep proof values and signature material out of logs.
 
 ## Offline fixture
 
