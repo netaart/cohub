@@ -2239,6 +2239,14 @@ function createSpaceCheckpointsApi(transport: HttpTransport, spaceId: string): S
   });
 }
 
+export function completionRequest(input: Omit<CreateSpaceCompletionInput, "stream">, stream: boolean): RequestInit {
+  return {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(stream ? { Accept: "text/event-stream" } : {}) },
+    body: JSON.stringify({ ...input, stream }),
+  };
+}
+
 export class SpaceClient {
   readonly files: SpaceFilesApi;
   readonly publicFiles: SpacePublicFilesApi;
@@ -2381,19 +2389,16 @@ export class SpaceClient {
   /**
    * Raw LLM completion. Caller fully controls messages and optional system prompt file.
    * Non-streaming JSON response. Use `streamCompletion` for SSE.
+   * Append result.message unchanged to retain signed Gemini parts and their model origin.
    */
   completion(input: Omit<CreateSpaceCompletionInput, "stream"> & { stream?: false | null }) {
     return this.transport.request<SpaceCompletionResult>(
       `/api/spaces/${this.id}/completions`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...input, stream: false }),
-      },
+      completionRequest(input, false),
     );
   }
 
-  /** Raw LLM completion with SSE events. Yields deltas; returns the final aggregated result. */
+  /** For multi-turn Gemini, append done.message unchanged; text deltas omit signed parts. */
   async *streamCompletion(
     input: Omit<CreateSpaceCompletionInput, "stream">,
     options?: { signal?: AbortSignal },
@@ -2404,18 +2409,20 @@ export class SpaceClient {
     }
 
     const raw = await this.transport.raw(`/api/spaces/${this.id}/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: JSON.stringify({ ...input, stream: true }),
+      ...completionRequest(input, true),
       signal,
     });
+    return yield* SpaceClient.readCompletionStream(raw.response, signal);
+  }
 
-    const contentType = raw.response.headers.get("content-type") ?? "";
+  /** Decode a raw completion response, preserving the final message independently of text deltas. */
+  static async *readCompletionStream(
+    response: Response,
+    signal?: AbortSignal,
+  ): AsyncGenerator<SpaceCompletionStreamEvent, SpaceCompletionResult> {
+    const contentType = response.headers.get("content-type") ?? "";
     if (!contentType.includes("text/event-stream")) {
-      const body = await raw.json().catch(() => null);
+      const body = await response.json().catch(() => null);
       if (body && typeof body === "object" && "completionId" in (body as object)) {
         const result = body as SpaceCompletionResult;
         yield {
@@ -2430,14 +2437,14 @@ export class SpaceClient {
       const message = body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string"
         ? (body as { message: string }).message
         : "Unexpected completion response";
-      throw new HttpError(message, raw.response.status, body);
+      throw new HttpError(message, response.status, body);
     }
 
-    if (!raw.response.body) {
+    if (!response.body) {
       throw new HttpError("Empty completion stream", 502, null);
     }
 
-    const reader = raw.response.body.getReader();
+    const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let result: SpaceCompletionResult | null = null;

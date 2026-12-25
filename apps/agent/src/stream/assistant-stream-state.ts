@@ -311,6 +311,7 @@ function normalizeToolCallContentBlock(block: Record<string, unknown>): ContentB
     type: "tool_use",
     id: block.id,
     name: block.name,
+    ...(typeof block.thoughtSignature === "string" && block.thoughtSignature ? { thoughtSignature: block.thoughtSignature } : {}),
     input:
       block.input && typeof block.input === "object"
         ? (block.input as Record<string, unknown>)
@@ -364,14 +365,6 @@ function mergeFinalBlockWithStreamMeta(finalBlock: ContentBlock, streamBlock: Co
   } as ContentBlock;
 }
 
-function finalBlockIdentity(block: ContentBlock): string | null {
-  if (block.type === "tool_use") return `tool_use:${block.id}`;
-  if (block.type === "tool_result") return `tool_result:${block.tool_use_id}`;
-  const streamIndex = getContentBlockStreamIndex(block);
-  if (streamIndex != null) return `${block.type}:stream:${streamIndex}`;
-  return null;
-}
-
 function streamBlockIdentity(block: ContentBlock): string | null {
   if (block.type === "tool_use") return `tool_use:${block.id}`;
   if (block.type === "tool_result") return `tool_result:${block.tool_use_id}`;
@@ -390,6 +383,7 @@ function contentBlocksCompatible(streamBlock: ContentBlock, finalBlock: ContentB
 export function mergeFinalAssistantContentWithStreamOrder(
   finalContent: unknown[],
   streamContent: ContentBlock[],
+  api?: string,
 ): ContentBlock[] {
   const normalizedFinal = finalContent
     .map((block) => normalizeFinalContentBlock(block as ContentBlock | Record<string, unknown>))
@@ -398,12 +392,21 @@ export function mergeFinalAssistantContentWithStreamOrder(
     return normalizedFinal.map(stripStreamMeta);
   }
 
+  // Signed Gemini parts have positional meaning. A partial snapshot may omit an empty part.
+  if (api === "google-generative-ai" || api === "google-vertex") {
+    const byIdentity = new Map(streamContent.map((block) => [streamBlockIdentity(block), block]));
+    return normalizedFinal.map((block, index) => {
+      const match = byIdentity.get(streamBlockIdentity(block) ?? `${block.type}:stream:${index}`);
+      return match ? mergeFinalBlockWithStreamMeta(block, match) : stripStreamMeta(block);
+    });
+  }
+
   const usedFinal = new Set<ContentBlock>();
   const ordered: ContentBlock[] = [];
   for (const streamBlock of streamContent) {
     const streamIdentity = streamBlockIdentity(streamBlock);
     const exact = streamIdentity
-      ? normalizedFinal.find((block) => !usedFinal.has(block) && finalBlockIdentity(block) === streamIdentity)
+      ? normalizedFinal.find((block) => !usedFinal.has(block) && streamBlockIdentity(block) === streamIdentity)
       : null;
     const compatible = exact ?? normalizedFinal.find((block) => !usedFinal.has(block) && contentBlocksCompatible(streamBlock, block));
     if (!compatible) continue;

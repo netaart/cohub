@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { alias, type PgTransactionConfig } from "drizzle-orm/pg-core";
 import { sessionMessages, sessionTurns, sessionTurnSegments, spaceSessions } from "@cohub/db";
 import { findLatestCompactionIndex, harnessArchiveIndexSchema, isLocalHarness, LOCAL_HARNESSES, selectRuntimeContextMessages, SYSTEM_PROMPT_MESSAGE_KIND, type HarnessKind, type RuntimeContext, type RuntimeContextMessage } from "@cohub/protocol";
 import type { db } from "../db.js";
@@ -8,7 +8,9 @@ import type { db } from "../db.js";
 type ContextInput = { spaceId: string; sessionId: string; beforeSequence?: number; throughTurnId?: string; harness?: HarnessKind; headOnly?: boolean; pendingTurnIds?: string[];
   resumingTurnId?: string };
 type ContextDatabase = Pick<typeof db, "select">;
-type ContextReaderDatabase = Pick<typeof db, "select" | "transaction">;
+type ContextReaderDatabase = ContextDatabase & {
+  transaction<T>(read: (tx: ContextDatabase) => Promise<T>, config?: PgTransactionConfig): Promise<T>;
+};
 type TurnRange = { sourceSessionId: string; fromSequence: number; toSequence: number | null };
 const asMeta = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
 const UNSETTLED_TURN_STATUSES = new Set(["running", "abort_requested"]);

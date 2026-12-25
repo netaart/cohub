@@ -7,7 +7,7 @@ export type Timing = {
 };
 
 export type ContentBlock =
-  | { type: "text"; text: string; _meta?: ContentBlockMeta }
+  | { type: "text"; text: string; thoughtSignature?: string; _meta?: ContentBlockMeta }
   | { type: "thinking"; thinking: string; signature?: string; redacted?: boolean; _meta?: ContentBlockMeta }
   | {
       type: "image";
@@ -27,6 +27,7 @@ export type ContentBlock =
       id: string;
       name: string;
       input: Record<string, unknown>;
+      thoughtSignature?: string;
       _meta?: ContentBlockMeta;
     }
   | {

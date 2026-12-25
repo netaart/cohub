@@ -1,3 +1,129 @@
+diff --git a/dist/api/google-generative-ai.js b/dist/api/google-generative-ai.js
+--- a/dist/api/google-generative-ai.js
++++ b/dist/api/google-generative-ai.js
+@@ -14,4 +14,20 @@
+ export const stream = (model, context, options) => {
+-    const stream = new AssistantMessageEventStream();
+     const normalizedContext = collapseSystemMessages(context);
++    const request = async () => {
++        const apiKey = options?.apiKey;
++        if (!apiKey) {
++            throw new Error(`No API key for provider: ${model.provider}`);
++        }
++        const client = createClient(model, apiKey, options?.headers, options?.identity, options?.fetch);
++        let params = buildParams(model, normalizedContext, options);
++        const nextParams = await options?.onPayload?.(params, model);
++        if (nextParams !== undefined) {
++            params = nextParams;
++        }
++        return retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
++    };
++    return readGoogleStream(model, request(), options);
++};
++export const readGoogleStream = (model, chunks, options) => {
++    const stream = new AssistantMessageEventStream();
+     (async () => {
+@@ -34,14 +50,4 @@
+         };
+         try {
+-            const apiKey = options?.apiKey;
+-            if (!apiKey) {
+-                throw new Error(`No API key for provider: ${model.provider}`);
+-            }
+-            const client = createClient(model, apiKey, options?.headers, options?.identity, options?.fetch);
+-            let params = buildParams(model, normalizedContext, options);
+-            const nextParams = await options?.onPayload?.(params, model);
+-            if (nextParams !== undefined) {
+-                params = nextParams;
+-            }
+-            const googleStream = await retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
++            const googleStream = await chunks;
+             stream.push({ type: "start", partial: output });
+@@ -62,9 +68,13 @@
+                 const candidate = chunk.candidates?.[0];
+                 if (candidate?.content?.parts) {
+-                    for (const part of candidate.content.parts) {
++                    for (const raw of candidate.content.parts) {
++                        const part = raw.thoughtSignature && raw.text === undefined && !raw.functionCall && !raw.inlineData && !raw.fileData
++                            ? { ...raw, text: "" } : raw;
+                         if (part.text !== undefined) {
+                             const isThinking = isThinkingPart(part);
++                            // A signed part owns its position, even between two deltas of the same type.
+                             if (!currentBlock ||
++                                part.thoughtSignature || currentBlock.thinkingSignature || currentBlock.textSignature ||
+                                 (isThinking && currentBlock.type !== "thinking") ||
+                                 (!isThinking && currentBlock.type !== "text")) {
+                                 if (currentBlock) {
+diff --git a/dist/api/google-generative-ai.d.ts b/dist/api/google-generative-ai.d.ts
+--- a/dist/api/google-generative-ai.d.ts
++++ b/dist/api/google-generative-ai.d.ts
+@@ -11,2 +11,3 @@
+ export declare const stream: StreamFunction<"google-generative-ai", GoogleOptions>;
++export declare function readGoogleStream(model: Parameters<typeof stream>[0], chunks: AsyncIterable<Pick<import("@google/genai").GenerateContentResponse, "candidates">>, options?: GoogleOptions): ReturnType<typeof stream>;
+ export declare const streamSimple: StreamFunction<"google-generative-ai", SimpleStreamOptions>;
+diff --git a/dist/api/google-vertex.js b/dist/api/google-vertex.js
+--- a/dist/api/google-vertex.js
++++ b/dist/api/google-vertex.js
+@@ -17,4 +17,20 @@
+ export const stream = (model, context, options) => {
+-    const stream = new AssistantMessageEventStream();
+     const normalizedContext = collapseSystemMessages(context);
++    const request = async () => {
++        const apiKey = resolveApiKey(options);
++        // Create the client using either a Vertex API key, if provided, or ADC with project and location
++        const client = apiKey
++            ? createClientWithApiKey(model, apiKey, options?.headers, options?.identity, options?.fetch)
++            : createClient(model, resolveProject(options), resolveLocation(options), options?.headers, options?.env, options?.identity, options?.fetch);
++        let params = buildParams(model, normalizedContext, options);
++        const nextParams = await options?.onPayload?.(params, model);
++        if (nextParams !== undefined) {
++            params = nextParams;
++        }
++        return retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
++    };
++    return readGoogleStream(model, request(), options);
++};
++export const readGoogleStream = (model, chunks, options) => {
++    const stream = new AssistantMessageEventStream();
+     (async () => {
+@@ -37,14 +53,4 @@
+         };
+         try {
+-            const apiKey = resolveApiKey(options);
+-            // Create the client using either a Vertex API key, if provided, or ADC with project and location
+-            const client = apiKey
+-                ? createClientWithApiKey(model, apiKey, options?.headers, options?.identity, options?.fetch)
+-                : createClient(model, resolveProject(options), resolveLocation(options), options?.headers, options?.env, options?.identity, options?.fetch);
+-            let params = buildParams(model, normalizedContext, options);
+-            const nextParams = await options?.onPayload?.(params, model);
+-            if (nextParams !== undefined) {
+-                params = nextParams;
+-            }
+-            const googleStream = await retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
++            const googleStream = await chunks;
+             stream.push({ type: "start", partial: output });
+@@ -65,9 +71,13 @@
+                 const candidate = chunk.candidates?.[0];
+                 if (candidate?.content?.parts) {
+-                    for (const part of candidate.content.parts) {
++                    for (const raw of candidate.content.parts) {
++                        const part = raw.thoughtSignature && raw.text === undefined && !raw.functionCall && !raw.inlineData && !raw.fileData
++                            ? { ...raw, text: "" } : raw;
+                         if (part.text !== undefined) {
+                             const isThinking = isThinkingPart(part);
++                            // A signed part owns its position, even between two deltas of the same type.
+                             if (!currentBlock ||
++                                part.thoughtSignature || currentBlock.thinkingSignature || currentBlock.textSignature ||
+                                 (isThinking && currentBlock.type !== "thinking") ||
+                                 (!isThinking && currentBlock.type !== "text")) {
+                                 if (currentBlock) {
+diff --git a/dist/api/google-vertex.d.ts b/dist/api/google-vertex.d.ts
+--- a/dist/api/google-vertex.d.ts
++++ b/dist/api/google-vertex.d.ts
+@@ -13,2 +13,3 @@
+ export declare const stream: StreamFunction<"google-vertex", GoogleVertexOptions>;
++export declare function readGoogleStream(model: Parameters<typeof stream>[0], chunks: AsyncIterable<Pick<import("@google/genai").GenerateContentResponse, "candidates">>, options?: GoogleVertexOptions): ReturnType<typeof stream>;
+ export declare const streamSimple: StreamFunction<"google-vertex", SimpleStreamOptions>;
 diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts
 index 71151eb06b7e9b39f8c0fa126c79e949f7e1dcf5..8ac520036ca71a597fd8400a025fdecf9eb0859b 100644
 --- a/dist/api/google-shared.d.ts
