@@ -10,7 +10,29 @@ import (
 	"sync"
 )
 
-func DialerFor(spec string, logger *slog.Logger) (Dialer, error) {
+// Consent is how a desktop that asks before it shares its screen gets its answer.
+type Consent struct {
+	Path string // keeps the permission, for this share alone
+	Ask  bool   // someone is at the computer to answer
+}
+
+// ErrConsent reports a screen that someone at the computer has to allow first.
+var ErrConsent = errorf(CodeUnavailable, "someone at this computer has to allow sharing its screen")
+
+// Permission is what someone at the computer allowed.
+type Permission struct {
+	Remembered bool
+	Input      bool
+	Clipboard  bool // to type what the keyboard layout lacks
+}
+
+// Allow asks for the permission that a Dialer without Ask needs, on a desktop
+// that has such a question; asking runs once it is on the screen.
+func Allow(ctx context.Context, consent Consent, logger *slog.Logger, asking func()) (Permission, error) {
+	return allowOnDesktop(ctx, consent, logger, asking)
+}
+
+func DialerFor(spec string, consent Consent, logger *slog.Logger) (Dialer, error) {
 	spec = strings.TrimSpace(spec)
 	switch {
 	case spec == "":
@@ -27,7 +49,7 @@ func DialerFor(spec string, logger *slog.Logger) (Dialer, error) {
 			return dialer.DialContext(ctx, "unix", path)
 		}, nil
 	default:
-		return platformDialer(spec, logger)
+		return platformDialer(spec, consent, logger)
 	}
 }
 

@@ -2,6 +2,7 @@ package rtc
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -44,6 +45,8 @@ func (p *syntheticProvider) serve(ctx context.Context, rw io.ReadWriteCloser) {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}()
+		case "capture":
+			return display.CaptureResult{MimeType: "image/jpeg", Data: base64.StdEncoding.EncodeToString([]byte{byte(p.inputs.Load())}), Width: 640, Height: 360}, nil
 		case "input":
 			var batch display.InputBatch
 			_ = json.Unmarshal(raw, &batch)

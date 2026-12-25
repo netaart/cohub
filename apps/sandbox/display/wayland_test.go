@@ -13,7 +13,7 @@ func TestAutoPrefersWaylandOverXWayland(t *testing.T) {
 	t.Setenv("DISPLAY", ":1")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-none")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	if _, err := DialerFor("auto", slog.Default()); err == nil || !strings.Contains(err.Error(), "Wayland") {
+	if _, err := DialerFor("auto", Consent{}, slog.Default()); err == nil || !strings.Contains(err.Error(), "Wayland") {
 		t.Fatalf("got %v, want a Wayland error", err)
 	}
 }

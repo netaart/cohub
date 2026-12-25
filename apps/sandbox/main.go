@@ -133,6 +133,7 @@ func main() {
 	localRelay := flag.String("relay", "", "local mode: gateway relay control url (wss://…/sandbox/relay)")
 	machineMode := flag.Bool("machine", false, "serve this machine's Spaces over the Cohub relay")
 	machineConfigPath := flag.String("config", "", "machine mode: path of the machine config the CLI writes")
+	allowScreenMode := flag.Bool("allow-screen", false, "machine mode: ask this desktop to let the machine's owner see its screen, then exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(env.ResolveSandboxVersion(buildVersion))
@@ -145,6 +146,13 @@ func main() {
 	}
 	logger := slog.New(handler)
 
+	if *allowScreenMode {
+		if err := allowScreen(*machineConfigPath, logger); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *machineMode {
 		os.Exit(runMachine(logger, *machineConfigPath))
 	}
@@ -204,7 +212,8 @@ func buildRuntime(
 
 	displaySpec := os.Getenv("COHUB_DISPLAY")
 	_ = os.Unsetenv("COHUB_DISPLAY")
-	dial, err := display.DialerFor(displaySpec, logger)
+	consent := display.Consent{Path: screenPermission(cfg.WorkspaceDir), Ask: true}
+	dial, err := display.DialerFor(displaySpec, consent, logger)
 	if err != nil {
 		logger.Warn("display provider disabled", slog.String("error", err.Error()))
 	}
@@ -221,7 +230,7 @@ func buildRuntime(
 	currentDisplay := &atomic.Pointer[string]{}
 	currentDisplay.Store(&displaySpec)
 	setDisplay := func(spec string) error {
-		next, err := display.DialerFor(spec, logger)
+		next, err := display.DialerFor(spec, consent, logger)
 		if err != nil {
 			return err
 		}

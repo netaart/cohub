@@ -66,6 +66,7 @@ type Manager struct {
 	mu           sync.Mutex
 	sessions     map[string]*session
 	reserved     int
+	sockets      int
 	cursors      map[string]cursorState
 	cursorTimers map[string]*time.Timer
 }
@@ -76,6 +77,9 @@ func NewManager(hub *display.Hub, logger *slog.Logger) *Manager {
 		cursors: map[string]cursorState{}, cursorTimers: map[string]*time.Timer{},
 	}
 }
+
+// ErrBusy refuses a viewer when enough already watch.
+var ErrBusy = &display.Error{Code: display.CodeBusy, Message: fmt.Sprintf("at most %d viewers at once", MaxSessions)}
 
 func invalid(format string, args ...any) error {
 	return &display.Error{Code: display.CodeInvalid, Message: fmt.Sprintf(format, args...)}
@@ -99,7 +103,7 @@ func (m *Manager) Open(ctx context.Context, params OpenParams) (OpenResult, erro
 	}
 	if len(m.sessions)+m.reserved >= MaxSessions {
 		m.mu.Unlock()
-		return OpenResult{}, &display.Error{Code: display.CodeBusy, Message: fmt.Sprintf("at most %d viewers at once", MaxSessions)}
+		return OpenResult{}, ErrBusy
 	}
 	m.reserved++
 	m.mu.Unlock()

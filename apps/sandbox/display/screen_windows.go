@@ -83,7 +83,7 @@ var (
 	dpiErr  error
 )
 
-func platformDialer(spec string, logger *slog.Logger) (Dialer, error) {
+func platformDialer(spec string, _ Consent, logger *slog.Logger) (Dialer, error) {
 	if spec != "auto" && spec != "windows" {
 		return nil, fmt.Errorf("unknown display spec %q", spec)
 	}

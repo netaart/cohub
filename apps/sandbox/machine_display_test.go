@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"image/jpeg"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestMachineDisplay(t *testing.T) {
@@ -82,4 +85,107 @@ func TestMachineDisplay(t *testing.T) {
 	allow("mine", time.Minute)
 	write(config, "{")
 	request(click, 403)
+}
+
+type liveSocket struct {
+	ctx      context.Context
+	accepted string
+	in       chan string
+	out      chan map[string]any
+}
+
+func (s *liveSocket) Context() context.Context                 { return s.ctx }
+func (s *liveSocket) Accept(protocol string) error             { s.accepted = protocol; return nil }
+func (s *liveSocket) Close(websocket.StatusCode, string) error { return nil }
+func (s *liveSocket) ReadMessage(ctx context.Context) (websocket.MessageType, []byte, error) {
+	select {
+	case text := <-s.in:
+		return websocket.MessageText, []byte(text), nil
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	}
+}
+func (s *liveSocket) WriteMessage(_ context.Context, kind websocket.MessageType, data []byte) error {
+	message := map[string]any{"type": "still"}
+	if kind == websocket.MessageText {
+		message = nil
+		if err := json.Unmarshal(data, &message); err != nil {
+			return err
+		}
+	}
+	s.out <- message
+	return nil
+}
+
+func TestMachineLiveDisplay(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "machine.json")
+	grant := config + ".display.json"
+	allow := func() {
+		data, _ := json.Marshal(map[string]any{"machineId": "mine", "until": time.Now().Add(time.Minute).UnixMilli()})
+		if err := os.WriteFile(grant, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(config, []byte(`{"apiUrl":"https://example.test","credential":"chm_test","machineId":"mine"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := machineRouter{display: &machineDisplay{configPath: config, machineID: "mine", logger: slog.Default(), spec: "test"}}
+	if serve, _ := r.Socket([]string{"display:input"}, "/display/live", nil); serve != nil {
+		t.Fatal("served a viewer who may not see the screen")
+	}
+	watch := func(scope ...string) (*liveSocket, chan error) {
+		serve, message := r.Socket(scope, "/display/live?user=u1", nil)
+		if serve == nil {
+			t.Fatal(message)
+		}
+		socket := &liveSocket{ctx: t.Context(), in: make(chan string, 4), out: make(chan map[string]any, 256)}
+		ended := make(chan error, 1)
+		go func() { ended <- serve(t.Context(), socket) }()
+		return socket, ended
+	}
+	expect := func(socket *liveSocket, kind string) map[string]any {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case message := <-socket.out:
+				if message["type"] == kind {
+					return message
+				}
+			case <-deadline:
+				t.Fatalf("no %s came", kind)
+			}
+		}
+	}
+
+	refused, _ := watch("display:read")
+	if closed := expect(refused, "closed"); closed["reason"] != "off" || refused.accepted != liveProtocol {
+		t.Fatalf("without consent: %v", closed)
+	}
+
+	allow()
+	viewer, viewerEnded := watch("display:read")
+	if ready := expect(viewer, "ready"); ready["control"] != false {
+		t.Fatalf("a viewer got control: %v", ready)
+	}
+	expect(viewer, "still")
+	owner, ownerEnded := watch("display:read", "display:input")
+	if ready := expect(owner, "ready"); ready["control"] != true {
+		t.Fatalf("the owner got no control: %v", ready)
+	}
+
+	if err := os.Remove(grant); err != nil {
+		t.Fatal(err)
+	}
+	for socket, ended := range map[*liveSocket]chan error{viewer: viewerEnded, owner: ownerEnded} {
+		if closed := expect(socket, "closed"); closed["reason"] != "off" {
+			t.Fatalf("after consent was withdrawn: %v", closed)
+		}
+		<-ended
+	}
+	r.display.mu.Lock()
+	defer r.display.mu.Unlock()
+	if r.display.screen != nil {
+		t.Fatal("the desktop was not let go")
+	}
 }
