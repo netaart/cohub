@@ -426,7 +426,7 @@ export class MachineTunnel extends DurableObject<Env> {
       entry.wakeBody?.();
     }
     this.pending.clear();
-    for (const open of this.opening.values()) open({ status: 502, error: reason });
+    for (const open of this.opening.values()) open({ status: 503, error: reason });
     for (const peer of this.ctx.getWebSockets("peer")) {
       try {
         peer.close(1012, reason);

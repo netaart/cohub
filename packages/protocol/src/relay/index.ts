@@ -36,6 +36,10 @@ export const RELAY_CLOSE = {
   revoked: 4403,
 } as const;
 
+/** The subprotocols of a live screen: its own, and one that carries the token after this prefix. */
+export const DISPLAY_LIVE_PROTOCOL = "cohub-display";
+export const DISPLAY_LIVE_TOKEN = "cohub-token.";
+
 /**
  * `folders:read` lists the folders a machine allows, and `runs:read` reads a run's output; they belong
  * to a token for the machine, not a Space.

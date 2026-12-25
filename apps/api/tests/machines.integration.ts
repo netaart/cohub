@@ -422,14 +422,15 @@ test("display tickets require the owner, not a grant, app or execution token", a
   assert.equal((await request({ type: "user", user: { uuid: "display-guest" } }, "input", "screenhost/gpu")).status, 404);
   assert.equal((await request(owner, "snapshot", "screenhost/gpu")).status, 200);
   assert.equal((await request(owner, "enable")).status, 400);
-  for (const action of ["snapshot", "input"]) {
+  for (const [action, scope] of [["snapshot", ["display:read"]], ["input", ["display:input"]], ["live", ["display:read", "display:input"]]] as const) {
     const response = await request(owner, action);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
     const ticket = await response.json() as { token: string; url: string };
     assert.equal(ticket.url, `${relay.url}/machines/${machine.id}/display/${action}`);
     const claims = JSON.parse(Buffer.from(ticket.token.split(".")[1] ?? "", "base64url").toString());
-    assert.deepEqual([claims.sub, claims.mid, claims.space, claims.scope, claims.exp - claims.iat], ["display-owner", machine.id, "", [action === "snapshot" ? "display:read" : "display:input"], 30]);
+    assert.deepEqual([claims.sub, claims.mid, claims.space, claims.scope, claims.exp - claims.iat], ["display-owner", machine.id, "", scope, 30]);
+    assert.equal(Array.isArray((ticket as { iceServers?: unknown }).iceServers), action === "live");
   }
   await machines.removeMachine("display-owner", "gpu");
   assert.equal((await request(owner)).status, 404);
