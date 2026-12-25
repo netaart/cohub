@@ -20,7 +20,7 @@ type RequestInitWithFetch = RequestInit & {
 
 const responseBodyForError = async (response: Response) => {
   const contentType = response.headers.get("content-type") ?? "";
-  return contentType.includes("application/json")
+  return /[/+]json\b/i.test(contentType)
     ? await response.json().catch(() => null)
     : await response.text().catch(() => response.statusText);
 };
@@ -30,8 +30,8 @@ const isFailure = (response: Response) => !response.ok && response.status !== 30
 const messageFromErrorBody = (body: unknown, fallback: string) => {
   if (typeof body === "string") return body.trim() || fallback;
   if (body && typeof body === "object") {
-    const errorBody = body as { message?: unknown };
-    if (typeof errorBody.message === "string" && errorBody.message.trim()) return errorBody.message;
+    const { message, title } = body as { message?: unknown; title?: unknown };
+    for (const text of [message, title]) if (typeof text === "string" && text.trim()) return text;
   }
   return fallback;
 };

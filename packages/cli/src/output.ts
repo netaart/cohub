@@ -200,6 +200,12 @@ function diagnosticDetailFromBody(body: unknown): string | null {
   return `${lines.join("; ")}${suffix}`;
 }
 
+function supportIdFromBody(body: unknown): string | null {
+  const { upstream, ray_id: rayId } = (body ?? {}) as { upstream?: { logId?: unknown }; ray_id?: unknown };
+  if (typeof upstream?.logId === "string") return `log ID: ${upstream.logId}`;
+  return typeof rayId === "string" ? `Cloudflare ray: ${rayId}` : null;
+}
+
 function debugErrorMetaFromBody(body: unknown): string[] {
   if (!body || typeof body !== "object") return [];
   const errorBody = body as {
@@ -275,6 +281,8 @@ export function handleHttp(e: unknown, hint?: string): never {
   const detailParts: string[] = [];
   if (diagnosticDetail) detailParts.push(diagnosticDetail);
   if (presentation?.detail) detailParts.push(presentation.detail);
+  const supportId = supportIdFromBody(body);
+  if (supportId) detailParts.push(supportId);
   if (hint) detailParts.push(hint);
   else if (status === 401) detailParts.push(unauthorizedHint());
   if (process.env.COHUB_DEBUG_ERRORS) {

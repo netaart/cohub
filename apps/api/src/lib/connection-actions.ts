@@ -1,11 +1,14 @@
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { ConnectionError, ConnectorDownload, type ConnectorUpload } from "@cohub/core/connections";
+import { createLogger } from "@cohub/infra/logging";
 import {
   CONNECTION_ACTION_FILE_MAX_BYTES,
   CONNECTION_ACTION_FILE_NAME_HEADER,
   CONNECTION_ERROR_CODES as CODES,
 } from "@cohub/protocol";
+
+const logger = createLogger({ serviceName: "cohub-api" });
 
 const JSON_EXAMPLE = "Send JSON { \"input\": { ... } }, or multipart with an \"input\" JSON part and a \"file\" part";
 
@@ -58,14 +61,28 @@ export async function readConnectionActionRequest(c: Context): Promise<Connectio
   }
 }
 
+export function connectionErrorResponse(c: Context, error: unknown): Response {
+  if (!(error instanceof ConnectionError)) throw error;
+  if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
+  return c.json({ message: error.message, code: error.code, scopes: error.scopes, upstream: error.upstream }, error.status);
+}
+
 export async function connectionActionResponse(c: Context, run: () => Promise<unknown>): Promise<Response> {
   let result: unknown;
   try {
     result = await run();
   } catch (error) {
-    if (!(error instanceof ConnectionError)) throw error;
-    if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
-    return c.json({ message: error.message, code: error.code, ...(error.scopes ? { scopes: error.scopes } : {}) }, error.status);
+    if (error instanceof ConnectionError) {
+      // Without the message: services quote what was sent in it.
+      logger.warn("[Connections] action failed", {
+        path: c.req.path,
+        status: error.status,
+        code: error.code,
+        upstreamCode: error.upstream?.code,
+        upstreamLogId: error.upstream?.logId,
+      });
+    }
+    return connectionErrorResponse(c, error);
   }
   if (!(result instanceof ConnectorDownload)) return c.json({ result });
   if (result.size !== null && result.size > CONNECTION_ACTION_FILE_MAX_BYTES) {

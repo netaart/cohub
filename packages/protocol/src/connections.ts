@@ -274,6 +274,7 @@ export const CONNECTION_ERROR_CODES = {
   inputInvalid: "connection_input_invalid",
   rateLimited: "connection_rate_limited",
   providerError: "connection_provider_error",
+  providerRejected: "connection_provider_rejected",
   accessDenied: "connection_access_denied",
   credentialsRejected: "connection_credentials_rejected",
   inUse: "connection_in_use",
@@ -310,6 +311,8 @@ export const SPACE_CHANNEL_ERROR_CODES = {
 } as const;
 
 export type SpaceChannelErrorCode = (typeof SPACE_CHANNEL_ERROR_CODES)[keyof typeof SPACE_CHANNEL_ERROR_CODES];
+
+export type ConnectionUpstreamError = { code: number; message: string; logId: string | null };
 
 export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[keyof typeof CONNECTION_ERROR_CODES];
 

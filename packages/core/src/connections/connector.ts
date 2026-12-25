@@ -1,4 +1,4 @@
-import { type ConnectionRepositoryAccess, type ConnectorAccessLevel, type ConnectorActionEffect, type ConnectorActionFile, type ConnectorId, scopesForAccess } from "@cohub/protocol";
+import { type ConnectionRepositoryAccess, type ConnectionUpstreamError, type ConnectorAccessLevel, type ConnectorActionEffect, type ConnectorActionFile, type ConnectorId, scopesForAccess } from "@cohub/protocol";
 import type * as z from "zod";
 
 export type ConnectorFields = Record<string, string>;
@@ -220,6 +220,7 @@ export class ServiceResponseError extends Error {
     message: string,
     readonly body: unknown,
     readonly retryAfterSec?: number,
+    readonly detail: { rejected?: boolean; upstream?: ConnectionUpstreamError } = {},
   ) {
     super(message);
     this.name = "ServiceResponseError";

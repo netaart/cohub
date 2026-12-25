@@ -24,7 +24,7 @@ import {
   startConnectionAuthorization,
   submitConnectionAuthorizationCode,
 } from "../connections.js";
-import { connectionActionBodyLimit, connectionActionResponse, readConnectionActionRequest } from "../lib/connection-actions.js";
+import { connectionActionBodyLimit, connectionActionResponse, connectionErrorResponse, readConnectionActionRequest } from "../lib/connection-actions.js";
 import { mayUseConnections } from "../lib/connection-authority.js";
 import { requireValidId, type RequestPrincipal } from "../lib/middleware.js";
 import { announceChannels } from "../channel-events.js";
@@ -45,9 +45,7 @@ async function respond<T>(c: Context, run: () => Promise<T>, status: 200 | 201 =
   try {
     return c.json(await run() as object, status);
   } catch (error) {
-    if (!(error instanceof ConnectionError)) throw error;
-    if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
-    return c.json({ message: error.message, code: error.code, ...(error.scopes ? { scopes: error.scopes } : {}) }, error.status);
+    return connectionErrorResponse(c, error);
   }
 }
 

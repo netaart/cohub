@@ -5,10 +5,19 @@ import { feishuData, feishuFile, pageOf } from "./api.js";
 export const RECEIVER_TYPES = ["chat_id", "open_id", "union_id", "user_id", "email"] as const;
 const MESSAGE_TYPES = ["text", "post", "interactive", "image", "media", "audio", "file", "share_chat", "share_user"] as const;
 
+function isJsonObject(text: string) {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 const messageBody = {
   text: z.string().min(1).max(30_000).optional().describe("Plain text to send; shorthand for msgType text"),
   msgType: z.enum(MESSAGE_TYPES).optional(),
-  content: z.union([z.string().min(1), z.record(z.string(), z.unknown())]).optional()
+  content: z.union([z.string().refine(isJsonObject, "A content string must be a JSON object, such as {\"text\":\"hi\"}"), z.record(z.string(), z.unknown())]).optional()
     .describe("Feishu message content for msgType, as an object or JSON string, e.g. a card for interactive"),
 };
 
@@ -185,7 +194,7 @@ export const messagesActions: Record<string, ConnectorActionDefinition> = {
     },
   }),
   send_message: defineAction({
-    description: "Send a message as you to a chat, or to a person by open id or email. Use text for plain text, or msgType with content for rich text (post) and cards (interactive).",
+    description: "Send a message as you to a chat, or to a person by open id or email. Use text for plain text, or msgType with content for rich text (post) and cards (interactive). Feishu usually refuses external groups (code 230027): send those from its app, or as a bot that is in the group.",
     effect: "write",
     scopes: SEND,
     input: withMessage({
@@ -202,7 +211,7 @@ export const messagesActions: Record<string, ConnectorActionDefinition> = {
     },
   }),
   reply_message: defineAction({
-    description: "Reply to a message as you, optionally in its thread.",
+    description: "Reply to a message as you, optionally in its thread. Feishu usually refuses external groups, as with send_message.",
     effect: "write",
     scopes: SEND,
     input: withMessage({ messageId, inThread: z.boolean().optional(), uuid: z.string().min(1).max(50).optional() }),

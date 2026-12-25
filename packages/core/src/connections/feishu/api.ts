@@ -20,6 +20,12 @@ const PERMISSION_MISSING = new Set([10023, 11223, 11229, 11241, 99991672, 999916
 const RATE_LIMITED = new Set([11232, 11233, 11247, 230020, 230047, 1061045, 99991400, 1000004, 1000005]);
 export const FEISHU_APP_REJECTED = new Set([4001, 10005, 10012, 10013, 10014, 10015, 20002, 20013, 20014, 99991543]);
 
+const HINTS: Record<number, string> = {
+  230027: "The chat may be external, where Feishu limits its API, or the app may lack a permission",
+  230049: "It may still go through: check the chat before sending it again",
+};
+const UPSTREAM_MESSAGE_MAX = 500;
+
 export type FeishuEnvelope = { code: number; msg?: string; data?: Record<string, unknown> } & Record<string, unknown>;
 
 function statusOf(httpStatus: number, code: number): number {
@@ -46,13 +52,19 @@ export async function feishuCall(
     throw new ServiceResponseError(response.ok ? 502 : response.status, `Unexpected response (HTTP ${response.status})`, body);
   }
   if (response.ok && envelope.code === 0) return envelope;
-  throw feishuFailure(response.status, envelope);
+  throw feishuFailure(response, envelope);
 }
 
-export function feishuFailure(httpStatus: number, body: unknown): ServiceResponseError {
+export function feishuFailure({ status: httpStatus, headers }: Response, body: unknown): ServiceResponseError {
   const envelope = body as Partial<FeishuEnvelope> | null;
   if (!envelope || typeof envelope.code !== "number") return new ServiceResponseError(httpStatus >= 400 ? httpStatus : 502, `Unexpected response (HTTP ${httpStatus})`, body);
-  return new ServiceResponseError(statusOf(httpStatus, envelope.code), `${envelope.msg || "request failed"} (code ${envelope.code})`, body);
+  const { code } = envelope;
+  const message = String(envelope.msg || "request failed").slice(0, UPSTREAM_MESSAGE_MAX);
+  const logId = (envelope.error as { log_id?: unknown } | undefined)?.log_id;
+  return new ServiceResponseError(statusOf(httpStatus, code), `${message} (code ${code})${HINTS[code] ? `. ${HINTS[code]}` : ""}`, body, undefined, {
+    rejected: httpStatus >= 400 && httpStatus < 500,
+    upstream: { code, message, logId: typeof logId === "string" ? logId : headers.get("x-tt-logid") },
+  });
 }
 
 /** Feishu answers a failed download as JSON without a file name; a .json attachment carries one. */
@@ -61,7 +73,7 @@ export async function feishuFile(context: ConnectorContext, path: string, query:
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   const response = await context.fetch(url.toString(), { headers: { Authorization: `Bearer ${context.accessToken}` }, signal: context.signal });
   const failed = !response.ok || (response.headers.get("content-type")?.includes("application/json") && !response.headers.get("content-disposition"));
-  if (failed) throw feishuFailure(response.status, await response.json().catch(() => null));
+  if (failed) throw feishuFailure(response, await response.json().catch(() => null));
   return response;
 }
 

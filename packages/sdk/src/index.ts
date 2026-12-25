@@ -106,6 +106,7 @@ export type {
   ConnectionChat,
   ConnectionCreateInput,
   ConnectionErrorCode,
+  ConnectionUpstreamError,
   ConnectionRepositoryAccess,
   ConnectionHealthEvent,
   ConnectionSession,

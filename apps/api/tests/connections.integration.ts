@@ -82,8 +82,8 @@ const googleDocs = "https://www.googleapis.com/auth/documents";
 let githubUserId = 4;
 const APP_ID = "cli_a1b2c3d4e5f6a7b8";
 const APP_SECRET = "s3cretS3cretS3cretS3cretS3cret00";
-const FEISHU_SCOPES = "offline_access docx:document:readonly wiki:node:read bitable:app:readonly";
-const feishu = { tenantTokens: 0, userRefreshes: 0, revoked: new Set<string>(), refreshExpired: false, tenantOutage: false };
+const FEISHU_SCOPES = "offline_access im:message im:message.send_as_user docx:document:readonly wiki:node:read bitable:app:readonly";
+const feishu = { tenantTokens: 0, userRefreshes: 0, revoked: new Set<string>(), refreshExpired: false, tenantOutage: false, send: null as { status: number; body: Record<string, unknown> } | null };
 const feishuCalls: Array<{ path: string; query: URLSearchParams; body: Record<string, unknown> | null; auth: string | null }> = [];
 
 const discordGrants: URLSearchParams[] = [];
@@ -136,6 +136,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
       case "/bot/v3/info":
         return ok({ bot: { app_name: "Cohub Bot", avatar_url: "https://img.test/bot.png", open_id: "ou_bot" } });
       case "/im/v1/messages":
+      case "/im/v1/messages/om_1/reply":
+        if (feishu.send) return new Response(JSON.stringify(feishu.send.body), { status: feishu.send.status, headers: { "x-tt-logid": "log-header" } });
         return ok({ data: { message_id: "om_1", chat_id: "oc_1", create_time: "1700000000000" } });
       case "/im/v1/files": {
         const form = init?.body as FormData;
@@ -588,6 +590,21 @@ test("a Feishu user connects with their own app; renewal keeps it signed in unti
   assert.deepEqual(await connections.renewDue(), { due: 1, renewed: 0, failed: 1 });
   assert.equal((await rowOf(connection.id)).status, "needs_reauth");
   feishu.refreshExpired = false;
+});
+
+test("a message Feishu refuses comes back with its code and log id, apart from an outage", async () => {
+  const { completion } = await consent("user-r", undefined, { connector: "feishu", fields: { appId: APP_ID, appSecret: APP_SECRET } });
+  const { id } = await (await complete("user-r", completion)).json() as { id: string };
+  const failure = async (status: number, body: Record<string, unknown>) => {
+    feishu.send = { status, body };
+    const response = await call(asUser("user-r"), "POST", `/api/me/connections/${id}/actions/reply_message`, { input: { messageId: "om_1", text: "hi" } });
+    const { code, upstream } = await response.json() as { code: string; upstream?: unknown };
+    return [response.status, code, upstream];
+  };
+  assert.deepEqual(await failure(400, { code: 230027, msg: "access denied" }),
+    [400, "connection_provider_rejected", { code: 230027, message: "access denied", logId: "log-header" }]);
+  assert.deepEqual((await failure(200, { code: 1663999, msg: "internal error" })).slice(0, 2), [502, "connection_provider_error"]);
+  feishu.send = null;
 });
 
 test("a Slack workspace installs the app, and its signed events reach the node listening for it", async () => {

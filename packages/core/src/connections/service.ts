@@ -432,9 +432,11 @@ export function createConnections(options: ConnectionsOptions) {
       await requireReauth(row, `${connector.name} rejected the access token`);
       return reauthError(connector);
     }
-    if (error.status === 403) return new ConnectionError(403, CODES.accessDenied, `${connector.name} refused the request: ${error.message}`);
-    if (error.status === 429) return new ConnectionError(429, CODES.rateLimited, `${connector.name} is rate limiting this connection. Retry later.`, { retryAfterSec: error.retryAfterSec });
-    return new ConnectionError(502, CODES.providerError, `${connector.name} answered ${error.status}: ${error.message}`);
+    const { rejected, upstream } = error.detail;
+    if (error.status === 403) return new ConnectionError(403, CODES.accessDenied, `${connector.name} refused the request: ${error.message}`, { upstream });
+    if (error.status === 429) return new ConnectionError(429, CODES.rateLimited, `${connector.name} is rate limiting this connection. Retry later.`, { retryAfterSec: error.retryAfterSec, upstream });
+    if (rejected) return new ConnectionError(400, CODES.providerRejected, `${connector.name} rejected the request: ${error.message}`, { upstream });
+    return new ConnectionError(502, CODES.providerError, `${connector.name} answered ${error.status}: ${error.message}`, { upstream });
   }
 
   /** Saves a sign-in the service already confirmed, such as a scanned code. */

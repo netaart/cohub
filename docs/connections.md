@@ -59,7 +59,7 @@ The web app returns to its own origin. A preview or local origin must match `WEB
 
 `GET /api/me/connections`, `POST /api/me/connections { connector, fields }`, `PATCH /api/me/connections/<id> { name }`, `POST .../authorizations`, `POST /api/me/connections/<id>/actions/<action> { input }`, `DELETE /api/me/connections/<id>[?unbindChannels=true]`, `DELETE /api/me/connections/<id>/channels/<space>`, `GET /api/me/connections/<id>/chats` and `GET /api/me/connections/<id>/activity` accept the user's token or an agent turn's execution token for that user. Tokens from Apps, App viewers, delegated prompts, turns started by channel messages and what hooks run for `connection.message` (whoever messages the bot writes those) get 403 `connection_access_denied`. Completing an authorization needs the user's own token, in the browser the service redirected.
 
-Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_error` (502), `connection_listener_missing` (409, below). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server. Scopes are checked before OAuth actions; apps connected with credentials grant permissions in the service's console, so the service's own permission error comes back as `connection_access_denied`.
+Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_rejected` (400: the service refused the request, and the message says why; Feishu only so far), `connection_provider_error` (502), `connection_listener_missing` (409, below). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server. Scopes are checked before OAuth actions; apps connected with credentials grant permissions in the service's console, so the service's own permission error comes back as `connection_access_denied`. For Feishu, `upstream` carries the failure's own `code`, `message` and `logId`; the API logs the code and log id of each failed action, never the message, which can quote what was sent.
 
 ## Channels: a Space listens on a connection
 
@@ -151,7 +151,9 @@ A Feishu or Lark app the user creates on the Open Platform (`brand` picks the ho
 
 They stay two connections because their owners and reach differ: a bot answers whole chats, while a user's token reaches that user's private documents, so no one else acts through it.
 
-The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu/api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429.
+The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu/api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429. Any other code on a real HTTP 4xx, as the message endpoints answer, is a rejection; on HTTP 200 it stays `connection_provider_error`, since Feishu's internal errors arrive that way too.
+
+Sending as the user to an external group has only been seen to fail, with 230027, even with both send scopes granted; Feishu does not document it. A bot can, once its app turns on external sharing and joins the group. Use a separate app for that: Feishu documents that an app with external sharing cannot list messages as the user (231204).
 
 ## DingTalk
 
