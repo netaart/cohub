@@ -3541,6 +3541,14 @@ const PAID_PERIOD_SOURCES: readonly string[] = ["provider", "iap"];
 /** Paid charges only: redemptions, manual grants and fully discounted charges are excluded. */
 function webhookPayment(event: VerifiedOutboundWebhookEvent, businessKey: string): BillingWebhookEvent["payment"] {
   if (event.business.key !== businessKey) return null;
+  if (
+    event.type === "order.paid" &&
+    event.api_version === "2026-10-20" &&
+    event.data.object.fulfillment_source !== "iap" &&
+    event.data.object.subscription_id !== null &&
+    event.data.object.paid_period_id !== null
+  )
+    return null;
   const charge =
     event.type === "order.paid"
       ? PAID_ORDER_SOURCES.includes(event.data.object.fulfillment_source) && {
