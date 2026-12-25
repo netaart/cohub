@@ -13,6 +13,7 @@ import {
   currentApiUrl,
   disallowMachineRoot,
   detectHostname,
+  askDesktopForScreen,
   displayAllowed,
   forgetLocalMachine,
   formatMachineLog,
@@ -306,6 +307,7 @@ export function registerMachine(program: Command): void {
       if (config && config.apiUrl !== currentApiUrl()) error(`This machine is paired with ${config.apiUrl}`, `Switch to that endpoint, or remove ${machineConfigPath()} to pair again`);
       if (config && options.pair) error(`This machine is already paired as ${config.name}`, "Remove it with `cohub machine rm` first to pair it again");
       const allowed = await Promise.all(options.allowRoot.map(localFolder));
+      const paired = !config;
       if (!config) {
         // A Chat's command may pair a computer, but only its user may share the screen.
         const display = options.display && !process.env.COHUB_EXECUTION_TOKEN;
@@ -329,6 +331,9 @@ export function registerMachine(program: Command): void {
         return;
       }
       const sandboxd = await ensureSandboxdBinary({ onStatus: (message) => process.stderr.write(`${message}\n`) });
+      if (paired && displayAllowed(config.machineId) && process.stdin.isTTY && !askDesktopForScreen(sandboxd)) {
+        process.stdout.write("This desktop did not share its screen; `cohub machine display enable` asks again\n");
+      }
       if (options.foreground) {
         const code = await runInForeground(sandboxd, config);
         if (code === 3) machineExited(code, []);

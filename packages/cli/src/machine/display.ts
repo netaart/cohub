@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { error, handleHttp, ok } from "../output.js";
-import { allowDisplay, denyDisplay, type MachineConfig } from "./local.js";
+import { ensureSandboxdBinary } from "../commands/sandboxd-binary.js";
+import { allowDisplay, askDesktopForScreen, denyDisplay, type MachineConfig } from "./local.js";
 
 export function registerMachineDisplay(cmd: Command, local: () => MachineConfig, confirm: (notice: string, question: string, yes: undefined) => Promise<void>) {
   const display = cmd.command("display").description("View and control your computer's primary screen");
@@ -11,6 +12,7 @@ export function registerMachineDisplay(cmd: Command, local: () => MachineConfig,
     if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.COHUB_EXECUTION_TOKEN) error("Enable screen control in a local interactive terminal");
     const { machineId, name } = local();
     await confirm(`The Cohub owner of ${name} can see this screen, click and type as you until you turn this off.`, "Allow screen control?", undefined);
+    if (!askDesktopForScreen(await ensureSandboxdBinary())) error("This desktop did not share its screen");
     allowDisplay(machineId);
     ok("Screen control enabled. Turn it off with `cohub machine display disable`");
   });

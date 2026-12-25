@@ -1,7 +1,7 @@
 import type { Machine, MachineDiscovery, MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachinePort, MachineRunOutputLink, MachineRunStarted, Machines, MachineTransferTicket } from "@cohub/protocol";
 import { transferFile, type TransferTarget } from "./machine-transfer.js";
 import type { HttpTransport } from "../transport.js";
-import { requestDisplay, type DisplayTarget, type MachineDisplayInput } from "./machine-display.js";
+import { connectMachineDisplay, requestDisplay, type DisplayTarget, type MachineDisplayInput } from "./machine-display.js";
 
 const json = (body: unknown) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const path = (name: string) => `/api/me/machines/${encodeURIComponent(name)}`;
@@ -17,6 +17,14 @@ export class MachinesApi {
   /** Names usable with `run` and their availability, also accessible to authorized Chat agents. */
   discover() {
     return this.transport.request<MachineDiscovery>("/api/me/machines/discover");
+  }
+
+  /**
+   * Watch and steer your machine's primary screen. The picture starts at once through the relay, and moves to
+   * live video, directly between this client and the machine where their networks allow it.
+   */
+  connectDisplay(machine: DisplayTarget, signal?: AbortSignal) {
+    return connectMachineDisplay(this.transport, machine, signal);
   }
 
   /** Owner only. Pass the machine object to pin the request to its ID across renames. */

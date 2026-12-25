@@ -161,7 +161,7 @@ export { AppsApi } from "./apis/apps.js";
 export { DesktopCommandsApi } from "./apis/desktop-commands.js";
 export { SpaceDisplaysApi } from "./apis/displays.js";
 export { DisplayConnection, connectDisplay } from "./display-session.js";
-export type { ConnectDisplayOptions, DisplayConnectionState, DisplayConnectionStats } from "./display-session.js";
+export type { ConnectDisplayOptions, DisplayConnectionState, DisplayConnectionStats, DisplayEvents, DisplayLink, DisplaySignaling } from "./display-session.js";
 export { compileDisplayPlan, DISPLAY_ACTION_TYPES, DISPLAY_ELEMENT_REF_PATTERN, DISPLAY_HANDOVER_DEFAULT_MS, DISPLAY_HANDOVER_MAX_MS, DISPLAY_HANDOVER_WAIT_MS, DISPLAY_ELEMENT_ROLES, DISPLAY_RECORDINGS_DIR, DISPLAY_SYSTEM_ACTIONS, DISPLAY_TURNS_DIR, DisplayActionError, displayRecordingDir, normalizeDisplayPoint } from "@cohub/protocol";
 export type {
   DisplayAction,
