@@ -1,16 +1,11 @@
 import { getCacheUserKey } from "#lib/cache/keys.ts";
+import { type FeedPage, joinPages } from "#lib/features/billing/feed-pages.ts";
 import { AccountResource } from "#lib/features/settings/account-resource.svelte.ts";
-
-export type FeedPage<T> = { items: T[]; nextCursor: string | null };
 
 export class ActivityFeed<T extends { id: string }> {
 	readonly #first: AccountResource<FeedPage<T>>;
 	readonly #fetch: (cursor: string | null) => Promise<FeedPage<T>>;
-	#loaded = $state.raw<{ owner: string; items: T[]; cursor: string | null }>({
-		owner: "",
-		items: [],
-		cursor: null,
-	});
+	#loaded = $state.raw<{ owner: string; page: FeedPage<T> } | null>(null);
 	#more: Promise<void> | null = null;
 	loadingMore = $state(false);
 	moreFailed = $state(false);
@@ -19,36 +14,29 @@ export class ActivityFeed<T extends { id: string }> {
 		name: string,
 		fetch: (cursor: string | null) => Promise<FeedPage<T>>,
 	) {
-		this.#fetch = fetch;
-		this.#first = new AccountResource(name, () => fetch(null));
+		this.#fetch = async (cursor) => {
+			let page = await fetch(cursor);
+			while (!page.items.length && page.nextCursor)
+				page = await fetch(page.nextCursor);
+			return page;
+		};
+		this.#first = new AccountResource(name, () => this.#fetch(null));
 	}
 
-	get #older(): T[] {
-		return this.#loaded.owner === getCacheUserKey() ? this.#loaded.items : [];
+	// Not $derived: it would freeze when the component that created the feed is destroyed.
+	get #page(): FeedPage<T> {
+		const first = this.#first.data ?? { items: [], nextCursor: null };
+		return this.#loaded?.owner === getCacheUserKey()
+			? joinPages(first, this.#loaded.page)
+			: first;
 	}
 
-	readonly items = $derived.by(() => {
-		const first = this.#first.data?.items ?? [];
-		const older = this.#older;
-		if (!older.length) return first;
-		const seen = new Set<string>();
-		const items: T[] = [];
-		for (const item of [...first, ...older]) {
-			if (seen.has(item.id)) continue;
-			seen.add(item.id);
-			items.push(item);
-		}
-		return items;
-	});
-
-	get #nextCursor() {
-		return this.#older.length
-			? this.#loaded.cursor
-			: (this.#first.data?.nextCursor ?? null);
+	get items() {
+		return this.#page.items;
 	}
 
 	get hasMore() {
-		return this.#nextCursor != null;
+		return this.#page.nextCursor != null;
 	}
 
 	get loading() {
@@ -59,31 +47,33 @@ export class ActivityFeed<T extends { id: string }> {
 		return this.#first.error;
 	}
 
-	load() {
-		return this.#first.load();
+	load(options?: { force?: boolean }) {
+		if (this.#loaded)
+			this.#loaded = { owner: getCacheUserKey(), page: this.#page };
+		return this.#first.load(options);
 	}
 
 	refresh() {
-		const first = this.#first.data;
-		const older = this.#older;
-		if (first && older.length)
-			this.#loaded = { ...this.#loaded, items: [...first.items, ...older] };
-		return this.#first.load({ force: true });
+		return this.load({ force: true });
 	}
 
 	loadMore() {
 		if (this.#more || !this.hasMore) return this.#more;
 		const owner = getCacheUserKey();
-		const cursor = this.#nextCursor;
+		const shown = this.#page;
 		this.loadingMore = true;
 		this.moreFailed = false;
-		this.#more = this.#fetch(cursor)
+		this.#more = this.#fetch(shown.nextCursor)
 			.then((page) => {
 				if (owner !== getCacheUserKey()) return;
+				const seen = new Set(shown.items.map((item) => item.id));
+				const older = page.items.filter((item) => !seen.has(item.id));
 				this.#loaded = {
 					owner,
-					items: [...this.#older, ...page.items],
-					cursor: page.nextCursor,
+					page: {
+						items: [...shown.items, ...older],
+						nextCursor: page.nextCursor,
+					},
 				};
 			})
 			.catch(() => {

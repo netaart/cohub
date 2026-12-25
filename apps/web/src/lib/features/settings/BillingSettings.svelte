@@ -30,6 +30,7 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { billingCatalogStore } from "#lib/stores/billing-catalog.svelte.ts";
+import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 
@@ -179,6 +180,13 @@ $effect(() => {
 onSettingsPageActive(() => {
 	void loadCatalog();
 	void account.billingCredits.load();
+});
+
+$effect(() => {
+	if (active())
+		return syncStatus.onGap(
+			() => void account.billingCredits.load({ force: true }),
+		);
 });
 
 $effect(() =>

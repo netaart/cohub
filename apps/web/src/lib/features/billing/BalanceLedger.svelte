@@ -14,6 +14,7 @@ import {
 	attributionKindLabel,
 	attributionName,
 } from "#lib/resource-kit/model-usage.ts";
+import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 import { formatBalance } from "./format.ts";
 import {
 	giftActivityKind,
@@ -144,6 +145,11 @@ function pricingSummary(pricing: NonNullable<ReturnType<typeof runPricing>>) {
 		.join(" · ");
 }
 
+function retry() {
+	void feed.refresh();
+	void account.billingCredits.load({ force: true });
+}
+
 function statusLabel(status: BillingBalanceActivity["status"]) {
 	if (status === "overage") return m.billing_status_overage({}, { locale });
 	if (status === "partial") return m.billing_status_partial({}, { locale });
@@ -161,6 +167,10 @@ $effect(() => {
 });
 
 $effect(() => onBillingChange(() => void feed.refresh()));
+
+$effect(() => {
+	if (active()) return syncStatus.onGap(() => void feed.refresh());
+});
 </script>
 
 {#snippet amount(value: number, status: BillingBalanceActivity["status"] = null)}
@@ -202,17 +212,18 @@ $effect(() => onBillingChange(() => void feed.refresh()));
 		<Segmented options={filters} value={filter} label={m.billing_activity_heading({}, { locale })} onchange={(value) => (filter = value)} />
 	</div>
 
-	{#if feed.error && feed.items.length === 0}
+	{#if feed.error}
 		<div class="mt-4 flex items-center gap-3 text-[12px] text-error-soft" role="alert">
 			<span>{m.billing_activity_load_failed({}, { locale })}</span>
-			<button type="button" class="text-text-secondary underline-offset-2 hover:underline" onclick={() => feed.refresh()}>{m.common_retry({}, { locale })}</button>
+			<button type="button" class="text-text-secondary underline-offset-2 hover:underline" onclick={retry}>{m.common_retry({}, { locale })}</button>
 		</div>
-	{:else if feed.loading}
+	{/if}
+	{#if feed.loading}
 		<div class="mt-4 space-y-2" aria-hidden="true">
 			{#each { length: 6 } as _, index (index)}<div class="h-9 rounded-[5px] bg-bg-hover-strong"></div>{/each}
 		</div>
 	{:else if days.length === 0}
-		<p class="mt-4 text-[12px] text-text-tertiary">{m.billing_no_activity({}, { locale })}</p>
+		{#if !feed.error}<p class="mt-4 text-[12px] text-text-tertiary">{m.billing_no_activity({}, { locale })}</p>{/if}
 	{:else}
 		{#each days as day (day.key)}
 			<div class="mt-3">
