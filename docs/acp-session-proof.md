@@ -29,6 +29,8 @@ The API switch `COHUB_ACP_OWNER_PROOF_ENABLED` is independent of the agent switc
 
 The web `/api/adventure/play` handler uses `resolveStudioAdventureContext` and `getViewerSession` to bind the browser user's access token to the Cohub client. `handleAdventurePlay` calls `space(completionSpaceId).streamCompletion` on the user's home Space. Its optional `promptCacheKey` is only a cache hint. `/api/roleplay/play` forwards the caller's Bearer credential via `withCohubBearer`; a successful `client.user.getMe()` alone does not establish a direct account principal. For a delegated caller, the minimum eligible path is an authenticated request with the player's own account token and an authorized Space. Never substitute a shared service credential.
 
+Studio #2579 creates `runState.completionSessionId` before the first story turn. The web player and roleplay app send `sessionId: rp:<uuid>` through the play handler. Narrator ideas with a seed and requested model use a separate `rp:ideas:<digest>` session. Both explicit IDs exclude `o1` and grant no Chat or archive authority. The caller can still replay matching native signed parts in the explicit session. A request that omits both IDs and response references, such as a legacy play request or ideas without a seed, must independently meet all owner checks above.
+
 `toPlayCompletionMessages` sends `compactedMessages`. Windowing, prompt scripts and turn-only reminders can change previously sent content. Preserve the exact visible turns for continuation; a save ID cannot recover an omitted or rewritten prefix. Verify matching at the destination independently of proof acceptance.
 
 ## Shared wire contract

@@ -34,12 +34,14 @@ export async function readCompletionOwner(database: Database, user: string, subj
   return { user: member.user, space: member.space };
 }
 
+export type CompletionOwnerFetch = typeof fetch & { shouldRedactErrors: () => boolean };
+
 export function completionOwnerFetch(
   issuer: ReturnType<typeof createOwnerProofIssuer>,
   database: Database,
   principal: RequestPrincipal | null,
   input: Pick<RunCompletionInput, "registry" | "model" | "userId" | "spaceId" | "sessionId">,
-): typeof fetch | undefined {
+): CompletionOwnerFetch | undefined {
   const { registry, model, userId, spaceId, sessionId } = input;
   if (sessionId != null || principal?.type !== "user" || principal.user.uuid !== userId) return undefined;
   const { sub, clientId } = principal.user;
@@ -47,9 +49,12 @@ export function completionOwnerFetch(
   const key = registry.getApiKey(model.provider);
   if (!key || registry.byok?.oauth(model.provider) || registry.find(model.provider, model.id) !== model) return undefined;
 
+  // 同一次请求的所有重试共用此状态。签发或内部核验失败后，直到归档完成都需要脱敏。
+  let sensitive = false;
   const send = issuer.transport(model, async (headers) => {
     if (headers.get("x-goog-api-key") !== key || headers.has("authorization")) return null;
     return readCompletionOwner(database, userId, sub, spaceId);
-  });
-  return (url, init) => send(url, completionRequestInit(init));
+  }, () => { sensitive = true; });
+  const fetchRequest: typeof fetch = (url, init) => send(url, completionRequestInit(init));
+  return Object.assign(fetchRequest, { shouldRedactErrors: () => sensitive });
 }

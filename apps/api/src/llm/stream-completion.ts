@@ -22,6 +22,7 @@ import { prepareCompletionImagesForModel, type ImageToTextCall } from "./image-t
 import { cacheRetentionFor, promptCachePayloadHook, stableUuid } from "@cohub/model-runtime/prompt-cache";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
 import { completionFetch } from "./completion-fetch.js";
+import type { CompletionOwnerFetch } from "./completion-owner.js";
 import { hasGeminiSignature, planCompletionCache, sameGeminiSource } from "./completion-cache.js";
 
 const THINKING_LEVELS = new Set<PiThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -209,7 +210,7 @@ export type RunCompletionInput = {
   completionId: string;
   registry: CompletionModelRegistry;
   model: RuntimeLlmModel;
-  ownerFetch?: typeof fetch;
+  ownerFetch?: CompletionOwnerFetch;
   systemPrompt: string;
   messages: CompletionMessage[];
   temperature?: number | null;
@@ -234,6 +235,11 @@ export type RunCompletionOutcome = {
   aborted: boolean;
   error: { code: string; message: string } | null;
 };
+
+export function completionErrorMessage(input: RunCompletionInput, error: unknown): string {
+  if (input.ownerFetch?.shouldRedactErrors()) return "LLM request failed";
+  return error instanceof Error ? error.message : String(error);
+}
 
 type Conversation = Pick<RunCompletionInput, "userId" | "spaceId" | "model" | "sessionId">;
 
@@ -335,7 +341,7 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
         } else {
           error = {
             code: "llm_error",
-            message: event.error.errorMessage?.trim() || "LLM request failed",
+            message: completionErrorMessage(input, event.error.errorMessage?.trim() || "LLM request failed"),
           };
         }
       }
@@ -346,15 +352,14 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
     } else {
       error = {
         code: "llm_error",
-        message: caught instanceof Error ? caught.message : String(caught),
+        message: completionErrorMessage(input, caught),
       };
     }
   }
 
   // 中继错误可能包含请求头；对客户端和归档使用同一条安全消息。
-  if (input.ownerFetch) {
-    if (error) error.message = "LLM request failed";
-    if (finalMessage?.errorMessage) finalMessage = { ...finalMessage, errorMessage: aborted ? "aborted" : "LLM request failed" };
+  if (finalMessage?.errorMessage && input.ownerFetch?.shouldRedactErrors()) {
+    finalMessage = { ...finalMessage, errorMessage: aborted ? "aborted" : "LLM request failed" };
   }
 
   if (!finalMessage) {

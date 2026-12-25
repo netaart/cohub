@@ -129,13 +129,21 @@ function createIssuer<Owner extends CompletionOwner>(
     for (const name of ["x-track-extra", "x-llm-track-extra", "x-litellm-track-extra", "session_id", "session-id"]) outgoing.headers.delete(name);
     return outgoing;
   }
-  function transport(model: Target, authorize: Authorize): typeof fetch {
+  function transport(model: Target, authorize: Authorize, protectErrors?: () => void): typeof fetch {
     let proofRequired = false;
     return async (input, init) => {
-      const outgoing = await prepare(input, model, authorize, init);
+      const outgoing = await prepare(input, model, authorize, init).catch((error) => {
+        if (!protectErrors) throw error;
+        protectErrors();
+        throw new Error("ACP request preparation failed");
+      });
       if (new URL(outgoing.url).origin !== origin) throw new Error("Unexpected ACP request origin");
-      if (proofRequired && !outgoing.headers.has(HEADER)) throw new Error("ACP retry requires a fresh proof");
-      proofRequired = outgoing.headers.has(HEADER);
+      if (outgoing.headers.has(HEADER)) {
+        proofRequired = true;
+        protectErrors?.();
+      } else if (proofRequired) {
+        throw new Error("ACP retry requires a fresh proof");
+      }
       return fetch(outgoing);
     };
   }

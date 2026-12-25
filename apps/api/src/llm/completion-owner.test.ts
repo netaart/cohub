@@ -134,6 +134,13 @@ test("untrusted paths and targets never authorize; unsigned tracking survives", 
   await assert.rejects(issuer.transport(model, deny)(url.replace("/models/", "/x/../models/"), init), /canonical/);
 });
 
+test("an invalid owner fails before dispatch and hides signing diagnostics", async () => {
+  let protectedErrors = false;
+  const send = issuer.transport(model, async () => ({ ...owner, user: "" }), () => { protectedErrors = true; });
+  await assert.rejects(send(`${endpoint}generateContent`, init), { message: "ACP request preparation failed" });
+  assert.ok(protectedErrors);
+});
+
 test("only a matching account principal can sign, with live membership and prompt permission on every attempt", async (t) => {
   const engine = await createTestDatabase();
   t.after(() => engine.close());
