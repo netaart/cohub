@@ -55,12 +55,19 @@ export type PromptHookContext = HookAudience & {
 
 export type PromptHookAsk = AskQuestionSet & { title?: string };
 
-export type PromptHookInput = {
+/** What a hook has been answered. */
+type HookAnswers = {
+  /** The answer this run decides on, when the hook asked about this very request. */
+  ask?: { id: string; answers: Record<string, AskAnswer>; answeredBy: string; data: unknown };
+  /** Everything this person answered this hook in this Session, latest first, `ask` included. */
+  earlier: Record<string, AskAnswer>[];
+};
+
+export type PromptHookInput = HookAnswers & {
   event: typeof PROMPT_HOOK_EVENT;
   context: PromptHookContext;
   request: PromptHookRequest;
   submissionId: string;
-  ask?: { id: string; answers: Record<string, AskAnswer>; answeredBy: string; data: unknown };
 };
 
 export type GenerationHookContext = HookAudience & {
@@ -83,14 +90,13 @@ export type TurnSpend = {
   pendingUsd: number | null;
 };
 
-export type GenerationHookInput = {
+export type GenerationHookInput = HookAnswers & {
   event: typeof GENERATION_HOOK_EVENT;
   context: GenerationHookContext;
   request: { model: string; parameters: Record<string, unknown>; count: number; content: unknown[] };
   quoteUsd: number | null;
   /** Null when no agent Turn submitted the generation. */
   turn: TurnSpend | null;
-  ask?: PromptHookInput["ask"];
 };
 
 export type PromptHookRun = {

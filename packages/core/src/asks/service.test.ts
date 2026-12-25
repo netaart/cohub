@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import type { PermissionStore } from "../permissions/index.js";
 import type { SubmitSessionPromptInput } from "../sessions/prompt.js";
-import { findGenerationPermits, spendRefusedPermits } from "./permits.js";
+import { findGenerationPermits, findHookAnswers, spendRefusedPermits } from "./permits.js";
 import { ASK_LIVE_TTL_MS } from "@cohub/protocol";
 import { AskError, cancelTurnAsks, createAskService } from "./service.js";
 
@@ -159,6 +159,24 @@ test("a refusal spends the older answers too, so a retry asks again", async () =
   const later = (await answer(false, 1)).rows[0]?.id;
   await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-3" });
   assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).get("cost.ts")?.ask.id, later, "an answer given after the refusal stands");
+});
+
+test("a hook gets back this person's answers to it in this Session, whichever event it asked on", async () => {
+  const sessionId = await newSession();
+  const answer = (choice: string, input: { session?: string; event?: string; path?: string | null; by?: string; minutesAgo: number }) => client.query(
+    `INSERT INTO v2.session_asks (space_id, session_id, initiator, requested_by, answerer_id, questions, status, answers, answered_by, answered_at, consumed_at, trigger, continuation)
+     VALUES ($1, $2, 'automation', $3, $3, $4, 'answered', $5, $3, now() - make_interval(mins => $6), now(), $7, 'none')`,
+    [spaceId, input.session ?? sessionId, input.by ?? owner, JSON.stringify(question), JSON.stringify({ go: { type: "choice", choice } }), input.minutesAgo,
+      input.path === null ? null : JSON.stringify({ event: input.event ?? "generation.submit", path: input.path ?? "cost.ts", scope: "platform" })]);
+  await answer("all", { minutesAgo: 9 });
+  await answer("go", { minutesAgo: 1 });
+  await answer("send", { event: "session.prompt.submit", path: "prompt.ts", minutesAgo: 2 });
+  await answer("agent-question", { path: null, minutesAgo: 2 });
+  await answer("other-person", { by: "guest", minutesAgo: 3 });
+  await answer("other-session", { session: await newSession(), minutesAgo: 4 });
+  const earlier = await findHookAnswers(db, { sessionId, userId: owner });
+  const choices = (path: string) => earlier(path).map(({ go }) => go?.type === "choice" ? go.choice : null);
+  assert.deepEqual([choices("cost.ts"), choices("prompt.ts"), choices("unasked.ts")], [["go", "all"], ["send"], []]);
 });
 
 test("a local Harness's question goes to the Turn's sender, tells the Runtime, and closes with the Turn", async () => {

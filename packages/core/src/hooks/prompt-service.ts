@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   PROMPT_HOOK_EVENT,
   type PromptHookContext,
+  type PromptHookInput,
   type PromptHookRequest,
   type PromptHookRun,
   type SpaceHookEventEnvelope,
@@ -54,6 +55,7 @@ export type PromptHooksServiceDependencies = {
   loadPlatformHooks(): Promise<SpaceHookDefinition[]>;
   resolveSpaceOwner(spaceId: string): Promise<string | null>;
   readLocale(userId: string): Promise<string | null>;
+  findHookAnswers(input: { sessionId: string; userId: string }): Promise<(path: string) => PromptHookInput["earlier"]>;
   runSpaceHook(input: {
     spaceId: string;
     sessionId: string;
@@ -113,9 +115,11 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
         ...spaceHooks.map((definition) => ({ scope: "space" as const, definition })),
         ...platformHooks.map((definition) => ({ scope: "platform" as const, definition })),
       ];
+      const [locale, earlier] = await Promise.all([deps.readLocale(context.userId), deps.findHookAnswers(context)]);
       const chain = await runPromptHookChain({
         hooks,
-        context: { ...context, locale: await deps.readLocale(context.userId) },
+        context: { ...context, locale },
+        earlier,
         request,
         submissionId,
         canAsk,

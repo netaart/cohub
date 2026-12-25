@@ -215,6 +215,7 @@ export async function runPromptHookChain(input: {
   request: PromptHookRequest;
   execute: PromptHookExecutor;
   submissionId: string;
+  earlier(path: string): PromptHookInput["earlier"];
   canAsk: boolean;
   resume?: PromptHookResume | null;
   now?: () => number;
@@ -245,6 +246,7 @@ export async function runPromptHookChain(input: {
       context: input.context,
       request: { ...request, content: media.elided },
       submissionId: input.submissionId,
+      earlier: input.earlier(path),
       ...(answered ? { ask: answered } : {}),
     } satisfies PromptHookInput);
 

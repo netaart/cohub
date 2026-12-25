@@ -4,6 +4,7 @@ import type * as schema from "@cohub/db";
 import { spaces, taskRuns, userProfiles } from "@cohub/db";
 import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
 import type { TaskPayload } from "@cohub/protocol/task";
+import { findHookAnswers } from "../asks/permits.js";
 import { createPlatformHooksLoader, runPlatformHookProcess } from "./platform.js";
 import { createPromptHooksService, type PromptHooksServiceDependencies, type PromptHookTaskRecord } from "./prompt-service.js";
 import { createGenerationHooksService } from "./generation.js";
@@ -82,6 +83,7 @@ function serviceHookDependencies(input: ServiceHooksInput): PromptHooksServiceDe
       const [profile] = await input.db.select({ locale: userProfiles.locale }).from(userProfiles).where(eq(userProfiles.userUuid, userId)).limit(1);
       return profile?.locale ?? null;
     },
+    findHookAnswers: (query) => findHookAnswers(input.db, query),
     runSpaceHook: input.runSpaceHook,
     runPlatformHook: (hook) => runPlatformHookProcess({ root: input.platformConfigRoot, ...hook }),
     recordTaskRun: (record) => recordPromptHookTaskRun(input.db, record),

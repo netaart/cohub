@@ -383,12 +383,16 @@ The script reads JSON on stdin:
   "event": "session.prompt.submit",
   "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform", "locale": "zh-CN", "env": {} },
   "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null },
-  "submissionId": "…"
+  "submissionId": "…",
+  "earlier": []
 }
 ```
 
 `submissionId` identifies one sent message and stays the same when the chain resumes after an
 answer.
+
+`earlier` holds the `answers` this person gave this hook in this chat, latest first, including the one
+in `ask`. A hook can offer "don't ask again in this chat" as a choice and stop asking once it was picked.
 
 `context.locale` is the language the user reads Cohub in, or null when unknown, and `context.env` is
 the environment the client sent with the prompt. A hook words its `ask` or block reason by
@@ -583,7 +587,8 @@ The script reads JSON on stdin:
   "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true, "locale": "zh-CN", "env": {} },
   "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
   "quoteUsd": 2.4,
-  "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 }
+  "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 },
+  "earlier": []
 }
 ```
 
@@ -597,6 +602,8 @@ being what came with the prompt that started the Turn.
 list price, `generationUsd` for its finished generations as charged, and `pendingUsd` for its
 unfinished ones at their quotes, since a generation is charged only once it succeeds. `pendingUsd` is
 null when one of them had no quote. Generations submitted at the same moment may miss each other.
+
+`earlier` is that of a [prompt hook](#prompt-hooks).
 
 | The script | Effect |
 | --- | --- |

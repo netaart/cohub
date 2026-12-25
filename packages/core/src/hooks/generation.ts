@@ -52,7 +52,7 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         ...platformDefinitions.filter(matches).map((definition) => ({ scope: "platform" as const, definition })),
       ];
       if (!hooks.length) return null;
-      const [{ request, quoteUsd, turn, answers }, locale] = await Promise.all([prepare(), deps.readLocale(context.userId)]);
+      const [{ request, quoteUsd, turn, answers }, locale, earlier] = await Promise.all([prepare(), deps.readLocale(context.userId), deps.findHookAnswers(context)]);
 
       const taskRunId = randomUUID();
       const startedAt = Date.now();
@@ -72,7 +72,7 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         const { path } = definition;
         const withOutput = scope === "space";
         const ask = answers.get(path);
-        const input = JSON.stringify({ event: GENERATION_HOOK_EVENT, context: { ...context, locale }, request, quoteUsd, turn, ...(ask ? { ask } : {}) } satisfies GenerationHookInput);
+        const input = JSON.stringify({ event: GENERATION_HOOK_EVENT, context: { ...context, locale }, request, quoteUsd, turn, earlier: earlier(path), ...(ask ? { ask } : {}) } satisfies GenerationHookInput);
         const hookStartedAt = Date.now();
         const execution: PromptHookExecution = Buffer.byteLength(input) > PROMPT_HOOK_INPUT_MAX_BYTES
           ? { exitCode: null, stdout: "", stderr: "", error: `hook input exceeds ${PROMPT_HOOK_INPUT_MAX_BYTES} bytes` }
