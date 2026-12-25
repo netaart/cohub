@@ -1,5 +1,23 @@
 # @neta-art/cohub
 
+## 13.55.0
+
+### Minor Changes
+
+- c22878e: `space.wallet.transfer()` and `space.wallet.createOrder()` accept an optional `appId` to record which published App of the Space a contribution came from. Wallet activity returns it as `attribution` on balance transfers. `space.wallet.transfer()` 和 `space.wallet.createOrder()` 新增可选的 `appId`，用于记录助力来自 Space 内的哪个已发布 App；余额划转的钱包明细会在 `attribution` 中返回该 App。
+- 03c453e: `machines.connectDisplay()` opens a live view of your machine's screen: the picture starts at once through the relay, moves to WebRTC video (direct where the networks allow it), and falls back to the relay when video is lost. Update Cohub on the computer to use it. `machines.connectDisplay()` 可打开机器屏幕的实时画面：先经中继立即出图，再切换为 WebRTC 视频（网络允许时直连），视频中断时自动退回中继。需要在那台电脑上更新 Cohub。
+- 6034738: Ports on your machine now open as a public tunnel: each has a fixed address that anyone can open, without signing in, until you close the port. Every HTTP method, cookies, uploads, streaming, redirects and WebSockets work. Ports you allowed before become public once the machine runs this version, so close any that should not be.
+  
+  机器上的端口现在是公网 tunnel：每个端口有固定网址，任何人都能直接访问，无需登录，直到你关闭该端口。支持所有 HTTP 方法、Cookie、上传、流式响应、重定向和 WebSocket。之前允许的端口在机器更新到此版本后也会公开，请关闭不应公开的端口。
+- ebce397: `client.models.list()`, `listMultimodal()` and `listDecision()` work without a token and return the public platform catalog. `cohub models ls` and `cohub models show` work signed out and list the public platform catalog. `GET /api/models` no longer returns connection fields such as `api`, `baseUrl`, `headers` and `compat` for LLM models. `client.models.list()`、`listMultimodal()` 和 `listDecision()` 无需 token 即可返回平台公开目录。未登录也能使用 `cohub models ls` 和 `cohub models show` 查看平台公开目录。`GET /api/models` 的 LLM 模型不再返回 `api`、`baseUrl`、`headers`、`compat` 等连接字段。
+- d64f6c2: `client.billing.getBalanceActivities()` returns `model`, `pricing` (list price, multiplier and quota) and `counterparty` on each activity, so clients no longer parse `description`. `cohub me billing-activity` shows the model with its list price and discount instead of the raw pricing suffix. `client.billing.getBalanceActivities()` 的每条流水新增 `model`、`pricing`（原价、倍率与配额）和 `counterparty`，客户端无需再解析 `description`。`cohub me billing-activity` 改为显示模型及其原价与折扣，不再露出原始定价后缀。
+
+### Patch Changes
+
+- 094f152: `client.generations.wait()` and `cohub generate` wait as long as the model itself may run (its `max_wait`) instead of giving up after 30 minutes; `timeoutMs` and `--timeout-ms` still override it. `client.generations.wait()` 与 `cohub generate` 的默认等待时间随模型自身的 `max_wait` 延长，不再固定 30 分钟后放弃；`timeoutMs` 和 `--timeout-ms` 仍可覆盖。
+- b28979a: Long local Turns survive disconnects: after reconnecting, the Runtime sends only what Cohub is missing and live progress continues, instead of replaying the whole result. Confirming that a Turn stopped now also ends it on the machine.
+- 896c63e: Linux computers on GNOME, niri, Sway, Hyprland and other wlroots-style Wayland compositors can share their screen for screenshots, live video, mouse and keyboard input. GNOME asks once on the computer’s own screen. `--display wayland[:output]` picks a monitor elsewhere. When a machine's screen cannot be reached, the error now says why. 使用 GNOME、niri、Sway、Hyprland 等 Wayland 桌面的 Linux 电脑现在可以共享屏幕，支持截图、实时画面、鼠标和键盘输入。GNOME 会在电脑屏幕上询问一次；其他合成器可用 `--display wayland[:output]` 指定显示器。无法访问机器屏幕时，错误信息会说明原因。
+
 ## 13.54.0
 
 ### Minor Changes
