@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,12 @@ const (
 	// keeps it until the round trip is well past, so the rate never flaps.
 	lanRoundTrip = 15 * time.Millisecond
 	lanLeaveTrip = 40 * time.Millisecond
+	// Some NATs block a path for good when the far side sends on it first, so
+	// the machine waits for the answer to arrive and the viewer to send.
+	viewerHeadStart = time.Second
+	// Pion stops checking other paths once one works, and its checks wait for
+	// a relay to permit each address, so direct ones go well ahead.
+	candidateInterval = time.Second
 )
 
 type controlMessage struct {
@@ -59,6 +66,7 @@ type session struct {
 	ctx                  context.Context
 	cancel               context.CancelFunc
 	openedAt             time.Time
+	candidates           [][]string // the viewer's, in the order to try them
 	subscribed, gathered time.Duration
 
 	mediaMu sync.Mutex
@@ -68,6 +76,7 @@ type session struct {
 
 	connected atomic.Bool
 	relayed   atomic.Bool
+	path      atomic.Pointer[string]
 	estimate  atomic.Int64
 	lastPing  atomic.Int64
 	channelMu sync.Mutex
@@ -92,7 +101,8 @@ func openSession(ctx context.Context, manager *Manager, params OpenParams, serve
 		_ = pc.Close()
 		return nil, "", err
 	}
-	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: params.Offer}); err != nil {
+	offer, candidates := splitCandidates(params.Offer)
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
 		_ = pc.Close()
 		return nil, "", invalid("offer rejected: %v", err)
 	}
@@ -106,7 +116,7 @@ func openSession(ctx context.Context, manager *Manager, params OpenParams, serve
 	current := &session{
 		id: params.SessionID, display: params.Display, userID: params.UserID, control: params.Control,
 		manager: manager, logger: logger, pc: pc, track: track, sender: sender,
-		ctx: sessionCtx, cancel: cancel, openedAt: time.Now(),
+		ctx: sessionCtx, cancel: cancel, openedAt: time.Now(), candidates: candidates,
 	}
 	current.input = newInputLane(manager.hub, params.Display, current.send)
 	fail := func(err error) (*session, string, error) {
@@ -118,7 +128,7 @@ func openSession(ctx context.Context, manager *Manager, params OpenParams, serve
 	pc.OnDataChannel(current.onDataChannel)
 	if transport := sender.Transport(); transport != nil {
 		transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
-			current.onPath(pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay)
+			current.onPath(pair.Local.Typ, pair.Remote.Typ)
 		})
 	}
 
@@ -152,6 +162,64 @@ func openSession(ctx context.Context, manager *Manager, params OpenParams, serve
 	default:
 	}
 	return current, pc.LocalDescription().SDP, nil
+}
+
+// splitCandidates takes the viewer's addresses out of its offer: those reached
+// directly, then its relays, then private ones, which relays refuse.
+func splitCandidates(offer string) (description string, candidates [][]string) {
+	var kept strings.Builder
+	var direct, relayed, private []string
+	for line := range strings.Lines(offer) {
+		value, found := strings.CutPrefix(line, "a=candidate:")
+		if !found {
+			if strings.TrimSpace(line) != "a=end-of-candidates" {
+				kept.WriteString(line)
+			}
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch fields := strings.Fields(value); {
+		case len(fields) > 7 && fields[7] == "relay":
+			relayed = append(relayed, value)
+		case len(fields) > 7 && public(fields[4]):
+			direct = append(direct, value)
+		default:
+			private = append(private, value)
+		}
+	}
+	for _, group := range [][]string{direct, relayed, private} {
+		if len(group) > 0 {
+			candidates = append(candidates, group)
+		}
+	}
+	return kept.String(), candidates
+}
+
+var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+func public(address string) bool {
+	ip, err := netip.ParseAddr(address)
+	return err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierNAT.Contains(ip)
+}
+
+func (s *session) reachOut() {
+	wait := viewerHeadStart
+	for _, group := range s.candidates {
+		select {
+		case <-time.After(wait):
+		case <-s.ctx.Done():
+			return
+		}
+		if s.path.Load() != nil {
+			return
+		}
+		for _, candidate := range group {
+			if err := s.pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: candidate}); err != nil {
+				s.logger.Debug("rtc candidate rejected", slog.String("error", err.Error()))
+			}
+		}
+		wait = candidateInterval
+	}
 }
 
 func gatheredWithin(pc *webrtc.PeerConnection, wait time.Duration) <-chan struct{} {
@@ -191,7 +259,12 @@ func (s *session) applyBitrate() {
 	sub.SetBitrate(bitrate)
 }
 
-func (s *session) onPath(relayed bool) {
+func (s *session) onPath(local, remote webrtc.ICECandidateType) {
+	path := local.String() + "/" + remote.String()
+	if previous := s.path.Swap(&path); previous == nil || *previous != path {
+		s.logger.Info("rtc session path", slog.String("path", path), slog.Duration("after", time.Since(s.openedAt)))
+	}
+	relayed := local == webrtc.ICECandidateTypeRelay || remote == webrtc.ICECandidateTypeRelay
 	if s.relayed.Swap(relayed) != relayed {
 		s.applyBitrate()
 	}
@@ -202,6 +275,7 @@ func (s *session) run() {
 		slog.String("userId", s.userID), slog.Bool("control", s.control),
 		slog.Duration("subscribed", s.subscribed), slog.Duration("gathered", s.gathered),
 	)
+	go s.reachOut()
 	go s.readRTCP()
 	if s.control {
 		go s.input.run(s.ctx)
@@ -380,9 +454,7 @@ func (s *session) onConnectionState(state webrtc.PeerConnectionState) {
 	case webrtc.PeerConnectionStateConnected:
 		if !s.connected.Swap(true) {
 			s.lastPing.Store(time.Now().UnixMilli())
-			path, _ := s.route()
-			s.onPath(strings.Contains(path, "relay"))
-			s.logger.Info("rtc session connected", slog.String("path", path), slog.Duration("after", time.Since(s.openedAt)))
+			s.logger.Info("rtc session connected", slog.String("path", s.currentPath()), slog.Duration("after", time.Since(s.openedAt)))
 		}
 	case webrtc.PeerConnectionStateFailed:
 		// Pion may hold its own locks while calling back; close off this stack.
@@ -450,11 +522,10 @@ func (s *session) send(message controlMessage) {
 func (s *session) close(reason string) {
 	s.closeOnce.Do(func() {
 		s.send(controlMessage{Type: "closed", Reason: reason})
-		var path string
 		var sent uint64
 		// Pion races its own teardown against GetStats once closed.
 		if s.pc.ConnectionState() != webrtc.PeerConnectionStateClosed {
-			path, sent = s.route()
+			sent = s.bytesSent()
 		}
 		s.cancel()
 		s.pause()
@@ -462,26 +533,24 @@ func (s *session) close(reason string) {
 		s.manager.forgetCursor(s)
 		s.manager.forget(s)
 		s.logger.Info("rtc session closed",
-			slog.String("reason", reason), slog.String("path", path),
+			slog.String("reason", reason), slog.String("path", s.currentPath()),
 			slog.Duration("duration", time.Since(s.openedAt)), slog.Uint64("bytesSent", sent),
 		)
 	})
 }
 
-func (s *session) route() (path string, bytesSent uint64) {
-	stats := s.pc.GetStats()
-	path = "none"
-	for _, value := range stats {
-		switch entry := value.(type) {
-		case webrtc.TransportStats:
-			bytesSent += entry.BytesSent
-		case webrtc.ICECandidatePairStats:
-			if entry.Nominated && entry.State == webrtc.StatsICECandidatePairStateSucceeded {
-				local, _ := stats[entry.LocalCandidateID].(webrtc.ICECandidateStats)
-				remote, _ := stats[entry.RemoteCandidateID].(webrtc.ICECandidateStats)
-				path = local.CandidateType.String() + "/" + remote.CandidateType.String()
-			}
+func (s *session) currentPath() string {
+	if path := s.path.Load(); path != nil {
+		return *path
+	}
+	return "none"
+}
+
+func (s *session) bytesSent() (sent uint64) {
+	for _, value := range s.pc.GetStats() {
+		if transport, ok := value.(webrtc.TransportStats); ok {
+			sent += transport.BytesSent
 		}
 	}
-	return path, bytesSent
+	return sent
 }
