@@ -165,6 +165,10 @@ cohub boards viewers <board>       # each screen: loaded, followed the camera, l
 - To start or jump somewhere with heavy images, add `--preroll` to `play` or `seek`: every
   screen holds that frame until all have loaded it, at most 5 s, including scripts'
   `await ctx.preload([...])`. Check with `boards viewers` afterwards.
+- For a published film, give the Board one top-level `manual` animation with a camera: its App
+  link then opens on the first frame with a play button.
+- Phones show a landscape shot about 390 px wide: make captions at least 1/30 of the
+  `viewport` width, so 32 at 960, and check with `export --animation <id> --at <time> --camera --size 390x220`.
 - A new `play` brings back viewers who took the camera; `seek` and `next` keep their view.
 
 ## Check and export

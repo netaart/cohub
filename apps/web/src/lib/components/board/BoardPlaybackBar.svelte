@@ -30,12 +30,15 @@ import { m } from "#lib/paraglide/messages.js";
 const IDLE_MS = 2500;
 const SEEK_STEP_MS = 5000;
 const SNAP_PX = 6;
+const BAR_GAP_PX = 8;
 
 const {
 	editor,
 	playback,
 	media,
 	sound,
+	cover = false,
+	inset = 0,
 	onPlayback,
 	onClose,
 }: {
@@ -43,6 +46,8 @@ const {
 	playback: BoardPlaybackSnapshot | null;
 	media: BoardStage["media"] | null;
 	sound: { blocked: boolean; muted: boolean };
+	cover?: boolean;
+	inset?: number;
 	onPlayback: BoardTransportSend;
 	onClose: () => void;
 } = $props();
@@ -73,6 +78,11 @@ const previousLabel = $derived(
 		? m.board_previous_marker({}, { locale })
 		: m.board_restart({}, { locale }),
 );
+const openedAt = untrack(() => (editor.playhead ? transport.time : null));
+let begun = $state(false);
+$effect(() => {
+	if (transport.playing || transport.time !== openedAt) begun = true;
+});
 let trackWidth = $state(0);
 let pointing = false;
 const chapters = $derived(
@@ -208,12 +218,24 @@ export function key(event: KeyboardEvent): boolean {
 	return true;
 }
 
+export function rise(): number {
+	const surface = bar?.offsetParent;
+	return bar && surface ? surface.clientHeight - bar.offsetTop + BAR_GAP_PX : 0;
+}
+
 export function contains(target: EventTarget | null): boolean {
 	return target instanceof Node && Boolean(bar?.contains(target));
 }
 </script>
 
 {#if animation}
+	{#if cover && !begun}
+		<div class="cover" style:bottom="{inset}px">
+			<button type="button" title={playLabel} aria-label={playLabel} disabled={transport.starting} onclick={toggle}>
+				<Play class="h-7 w-7" fill="currentColor" />
+			</button>
+		</div>
+	{/if}
 	<div
 		bind:this={bar}
 		class="playback toolbar-surface"
@@ -240,7 +262,7 @@ export function contains(target: EventTarget | null): boolean {
 			{#if transport.playing}<Pause class="h-3.5 w-3.5" fill="currentColor" />{:else if ended}<RotateCcw class="h-3.5 w-3.5" />{:else}<Play class="h-3.5 w-3.5" fill="currentColor" />{/if}
 		</button>
 		{#if steps}
-			<button type="button" class="tool-key" title={m.board_next_marker({}, { locale })} aria-label={m.board_next_marker({}, { locale })} disabled={transport.starting || !transport.nextMarker} onclick={transport.next}>
+			<button type="button" class="tool-key" title={m.board_next_marker({}, { locale })} aria-label={m.board_next_marker({}, { locale })} disabled={transport.starting || !(transport.held || transport.nextMarker)} onclick={transport.next}>
 				<SkipForward class="h-3.5 w-3.5" />
 			</button>
 		{/if}
@@ -306,6 +328,31 @@ export function contains(target: EventTarget | null): boolean {
 {/if}
 
 <style>
+	.cover {
+		position: absolute;
+		inset: 0;
+		z-index: 26;
+		display: grid;
+		place-items: center;
+		pointer-events: none;
+	}
+	.cover button {
+		display: grid;
+		width: 72px;
+		height: 72px;
+		place-items: center;
+		border-radius: 50%;
+		background: color-mix(in srgb, black 62%, transparent);
+		color: white;
+		pointer-events: auto;
+		transition: background 150ms ease;
+	}
+	.cover button:hover {
+		background: color-mix(in srgb, black 78%, transparent);
+	}
+	.cover :global(svg) {
+		translate: 2px 0;
+	}
 	.playback {
 		position: absolute;
 		bottom: 14px;

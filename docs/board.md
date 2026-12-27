@@ -303,7 +303,9 @@ menu to open, copy, focus or link. Files open as captured, `.board` cards open
 the App publishing that Board, and task cards open their featured result. Each viewer's view is remembered on their device. A URL
 fragment opens it at an item, a view or a moment of an animation:
 `#focus=<itemId>`, `#view=<x>,<y>,<zoom>` (the world point at the center) or
-`#play=<animationId>&t=<ms>`; **Copy link to this view** writes one.
+`#play=<animationId>&t=<ms>`; **Copy link to this view** writes one. Without a fragment, a
+Board whose one top-level `manual` animation directs the camera opens in the player, on
+its first frame with a play button.
 
 ### Tasks on Boards
 
@@ -444,7 +446,10 @@ A track drives one property of one target:
   ids step), `step`, or `spline` for smooth position paths; `orient` turns the item
   along the path.
 
-A marker with `pause: true` stops playback there until `next`. Writes never interrupt a
+A marker with `pause: true` stops playback there until `next`. The player's **Next marker**
+plays on from a pause, and otherwise goes to the next one. While an animation with pause
+markers is open in the player, its shot sits above the playback bar, so nothing in it is
+covered; a shot with `pitch` or `bearing` keeps the whole screen. Writes never interrupt a
 shared playback: edits to the playing animation, its tracks included, show as it runs, and
 only deleting the animation ends it. Viewers load the images and videos of the next 3
 seconds of a shared playback, past a pause marker it holds at, at the size they grow to,

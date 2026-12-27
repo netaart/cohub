@@ -69,3 +69,26 @@ test("scrubbing a playing animation sends one play on release, keeping its pace"
 	assert.equal(commands.length, 1);
 	assert.partialDeepStrictEqual(commands[0], { type: "play", position: 600, timeScale: 0.5, seed: "fixed" });
 });
+
+test("next plays on from a pause marker and otherwise stops at the next one", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const steps = boardDocument({ animations: { intro: { duration: 1_000, markers: [{ at: 300, pause: true }] } } });
+	const editor = createBoardEditor({ document: steps });
+	let playback: BoardPlaybackSnapshot | null = null;
+	const transport = createBoardTransport({ editor, send(command) {
+		playback = nextLocalPlayback(playback, command, steps);
+		transport.setPlayback(playback);
+		return playback;
+	} });
+	t.after(transport.destroy);
+	const after = (ms: number) => {
+		t.mock.timers.tick(ms);
+		transport.setPlayback(playback && { ...playback });
+		return transport.getSnapshot();
+	};
+	transport.play();
+	transport.next();
+	assert.partialDeepStrictEqual(after(50), { time: 300, playing: false, held: true });
+	transport.next();
+	assert.partialDeepStrictEqual(after(100), { time: 400, playing: true, held: false });
+});

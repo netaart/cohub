@@ -835,8 +835,15 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		return strokes;
 	}
 
-	function followCamera(override: BoardCameraOverride, frame: BoardPlayerFrame, renderScene: BoardScene, base = editor.camera): BoardViewport {
-		return resolveBoardAnimationCamera(override, (id) => renderScene.get(id)?.frame, surface, frame.time, base, frame.cameraViewport);
+	function shotArea(override: BoardCameraOverride): Rect {
+		const safe = override.pitch === undefined && override.bearing === undefined ? options.safeRect?.() : undefined;
+		return safe && safe.width > 0 && safe.height > 0 ? safe : { x: 0, y: 0, ...surface };
+	}
+
+	function followCamera(override: BoardCameraOverride, frame: BoardPlayerFrame, renderScene: BoardScene, base = editor.camera, area = shotArea(override)): BoardViewport {
+		const within = { ...base, x: base.x - area.x, y: base.y - area.y };
+		const camera = resolveBoardAnimationCamera(override, (id) => renderScene.get(id)?.frame, area, frame.time, within, frame.cameraViewport);
+		return { ...camera, x: camera.x + area.x, y: camera.y + area.y };
 	}
 
 	let effectSampler: ReturnType<typeof createBoardAnimationSampler> | undefined;
@@ -934,14 +941,16 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		return true;
 	}
 
-	function shotOnScreen(camera: BoardViewport, viewport: { width: number; height: number }, follows: boolean): BoardShotPlacement | null {
+	function shotOnScreen(camera: BoardViewport, viewport: { width: number; height: number }, area: Rect | null): BoardShotPlacement | null {
 		if (shot && isBoardViewLevel(camera))
 			return { x: shot.x * camera.zoom + camera.x, y: shot.y * camera.zoom + camera.y, scale: (shot.width * camera.zoom) / viewport.width };
-		return follows ? boardShotPlacement(surface, viewport) : null;
+		if (!area) return null;
+		const { x, y, scale } = boardShotPlacement(area, viewport);
+		return { x: x + area.x, y: y + area.y, scale };
 	}
 
 	function drawShot(target: Graphics, camera: BoardViewport, color: number) {
-		if (!shot || !isBoardViewLevel(camera)) return;
+		if (!shot || editor.readonly || editor.tool === "play" || !isBoardViewLevel(camera)) return;
 		coverOutside(target, camera, shot, SHOT_MATTE_ALPHA);
 		target.rect(shot.x, shot.y, shot.width, shot.height).stroke({ color, width: 1 / Math.max(camera.zoom, 0.0001), alpha: 0.7 });
 	}
@@ -1543,10 +1552,11 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		const follows = editor.cameraPolicy === "follow" && steered;
 		if (!editor.playhead) shotBase = null;
 		if (follows || !shotBase) shotBase = editor.camera;
-		const framed = steered && (follows || editor.playhead) ? followCamera(override, frame, editor.scene, shotBase) : null;
+		const area = shotArea(override);
+		const framed = steered && (follows || editor.playhead) ? followCamera(override, frame, editor.scene, shotBase, area) : null;
 		playbackCamera = follows ? framed : null;
 		const viewport = frame.cameraViewport ?? BOARD_CAMERA_VIEWPORT;
-		shot = editor.playhead && framed && isBoardViewLevel(framed) ? boardCameraShot(framed, surface, viewport) : null;
+		shot = editor.playhead && framed && isBoardViewLevel(framed) ? boardCameraShot({ ...framed, x: framed.x - area.x, y: framed.y - area.y }, area, viewport) : null;
 		editor.followCamera(playbackCamera, { settle: directed });
 		directed = Boolean(directing) && follows;
 		if (steered !== cameraDirected) {
@@ -1556,7 +1566,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		const camera = renderCamera();
 		const level = isBoardViewLevel(camera);
 		const projection = level ? null : boardProjection(camera, surface);
-		scripts.compose(camera, moving.size > 0, projection ? (point) => pointToWorld(projection.project(point.x, point.y), camera) : undefined, shotOnScreen(camera, viewport, follows));
+		scripts.compose(camera, moving.size > 0, projection ? (point) => pointToWorld(projection.project(point.x, point.y), camera) : undefined, shotOnScreen(camera, viewport, follows ? area : null));
 
 		syncBackdrop(current, camera);
 		const renderScene = editor.scene;

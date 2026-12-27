@@ -48,8 +48,8 @@ export function createBoardMediaFiles(spaceId: string, dir: string, signal?: Abo
       let pending = audible.get(src);
       if (!pending) {
         pending = this.path(src, kind).then(async (path) => {
-          const { stdout } = await execFile("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path], { signal });
-          return stdout.trim().length > 0;
+          const { stderr } = await ffmpeg(["-v", "info", "-hide_banner", "-i", path, "-map", "0:a?", "-map", "0:v?", "-c", "copy", "-t", "0", "-f", "null", "-"], signal);
+          return /^\s*Stream #.*: Audio: /m.test(stderr);
         });
         audible.set(src, pending);
       }

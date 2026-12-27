@@ -15,6 +15,7 @@ export type BoardTransportSnapshot = Readonly<{
 	playing: boolean;
 	starting: boolean;
 	time: number;
+	held: boolean;
 	nextMarker: Animation["markers"][number] | null;
 }>;
 
@@ -87,7 +88,8 @@ export function createBoardTransport(options: {
 		const clock = live ? playbackClockAt(remote, document, Date.now()) : null;
 		const time = starting?.position ?? playhead?.time ?? (live ? clock?.time ?? 0 : remote?.position ?? 0);
 		const playing = clock?.advancing ?? false;
-		const nextMarker = animation?.markers.find((marker) => marker.pause && marker.at > time + 1) ?? null;
+		const nextMarker = animation?.markers.find((marker) => marker.pause && marker.at > time) ?? null;
+		const held = !playing && !starting && animation !== undefined && time < animation.duration && animation.markers.some((marker) => marker.pause && marker.at === time);
 		if (!clock?.advancing || !listeners.size) cancelFrame();
 		else if (frame === null && typeof requestAnimationFrame === "function") {
 			frame = requestAnimationFrame(() => {
@@ -95,8 +97,8 @@ export function createBoardTransport(options: {
 				refresh();
 			});
 		}
-		const changed = snapshot?.ids !== ids || snapshot.animationId !== animationId || snapshot.animation !== animation || snapshot.playing !== playing || snapshot.starting !== Boolean(starting) || snapshot.time !== time || snapshot.nextMarker !== nextMarker;
-		if (changed) snapshot = { ids, animationId, animation, playing, starting: Boolean(starting), time, nextMarker };
+		const changed = snapshot?.ids !== ids || snapshot.animationId !== animationId || snapshot.animation !== animation || snapshot.playing !== playing || snapshot.starting !== Boolean(starting) || snapshot.time !== time || snapshot.held !== held || snapshot.nextMarker !== nextMarker;
+		if (changed) snapshot = { ids, animationId, animation, playing, starting: Boolean(starting), time, held, nextMarker };
 		if (clock && !clock.advancing && options.holdOnEnd && animationId && listeners.size && !editing()) {
 			const settled = snapshot;
 			queueMicrotask(() => {
@@ -226,9 +228,11 @@ export function createBoardTransport(options: {
 		},
 		next() {
 			refresh();
-			const { animationId, nextMarker, playing } = snapshot;
+			const { animationId, held, nextMarker, playing, time } = snapshot;
+			if (held) return playFrom();
 			if (disposed || pending?.waiting || !animationId || !nextMarker) return;
-			if (playing) send({ type: "next" });
+			// A pause marker holds only a playback that reaches it from before.
+			if (playing) send({ type: "seek", position: Math.max(time, nextMarker.at - 1) });
 			else editor.setPlayhead({ animationId, time: nextMarker.at });
 		},
 		choose(id: string) {

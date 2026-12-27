@@ -105,6 +105,7 @@ import {
 } from "#lib/board/board-keyboard.ts";
 import {
 	boardAnimationReach,
+	boardFilm,
 	opensInPlace,
 } from "#lib/board/board-media-playback.ts";
 import {
@@ -1134,6 +1135,15 @@ const presenting = $derived(editor.frameView?.present ?? false);
 const watching = $derived(
 	animationOpen && !authoring && hasAnimations && !presenting,
 );
+const playbackBarInset = $derived.by(() => {
+	surfaceSize;
+	if (!watching) return 0;
+	const id = editor.playhead?.animationId ?? activePlayback?.animationId;
+	const markers = id ? editor.animations[id]?.markers : undefined;
+	return markers?.some((marker) => marker.pause)
+		? (playbackBar?.rise() ?? 0)
+		: 0;
+});
 const cameraAway = $derived(cameraDirected && editor.cameraPolicy === "free");
 const promptsDocked = $derived(
 	!presenting && (isMobile ? !watching : authoring),
@@ -1222,6 +1232,15 @@ function openAt(target: BoardLaunch | null) {
 			target?.view ??
 				(remembersView ? readBoardView(viewUserKey, viewKey) : null),
 		);
+	}
+	const film =
+		!target && playing && scope.kind === "app"
+			? boardFilm(editor.document)
+			: null;
+	if (film) {
+		animationOpen = true;
+		editor.setPlayhead({ animationId: film, time: 0 });
+		return;
 	}
 	const play = target?.play;
 	if (!play || !editor.animations[play.animationId]) return;
@@ -1670,6 +1689,7 @@ onDestroy(() => {
 			views={itemViews}
 			onRunningChange={(ids) => { running = ids; }}
 			onSurfaceChange={handleSurfaceChange}
+			bottomInset={playbackBarInset}
 			onExportReady={(bridge) => { exportBridge = bridge; }}
 			onBackdropChange={(status) => { backdropStatus = status; }}
 			onContextMenu={handleContextMenu}
@@ -1819,6 +1839,8 @@ onDestroy(() => {
 					playback={activePlayback}
 					media={scriptStage?.media ?? null}
 					{sound}
+					cover={!onPlayback}
+					inset={playbackBarInset}
 					onPlayback={sendPlayback}
 					onClose={closeAnimation}
 				/>

@@ -47,3 +47,18 @@ export function boardAnimationReach(
 	if (animationId) visit(animationId);
 	return reach;
 }
+
+export function boardFilm(document: BoardDocument): string | null {
+	const nested = new Set(
+		Object.values(document.animations).flatMap(({ tracks }) =>
+			Object.values(tracks).map((track) => track.target),
+		),
+	);
+	const films = Object.entries(document.animations).filter(
+		([id, { play }]) =>
+			play === "manual" &&
+			!nested.has(id) &&
+			boardAnimationReach(document, id).camera,
+	);
+	return films.length === 1 ? (films[0]?.[0] ?? null) : null;
+}

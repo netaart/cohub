@@ -93,6 +93,7 @@ const {
 	onRunningChange,
 	onPointer,
 	onSurfaceChange,
+	bottomInset = 0,
 	onOpenFile,
 	onAddLinks,
 	onOpenInPlace,
@@ -124,6 +125,7 @@ const {
 		event: PointerEvent,
 	) => boolean | undefined;
 	onSurfaceChange?: (size: { width: number; height: number }) => void;
+	bottomInset?: number;
 	onOpenFile?: (path: string) => void | Promise<void>;
 	onAddLinks?: (urls: string[], at: WorldPoint) => void;
 	onOpenInPlace?: (itemId: string) => void;
@@ -142,6 +144,7 @@ const {
 } = $props();
 
 const locale = $derived(getLocale());
+let surface = { width: 0, height: 0 };
 
 const spaceId = untrack(() => space);
 const syncsFiles = untrack(() => editable) && spaceId !== null;
@@ -452,7 +455,16 @@ onMount(() => {
 		onContextMenu: (request) => onContextMenu?.(request) ?? false,
 		onFeedback: (kind) => haptic(FEEDBACK[kind]),
 		onDoubleClick: handleDoubleClick,
-		onSurfaceChange: (size) => onSurfaceChange?.(size),
+		onSurfaceChange: (size) => {
+			surface = size;
+			onSurfaceChange?.(size);
+		},
+		safeRect: () => ({
+			x: 0,
+			y: 0,
+			width: surface.width,
+			height: surface.height - bottomInset,
+		}),
 		onBackdropChange: (status) => onBackdropChange?.(status),
 		onLiveChange: (ids) => {
 			liveIds = ids;
@@ -504,6 +516,7 @@ $effect(() => {
 	playback;
 	relatedIds;
 	lod;
+	bottomInset;
 	getResolvedTheme();
 	customThemeVersion;
 	untrack(() => stage?.invalidate());
