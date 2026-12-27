@@ -1,5 +1,5 @@
 import type { ContentBlock } from "@cohub/protocol/core";
-import type { CompletionGeminiSource, CompletionMessage, CreateSpaceCompletionInput, PromptCacheControl } from "@cohub/protocol";
+import type { CompletionMessage, CreateSpaceCompletionInput, PromptCacheControl } from "@cohub/protocol";
 import { stableUuid, type PromptCachePlan } from "@cohub/model-runtime/prompt-cache";
 
 export type CompletionCache = {
@@ -16,20 +16,9 @@ function sendable(block: ContentBlock) {
     || block.type === "image";
 }
 
-export function hasGeminiHistory(block: ContentBlock) {
-  return (block.type === "thinking" && !block.redacted && (hasText(block.signature) || hasText(block.thinking)))
-    || (block.type === "text" && hasText(block.thoughtSignature));
-}
-
-export function sameGeminiSource(message: CompletionMessage, target?: CompletionGeminiSource) {
-  const source = message.geminiSource;
-  return !!source && !!target && source.api === target.api && source.model === target.model
-    && source.provider === target.provider && source.scope === target.scope && message.content.some(hasGeminiHistory);
-}
-
-function hasContent(message: CompletionMessage, target?: CompletionGeminiSource) {
+function hasContent(message: CompletionMessage) {
   return message.role === "assistant"
-    ? message.content.some((block) => block.type === "text" && hasText(block.text)) || sameGeminiSource(message, target)
+    ? message.content.some((block) => block.type === "text" && hasText(block.text))
     : message.content.some(sendable);
 }
 
@@ -39,7 +28,6 @@ export function planCompletionCache(input: {
   promptCacheKey?: string | null;
   systemPrompt: string;
   messages: CompletionMessage[];
-  geminiTarget?: CompletionGeminiSource;
 }): CompletionCache {
   const lastUser = input.messages.map((message) => message.role).lastIndexOf("user");
   const messages: CompletionMessage[] = [];
@@ -55,7 +43,7 @@ export function planCompletionCache(input: {
       turnBlocks += blocks.length;
       return;
     }
-    if (!hasContent(message, input.geminiTarget)) {
+    if (!hasContent(message)) {
       if (message.role === "user") target = null;
       return;
     }

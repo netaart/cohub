@@ -2381,7 +2381,6 @@ export class SpaceClient {
   /**
    * Raw LLM completion. Caller fully controls messages and optional system prompt file.
    * Non-streaming JSON response. Use `streamCompletion` for SSE.
-   * Append result.message unchanged to retain signed Gemini parts and their model origin.
    */
   completion(input: Omit<CreateSpaceCompletionInput, "stream"> & { stream?: false | null }) {
     return this.transport.request<SpaceCompletionResult>(
@@ -2394,7 +2393,7 @@ export class SpaceClient {
     );
   }
 
-  /** For multi-turn Gemini, append done.message unchanged; text deltas omit signed parts. */
+  /** Raw LLM completion with SSE events. Yields deltas; returns the final aggregated result. */
   async *streamCompletion(
     input: Omit<CreateSpaceCompletionInput, "stream">,
     options?: { signal?: AbortSignal },

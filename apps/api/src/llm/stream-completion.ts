@@ -1,7 +1,6 @@
 import { imageBlockToPi, type ContentBlock } from "@cohub/protocol/core";
 import type {
   CompletionAssistantMessage,
-  CompletionGeminiSource,
   CompletionMessage,
   CompletionUsage,
   PromptCacheControl,
@@ -22,7 +21,7 @@ import { prepareCompletionImagesForModel, type ImageToTextCall } from "./image-t
 import { cacheRetentionFor, promptCachePayloadHook, stableUuid } from "@cohub/model-runtime/prompt-cache";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
 import { completionFetch } from "./completion-fetch.js";
-import { hasGeminiHistory, planCompletionCache, sameGeminiSource } from "./completion-cache.js";
+import { planCompletionCache } from "./completion-cache.js";
 
 const THINKING_LEVELS = new Set<PiThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
@@ -60,29 +59,19 @@ function contentBlocksToPiContent(blocks: ContentBlock[]): string | Array<{ type
   return parts;
 }
 
-function toPiMessages(messages: CompletionMessage[], target?: CompletionGeminiSource): Message[] {
-  return messages.map((message): Message => {
-    if (message.role !== "assistant") return { role: "user", content: contentBlocksToPiContent(message.content), timestamp: Date.now() };
-    const source = sameGeminiSource(message, target) ? target : undefined;
-    const content: AssistantMessage["content"] = [];
-    if (source) {
-      for (const part of message.content) {
-        if (part.type === "text") content.push({ type: "text", text: part.text, textSignature: part.thoughtSignature });
-        if (part.type === "thinking" && !part.redacted) content.push({ type: "thinking", thinking: part.thinking, thinkingSignature: part.signature });
+function toPiMessages(messages: CompletionMessage[]): Message[] {
+  return messages.map((message): Message => message.role === "assistant"
+    ? {
+        role: "assistant",
+        content: [{ type: "text", text: assistantText(message) }],
+        api: "openai-completions",
+        provider: "unknown",
+        model: "unknown",
+        usage: emptyPiUsage(),
+        stopReason: "stop",
+        timestamp: Date.now(),
       }
-    } else {
-      content.push({ type: "text", text: assistantText(message) });
-    }
-    return {
-      role: "assistant", content,
-      api: source?.api ?? "openai-completions",
-      provider: source?.provider ?? "unknown",
-      model: source?.model ?? "unknown",
-      usage: emptyPiUsage(),
-      stopReason: "stop",
-      timestamp: Date.now(),
-    };
-  });
+    : { role: "user", content: contentBlocksToPiContent(message.content), timestamp: Date.now() });
 }
 
 function assistantText(message: CompletionMessage) {
@@ -143,12 +132,12 @@ function addCompletionUsage(a: CompletionUsage | null, b: CompletionUsage | null
   };
 }
 
-function assistantContentBlocks(message: AssistantMessage, gemini: boolean): ContentBlock[] {
+function assistantContentBlocks(message: AssistantMessage): ContentBlock[] {
   const blocks: ContentBlock[] = [];
   for (const part of message.content ?? []) {
-    if (part.type === "text" && (part.text || (gemini && part.textSignature))) {
-      blocks.push({ type: "text", text: part.text, ...(gemini && part.textSignature ? { thoughtSignature: part.textSignature } : {}) });
-    } else if (part.type === "thinking" && (part.thinking || (gemini && part.thinkingSignature))) {
+    if (part.type === "text" && part.text) {
+      blocks.push({ type: "text", text: part.text });
+    } else if (part.type === "thinking" && part.thinking) {
       blocks.push({ type: "thinking", thinking: part.thinking, ...(part.thinkingSignature ? { signature: part.thinkingSignature } : {}) });
     }
   }
@@ -156,17 +145,14 @@ function assistantContentBlocks(message: AssistantMessage, gemini: boolean): Con
   return blocks;
 }
 
-export function toCompletionAssistantMessage(message: AssistantMessage, target?: CompletionGeminiSource): CompletionAssistantMessage {
+export function toCompletionAssistantMessage(message: AssistantMessage): CompletionAssistantMessage {
   const stopReason =
     message.stopReason === "length" || message.stopReason === "error" || message.stopReason === "aborted"
       ? message.stopReason
       : "stop";
-  const gemini = !!target && target.api === message.api && target.provider === message.provider && target.model === message.model;
-  const content = assistantContentBlocks(message, gemini);
   return {
     role: "assistant",
-    content,
-    ...(gemini && stopReason !== "error" && stopReason !== "aborted" && content.some(hasGeminiHistory) ? { geminiSource: target } : {}),
+    content: assistantContentBlocks(message),
     stopReason,
     ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
   };
@@ -232,13 +218,8 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
   });
   const { systemFromMessages, remaining } = extractSystemMessagesPrompt(prepared.projectedMessages);
   const systemPrompt = [input.systemPrompt, systemFromMessages].filter((part) => part.trim().length > 0).join("\n\n");
-  const { model, spaceId, userId, promptCacheKey } = input;
-  const api: string = model.api;
-  const geminiTarget: CompletionGeminiSource | undefined = api === "google-generative-ai" || api === "google-vertex"
-    ? { api, provider: model.provider, model: model.id, scope: stableUuid("gemini-replay", userId, spaceId, model.credential ?? "") }
-    : undefined;
-  const cache = planCompletionCache({ spaceId, userId, promptCacheKey, systemPrompt, messages: remaining, geminiTarget });
-  const piMessages = toPiMessages(cache.messages, geminiTarget);
+  const cache = planCompletionCache({ spaceId: input.spaceId, userId: input.userId, promptCacheKey: input.promptCacheKey, systemPrompt, messages: remaining });
+  const piMessages = toPiMessages(cache.messages);
   const apiKey = input.registry.getApiKey(input.model.provider);
   const headers = input.registry.getHeaders(input.model.provider, input.model.id);
   const reasoning = resolveThinkingLevelForModel(input.model, input.thinkingLevel);
@@ -339,7 +320,7 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
     };
   }
 
-  const message = toCompletionAssistantMessage(finalMessage, geminiTarget);
+  const message = toCompletionAssistantMessage(finalMessage);
   const usage = toCompletionUsage(finalMessage.usage);
   const totalUsage = prepared.calls.reduce(
     (total, call) => call.status === "succeeded" ? addCompletionUsage(total, call.usage) : total,

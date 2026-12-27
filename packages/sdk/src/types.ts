@@ -1435,7 +1435,6 @@ export type {
   PromptCacheTtl,
   SystemMessageClearAt,
   CompletionAssistantMessage,
-  CompletionGeminiSource,
   CompletionImageInput,
   CompletionMessage,
   CompletionMessageInput,

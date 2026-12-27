@@ -1,4 +1,4 @@
-import { lazyStream, type Api, type AssistantMessage, type Context, type Model, type Models, type SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { convertMessages } from "@earendil-works/pi-ai/api/google-shared";
 
 type Content = ReturnType<typeof convertMessages>[number];
@@ -32,13 +32,13 @@ function restoreWhitespace(payload: unknown, history: AssistantMessage[]) {
   });
 }
 
-export function streamGemini(models: Models, model: Model<Api>, context: Context, options?: SimpleStreamOptions) {
-  const history = context.messages.filter((m): m is AssistantMessage => m.role === "assistant" && m.api === model.api
-    && m.provider === model.provider && m.model === model.id && m.stopReason !== "error" && m.stopReason !== "aborted" && m.content.some(signature));
+export function createGeminiParts(messages: Context["messages"], options?: SimpleStreamOptions) {
+  const history = messages.filter((m): m is AssistantMessage => m.role === "assistant"
+    && (m.api === "google-generative-ai" || m.api === "google-vertex")
+    && m.stopReason !== "error" && m.stopReason !== "aborted" && m.content.some(signature));
   const blocks: (Block | null)[] = [];
   let signed = false;
-  const stream = models.streamSimple(model, context, {
-    ...options,
+  const hooks: Pick<SimpleStreamOptions, "onPayload" | "onProviderStreamEvent"> = {
     onPayload(payload, target) {
       if (history.length) restoreWhitespace(payload, history);
       return options?.onPayload?.(payload, target);
@@ -62,21 +62,14 @@ export function streamGemini(models: Models, model: Model<Api>, context: Context
       }
       return options?.onProviderStreamEvent?.(data, target);
     },
-  });
-  async function* events() {
-    for await (const event of stream) {
-      if (event.type === "done" && signed) {
-        // Retain Pi's exact tool calls, including any generated IDs.
-        const tools = event.message.content.filter((block) => block.type === "toolCall");
-        let i = 0;
-        const content = blocks.map((block) => block ?? tools[i++]);
-        if (i === tools.length && content.every((block) => block !== undefined)) {
-          yield { ...event, message: { ...event.message, content } };
-          continue;
-        }
-      }
-      yield event;
-    }
+  };
+  function finish(message: AssistantMessage) {
+    if (!signed) return;
+    // Keep Pi's tool calls and IDs, even when it omitted a preceding empty text part.
+    const tools = message.content.filter((block) => block.type === "toolCall");
+    let i = 0;
+    const content = blocks.map((block) => block ?? tools[i++]);
+    if (i === tools.length && content.every((block) => block !== undefined)) message.content = content;
   }
-  return lazyStream(model, async () => events(), undefined, options?.signal);
+  return { hooks, finish };
 }

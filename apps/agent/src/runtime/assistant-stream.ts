@@ -18,7 +18,8 @@ import type { ImageToTextConfig } from "@cohub/infra/config-runtime/model-tasks"
 import { prepareAgentImagesForModel } from "./image-to-text.js";
 import { isContextOverflowFailure } from "./provider-errors.js";
 import { observeContextOverflow } from "./token-calibration.js";
-import { applyLlmRequestSizeGuard, hasGeminiHistory } from "./llm-messages.js";
+import { applyLlmRequestSizeGuard } from "./llm-messages.js";
+import { createGeminiParts } from "./gemini-parts.js";
 
 export type ToolLike = AgentTool;
 
@@ -161,7 +162,8 @@ function toRequestContext(ctx: TranscriptContext, runtime: StreamRuntime): Conte
 
 // Only the request copy is changed. pi-messages forwards its context without Pi's model filter.
 function keepForModel(message: Context["messages"][number], model: CohubModel) {
-  if (message.role !== "assistant" || !hasGeminiHistory(message)) return true;
+  if (message.role !== "assistant" || (message.api !== "google-generative-ai" && message.api !== "google-vertex")) return true;
+  if (!message.content.some((part) => part.type === "thinking" || (part.type === "text" ? part.textSignature : part.thoughtSignature))) return true;
   const { meta } = message as AssistantMessage & { meta?: { credential?: string } };
   if (message.api === model.api && message.provider === model.provider && message.model === model.id
     && model.credential && meta?.credential === model.credential) return true;
@@ -257,8 +259,11 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
         const chatTurn = runtime.chatTurn;
         const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
+        const gemini = !chatTurn && (model.api === "google-generative-ai" || model.api === "google-vertex")
+          ? createGeminiParts(requestContext.messages, options) : undefined;
         const requestOptions = {
           ...options,
+          ...gemini?.hooks,
           ...runtime.sampling,
           ...(chatTurn ? {
             onPayload: promptCachePayloadHook({ turnBlocks }, undefined, options?.onPayload),
@@ -304,7 +309,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           if (receipt.firstTokenMs != null) receipt.outputDurationMs = Math.max(0, receipt.durationMs - receipt.firstTokenMs);
           const record = message as unknown as Record<string, unknown>;
           record.meta = { ...((record.meta as Record<string, unknown>) ?? {}), llmTiming: receipt,
-            ...(hasGeminiHistory(message) ? { credential: model.credential } : {}) };
+            ...(gemini && status === "completed" ? { credential: model.credential } : {}) };
           await persistRequestMetric(toolCtx?.turnId, receipt);
         };
         let stream: ReturnType<typeof streamSimpleWithModels>;
@@ -328,6 +333,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
               llmRound.markFirstToken();
             }
             if (event.type === "done") {
+              gemini?.finish(event.message);
               attachImageToTextCalls(event.message, prepared.calls);
               recordLlmUsage(llmRound.span, {
                 inputTokens: event.message.usage?.input,

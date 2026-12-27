@@ -24,7 +24,6 @@ import { piMessagesApi } from "@earendil-works/pi-ai/api/pi-messages.lazy";
 import { usageLimitResetAt } from "./byok/index.js";
 import { withImageInputs, type ImageInputOptions } from "./image-content.js";
 import { withCacheRetention, type RetentionModel } from "./cache-retention.js";
-import { streamGemini } from "./gemini-parts.js";
 import { withoutMessageThreads } from "./message-threads.js";
 import { withRequestProfiles } from "./request-profile/index.js";
 import { withSessionAffinity, type SessionAffinityOptions } from "./session-affinity.js";
@@ -218,6 +217,5 @@ export function streamSimpleWithModels(
   context: Parameters<Models["streamSimple"]>[1],
   options?: SimpleStreamOptions & ImageInputOptions & SessionAffinityOptions & { threadId?: string },
 ) {
-  if (model.api === "google-generative-ai" || model.api === "google-vertex") return streamGemini(models, model, context, options);
   return models.streamSimple(model, context, options);
 }

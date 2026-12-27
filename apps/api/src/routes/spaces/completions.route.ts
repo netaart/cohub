@@ -65,12 +65,6 @@ const cacheControlSchema = z.object({
 
 const completionMessageSchema = z.object({
   role: z.enum(["user", "assistant", "system"]),
-  geminiSource: z.object({
-    api: z.enum(["google-generative-ai", "google-vertex"]),
-    scope: z.uuid(),
-    provider: z.string().min(1),
-    model: z.string().min(1),
-  }).optional(),
   content: z.union([z.string().min(1), z.array(contentBlockSchema).min(1)]),
   clearAt: z.enum(["never", "next_user_message"]).nullish(),
   cacheControl: cacheControlSchema.nullish(),
@@ -162,7 +156,6 @@ function summarizeMessagesShape(raw: unknown): {
 function normalizeMessages(raw: z.infer<typeof createCompletionSchema>["messages"]): CompletionMessage[] {
   return raw.map((message) => ({
     role: message.role,
-    ...(message.role === "assistant" && message.geminiSource ? { geminiSource: message.geminiSource } : {}),
     ...(message.clearAt === "next_user_message" ? { clearAt: "next_user_message" as const } : {}),
     ...(message.cacheControl ? { cacheControl: message.cacheControl } : {}),
     content: typeof message.content === "string"
