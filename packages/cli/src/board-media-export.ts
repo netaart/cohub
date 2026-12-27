@@ -164,5 +164,6 @@ export async function boardAudioMix(spans: readonly BoardMediaSpan[], files: Boa
   }
   if (!chains.length) return null;
   const mixed = chains.map((_, index) => `[a${index}]`).join("");
-  return { inputs, filter: `${chains.join(";")};${mixed}amix=inputs=${chains.length}:duration=longest:dropout_transition=0:normalize=0[aout]` };
+  const limit = chains.length > 1 ? ",alimiter=limit=0.89:level=disabled" : "";
+  return { inputs, filter: `${chains.join(";")};${mixed}amix=inputs=${chains.length}:duration=longest:dropout_transition=0:normalize=0${limit}[aout]` };
 }

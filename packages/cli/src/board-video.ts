@@ -6,6 +6,9 @@ import { type BoardMediaFiles, boardAudioMix } from "./board-media-export.js";
 
 export type BoardVideoFormat = "mp4" | "webm";
 
+// HD players read untagged video as BT.709, while ffmpeg converts RGB with BT.601.
+const COLOR = { filter: "scale=out_color_matrix=bt709:out_range=tv", tags: ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"] };
+
 const CODEC: Record<BoardVideoFormat, { video: string[]; audio: string[]; container: string[] }> = {
   mp4: { video: ["-c:v", "libx264", "-preset", "superfast", "-pix_fmt", "yuv420p"], audio: ["-c:a", "aac"], container: ["-movflags", "+faststart", "-f", "mp4"] },
   webm: { video: ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1", "-deadline", "realtime", "-cpu-used", "8"], audio: ["-c:a", "libopus"], container: ["-f", "webm"] },
@@ -47,10 +50,10 @@ export function createBoardVideoEncoder(options: { format: BoardVideoFormat; fps
       if (bytes.byteLength !== width * height * 4) throw new Error("A video frame is not raw RGBA.");
       if (!encoder) {
         size = { width, height };
-        const pad = options.format === "mp4" && (width % 2 || height % 2) ? ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"] : [];
+        const pad = options.format === "mp4" && (width % 2 || height % 2) ? ["pad=ceil(iw/2)*2:ceil(ih/2)*2"] : [];
         encoder = ffmpeg([
           "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${width}x${height}`, "-framerate", String(options.fps), "-i", "-",
-          ...pad, ...CODEC[options.format].video, "-an", ...CODEC[options.format].container, options.path,
+          "-vf", [...pad, COLOR.filter].join(","), ...CODEC[options.format].video, ...COLOR.tags, "-an", ...CODEC[options.format].container, options.path,
         ], options.signal);
       }
       const { stdin, done } = encoder;

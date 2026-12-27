@@ -528,7 +528,8 @@ cohub boards place cut.board --animation cut --targets music --duration 30s --fr
 there), media play from `--from` at `--rate`, and a target already on the timeline moves.
 It reads the length of Space media when the Board does not know it; otherwise pass
 `--duration`. Exports draw each video's frame at its time and mix the sound of every
-playing clip with its speed and volume; both need ffmpeg.
+playing clip with its speed and volume, held under −1 dB where there are several; both
+need ffmpeg.
 
 In the web app, with the timeline open, each clip is a bar on its item's row. Drag
 selected items from the canvas, or files and generation results from elsewhere, onto
