@@ -22,7 +22,9 @@ import (
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type syntheticProvider struct {
-	inputs atomic.Int32
+	inputs    atomic.Int32
+	conn      atomic.Pointer[display.ProviderConn]
+	clipboard chan string
 }
 
 func (p *syntheticProvider) serve(ctx context.Context, rw io.ReadWriteCloser) {
@@ -30,7 +32,8 @@ func (p *syntheticProvider) serve(ctx context.Context, rw io.ReadWriteCloser) {
 	if err != nil {
 		return
 	}
-	_ = conn.SetDisplays([]display.Info{{ID: "main", Name: "Synthetic", Width: 640, Height: 360, Stream: true, Capture: true, Input: true}})
+	p.conn.Store(conn)
+	_ = conn.SetDisplays([]display.Info{{ID: "main", Name: "Synthetic", Width: 640, Height: 360, Stream: true, Capture: true, Input: true, Pointer: true, Clipboard: true}})
 	_ = conn.Serve(ctx, func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 		switch method {
 		case "stream.start":
@@ -54,6 +57,12 @@ func (p *syntheticProvider) serve(ctx context.Context, rw io.ReadWriteCloser) {
 			var batch display.InputBatch
 			_ = json.Unmarshal(raw, &batch)
 			p.inputs.Add(int32(len(batch.Events)))
+		case "clipboard.set":
+			var set struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &set)
+			p.clipboard <- set.Text
 		}
 		return nil, nil
 	})
@@ -61,7 +70,7 @@ func (p *syntheticProvider) serve(ctx context.Context, rw io.ReadWriteCloser) {
 
 func newTestManager(t *testing.T) (*Manager, *syntheticProvider) {
 	t.Helper()
-	provider := &syntheticProvider{}
+	provider := &syntheticProvider{clipboard: make(chan string, 4)}
 	hub := display.NewHub(func(ctx context.Context) (io.ReadWriteCloser, error) {
 		local, remote := net.Pipe()
 		go provider.serve(ctx, remote)
@@ -250,4 +259,49 @@ func TestViewerAddressesAreTriedDirectOnesFirst(t *testing.T) {
 	if want := [][]string{{direct}, {relayed}, {private, hidden}}; !slices.EqualFunc(groups, want, slices.Equal) {
 		t.Fatalf("groups %q, want %q", groups, want)
 	}
+}
+
+func TestSessionMirrorsCursorAndClipboard(t *testing.T) {
+	manager, provider := newTestManager(t)
+	v := newViewer(t)
+	const id = "0b5f7c2e-8c1d-4a3e-9f6b-2d7a1c9e4b12"
+	result, err := manager.Open(context.Background(), OpenParams{
+		SessionID: id, Display: "main", Offer: v.pc.LocalDescription().SDP, Control: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: result.Answer}); err != nil {
+		t.Fatal(err)
+	}
+	if ready := v.expect(t, "ready"); ready.Display == nil || !ready.Display.Pointer || !ready.Display.Clipboard {
+		t.Fatalf("unexpected ready %+v", ready)
+	}
+	conn := provider.conn.Load()
+	want := display.ScreenCursor{X: 0.25, Y: 0.5, Shape: "text", Visible: true}
+	if err := conn.SetCursor("main", want); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.expect(t, "screenCursor"); got.Cursor == nil || got.Cursor.Shape != "text" || got.Cursor.X != 0.25 {
+		t.Fatalf("unexpected cursor %+v", got.Cursor)
+	}
+	if err := conn.SetClipboard("main", display.Clipboard{Text: "from the machine"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.expect(t, "clipboard"); got.Clipboard == nil || got.Clipboard.Text != "from the machine" {
+		t.Fatalf("unexpected clipboard %+v", got.Clipboard)
+	}
+	raw, _ := json.Marshal(controlMessage{Type: "clipboard", Clipboard: &display.Clipboard{Text: "from the viewer"}})
+	if err := v.control.SendText(string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case text := <-provider.clipboard:
+		if text != "from the viewer" {
+			t.Fatalf("the machine got %q", text)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the machine never got the clipboard")
+	}
+	manager.Close(id, "")
 }

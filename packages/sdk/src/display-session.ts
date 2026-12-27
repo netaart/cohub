@@ -4,8 +4,10 @@ import {
   DISPLAY_INPUT_CHANNEL,
   DISPLAY_PING_INTERVAL_MS,
   type DisplayAgentPointer,
+  type DisplayClipboard,
   type DisplayControlMessage,
   type DisplayCursor,
+  type DisplayScreenCursor,
   type DisplayFocus,
   type DisplayInfo,
   type DisplayInputEvent,
@@ -27,6 +29,10 @@ export type DisplayEvents = {
   focus: DisplayFocus | null;
   pointer: DisplayAgentPointer;
   cursors: DisplayCursor[];
+  /** Where the machine's pointer is and what it looks like, if the machine does not draw it into the picture. */
+  screenCursor: DisplayScreenCursor | null;
+  /** The machine's clipboard text, as of its last change. */
+  clipboard: DisplayClipboard | null;
   error: { code: string; message: string };
   /** The video to show from now on, or none: stills carry the picture. */
   stream: MediaStream | null;
@@ -41,6 +47,9 @@ export interface DisplayLink {
   readonly focus: DisplayFocus | null;
   readonly closeReason: string | null;
   readonly control: boolean;
+  readonly screenCursor?: DisplayScreenCursor | null;
+  readonly clipboard?: DisplayClipboard | null;
+  readonly ownClipboard?: string | null;
   readonly paused: boolean;
   readonly stream: MediaStream | null;
   on<K extends keyof DisplayEvents>(event: K, listener: (value: DisplayEvents[K]) => void): () => void;
@@ -49,6 +58,8 @@ export interface DisplayLink {
   requestKeyframe(): void;
   /** What gives way when the link is slow, for everyone who watches; the last one to choose decides. */
   setQuality(quality: DisplayQuality): void;
+  /** Puts text on the machine's clipboard for everyone using it. */
+  setClipboard?(text: string): void;
   pause(): void;
   resume(): void;
   stats(): Promise<DisplayConnectionStats>;
@@ -84,6 +95,9 @@ export abstract class DisplayLinkState {
   protected quality: DisplayQuality = "auto";
   private currentDisplay: DisplayInfo | null = null;
   private currentFocus: DisplayFocus | null = null;
+  private currentScreenCursor: DisplayScreenCursor | null = null;
+  private currentClipboard: DisplayClipboard | null = null;
+  protected sentClipboard: string | null = null;
   private readonly listeners = new Map<keyof DisplayEvents, Set<(value: never) => void>>();
 
   get state(): DisplayConnectionState {
@@ -100,6 +114,19 @@ export abstract class DisplayLinkState {
 
   get paused(): boolean {
     return this.isPaused;
+  }
+
+  get screenCursor(): DisplayScreenCursor | null {
+    return this.currentScreenCursor;
+  }
+
+  get clipboard(): DisplayClipboard | null {
+    return this.currentClipboard;
+  }
+
+  /** The text this viewer last put on the machine's clipboard; the machine echoing it is not news. */
+  get ownClipboard(): string | null {
+    return this.sentClipboard;
   }
 
   get closeReason(): string | null {
@@ -126,6 +153,27 @@ export abstract class DisplayLinkState {
     if (sameFocus(this.currentFocus, focus)) return;
     this.currentFocus = focus;
     this.emit("focus", focus);
+  }
+
+  protected setScreenCursor(cursor: DisplayScreenCursor | null) {
+    const was = this.currentScreenCursor;
+    if (!was && !cursor) return;
+    this.currentScreenCursor = cursor;
+    this.emit("screenCursor", cursor);
+  }
+
+  protected applyClipboard(clipboard: DisplayClipboard | null) {
+    if (clipboard?.text === this.sentClipboard) {
+      this.sentClipboard = null;
+      return;
+    }
+    if ((this.currentClipboard?.text ?? "") === (clipboard?.text ?? "") && !!this.currentClipboard === !!clipboard) return;
+    this.currentClipboard = clipboard;
+    this.emit("clipboard", clipboard);
+  }
+
+  protected markClipboard(text: string) {
+    this.sentClipboard = text;
   }
 }
 
@@ -166,6 +214,7 @@ export class DisplayConnection extends DisplayLinkState implements DisplayLink {
     this.controlChannel.onopen = () => {
       if (this.isPaused) this.sendControl({ type: "pause" });
       if (this.quality !== "auto") this.sendControl({ type: "quality", quality: this.quality });
+      if (this.sentClipboard !== null) this.sendControl({ type: "clipboard", clipboard: { text: this.sentClipboard } });
       this.startPings();
     };
     // Closing on purpose, from either side, sets the reason first; a bare close means the link died.
@@ -238,6 +287,11 @@ export class DisplayConnection extends DisplayLinkState implements DisplayLink {
     this.sendControl({ type: "quality", quality });
   }
 
+  setClipboard(text: string) {
+    this.markClipboard(text);
+    if (this.controlChannel.readyState === "open") this.sendControl({ type: "clipboard", clipboard: { text } });
+  }
+
   pause() {
     if (this.isPaused) return;
     this.isPaused = true;
@@ -301,7 +355,17 @@ export class DisplayConnection extends DisplayLinkState implements DisplayLink {
       case "ready":
       case "display":
         this.setDisplay(message.display);
-        if (message.type === "ready") this.setFocus(message.focus);
+        if (message.type === "ready") {
+          this.setFocus(message.focus);
+          this.setScreenCursor(message.cursor ?? null);
+          this.applyClipboard(message.clipboard ?? null);
+        }
+        break;
+      case "screenCursor":
+        this.setScreenCursor(message.cursor ?? null);
+        break;
+      case "clipboard":
+        this.applyClipboard(message.clipboard ?? null);
         break;
       case "focus":
         this.setFocus(message.focus);

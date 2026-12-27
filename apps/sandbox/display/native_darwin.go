@@ -353,7 +353,7 @@ func (e *screenEncoder) openStream(display objc.ID, width, height int) error {
 	config.Send(sel("setWidth:"), uint(width))
 	config.Send(sel("setHeight:"), uint(height))
 	config.Send(sel("setPixelFormat:"), uint32(pixelFormat420v))
-	config.Send(sel("setShowsCursor:"), true)
+	config.Send(sel("setShowsCursor:"), false)
 	config.Send(sel("setQueueDepth:"), 5)
 	native.setFrameRate(config, sel("setMinimumFrameInterval:"), cmTime{Value: 1, Timescale: MaxFPS, Flags: cmTimeValid})
 	e.stream = objc.ID(objc.GetClass("SCStream")).Send(sel("alloc")).

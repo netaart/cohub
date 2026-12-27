@@ -97,6 +97,8 @@ Open a shared display in the Space web app to watch and interact:
   - Toggle **Record agents' steps** to start recording automatically whenever an agent runs a plan, ending 15 seconds after the last plan finishes so consecutive plans stay in one clip.
   - **Privacy pauses:** Recording automatically pauses while a password field has focus, during a handover, or while a person holds the display.
   - **Managing recordings:** Open **Recordings** in the viewer to play saved clips, **Save to files** (copies the recording into `recordings/` in the Space), or **Delete recording**.
+- **Machine clipboard:** **Clipboard** shows the text copied on the machine so it can be copied to this device; edit it and choose **Send to machine** to put text on the machine's clipboard for the apps there (desktop displays on macOS, Windows, and Linux with `xclip`/`xsel` or a desktop portal that allows clipboard access).
+- **The machine's pointer:** On macOS and Windows the machine reports where its pointer is and which shape it has instead of drawing it into the picture, so the viewer draws it at the right place and shape even on a slow link.
 - **Replay from Chats:** Shell tool calls in Chat that acted on a display show a **Replay** button, stepping through the matching recording with chapter markers and the agent's pointer overlay (or stepping through the saved per-plan screenshots if no recording exists).
 
 ## CLI workflow (`cohub spaces displays`)

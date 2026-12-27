@@ -101,6 +101,8 @@ export class RelayedDisplayConnection extends DisplayLinkState implements Displa
         this.currentState = "connected";
         this.setDisplay(message.display);
         this.setFocus(message.focus);
+        this.setScreenCursor(message.cursor ?? null);
+        this.applyClipboard(message.clipboard ?? null);
         if (this.size) this.tell({ type: "size", size: this.size });
         if (this.isPaused) this.tell({ type: "pause" });
         else this.startPings();
@@ -112,6 +114,12 @@ export class RelayedDisplayConnection extends DisplayLinkState implements Displa
         break;
       case "focus":
         this.setFocus(message.focus);
+        break;
+      case "screenCursor":
+        this.setScreenCursor(message.cursor ?? null);
+        break;
+      case "clipboard":
+        this.applyClipboard(message.clipboard ?? null);
         break;
       case "pong":
         this.unanswered = 0;
@@ -268,6 +276,12 @@ export class RelayedDisplayConnection extends DisplayLinkState implements Displa
 
   requestKeyframe() {
     this.video?.requestKeyframe();
+  }
+
+  setClipboard(text: string) {
+    this.markClipboard(text);
+    if (this.video?.state === "connected") this.video.setClipboard(text);
+    else this.tell({ type: "clipboard", clipboard: { text } });
   }
 
   setQuality(quality: DisplayQuality) {

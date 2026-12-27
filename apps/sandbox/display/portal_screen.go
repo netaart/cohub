@@ -60,6 +60,7 @@ func (s *portalScreen) Info() (Info, error) {
 	return Info{
 		ID: "screen", Name: s.name, Width: width, Height: height,
 		Capture: true, Input: s.session.devices&both == both, Desktop: true, Platform: "linux",
+		Clipboard: s.session.pastes,
 	}, nil
 }
 

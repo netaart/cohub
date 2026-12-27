@@ -32,6 +32,7 @@ const (
 	MaxHandoverMs       = 43200000
 	MaxHandoverWaitMs   = 25000
 	MaxWindows          = 200
+	MaxClipboardLen     = 65536
 	CursorIntervalMs    = 33
 )
 
@@ -53,6 +54,7 @@ var (
 	elementActions     = names("click", "longPress", "focus", "setText", "scrollForward", "scrollBackward")
 	kinds              = names("screen", "agent")
 	qualities          = names("auto", "sharp", "smooth")
+	cursorShapes       = names("default", "text", "pointer", "grab", "grabbing", "move", "crosshair", "wait", "progress", "notAllowed", "ewResize", "nsResize", "nwseResize", "neswResize", "help")
 	effects            = names("none", "changed", "navigated")
 	actStops           = names("not_found", "ambiguous", "moved", "timeout", "dialog", "app_changed", "failed", "preempted", "interrupted")
 	stopNexts          = names("look", "lookImage", "list")

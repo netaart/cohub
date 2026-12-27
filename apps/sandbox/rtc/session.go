@@ -37,21 +37,23 @@ const (
 )
 
 type controlMessage struct {
-	Type    string                `json:"type"`
-	ID      *int64                `json:"id,omitempty"`
-	Display *display.Info         `json:"display,omitempty"`
-	Control *bool                 `json:"control,omitempty"`
-	Focus   *display.Focus        `json:"focus,omitempty"`
-	Pointer *display.AgentPointer `json:"pointer,omitempty"`
-	Cursors *[]Cursor             `json:"cursors,omitempty"`
-	X       *float64              `json:"x,omitempty"`
-	Y       *float64              `json:"y,omitempty"`
-	Reason  string                `json:"reason,omitempty"`
-	Code    string                `json:"code,omitempty"`
-	Message string                `json:"message,omitempty"`
-	Session string                `json:"session,omitempty"`
-	Quality display.Quality       `json:"quality,omitempty"`
-	SDP     string                `json:"sdp,omitempty"`
+	Type      string                `json:"type"`
+	ID        *int64                `json:"id,omitempty"`
+	Display   *display.Info         `json:"display,omitempty"`
+	Control   *bool                 `json:"control,omitempty"`
+	Focus     *display.Focus        `json:"focus,omitempty"`
+	Cursor    *display.ScreenCursor `json:"cursor,omitempty"`
+	Clipboard *display.Clipboard    `json:"clipboard,omitempty"`
+	Pointer   *display.AgentPointer `json:"pointer,omitempty"`
+	Cursors   *[]Cursor             `json:"cursors,omitempty"`
+	X         *float64              `json:"x,omitempty"`
+	Y         *float64              `json:"y,omitempty"`
+	Reason    string                `json:"reason,omitempty"`
+	Code      string                `json:"code,omitempty"`
+	Message   string                `json:"message,omitempty"`
+	Session   string                `json:"session,omitempty"`
+	Quality   display.Quality       `json:"quality,omitempty"`
+	SDP       string                `json:"sdp,omitempty"`
 }
 
 type session struct {
@@ -528,6 +530,17 @@ func (s *session) onControl(message webrtc.DataChannelMessage) {
 		s.manager.cursor(s, incoming.X, incoming.Y)
 	case "quality":
 		s.setQuality(incoming.Quality)
+	case "clipboard":
+		if s.control && incoming.Clipboard != nil {
+			text := incoming.Clipboard.Text
+			go func() {
+				ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+				defer cancel()
+				if err := s.manager.hub.SetClipboard(ctx, s.display, text); err != nil {
+					s.send(controlMessage{Type: "error", Code: display.ErrorCode(err), Message: err.Error()})
+				}
+			}()
+		}
 	}
 }
 

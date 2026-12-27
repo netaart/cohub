@@ -30,6 +30,7 @@ internal object DisplayVocabulary {
     const val MAX_HANDOVER_MS = 43200000
     const val MAX_HANDOVER_WAIT_MS = 25000
     const val MAX_WINDOWS = 200
+    const val MAX_CLIPBOARD_LEN = 65536
     const val CURSOR_INTERVAL_MS = 33
     val SYSTEM_ACTIONS = setOf("back", "home", "recents", "notifications", "quickSettings", "lock")
     val PERMISSIONS = setOf("screenRecording", "accessibility", "phoneControl")
@@ -42,6 +43,7 @@ internal object DisplayVocabulary {
     val ELEMENT_ACTIONS = setOf("click", "longPress", "focus", "setText", "scrollForward", "scrollBackward")
     val KINDS = setOf("screen", "agent")
     val QUALITIES = setOf("auto", "sharp", "smooth")
+    val CURSOR_SHAPES = setOf("default", "text", "pointer", "grab", "grabbing", "move", "crosshair", "wait", "progress", "notAllowed", "ewResize", "nsResize", "nwseResize", "neswResize", "help")
     val EFFECTS = setOf("none", "changed", "navigated")
     val ACT_STOPS = setOf("not_found", "ambiguous", "moved", "timeout", "dialog", "app_changed", "failed", "preempted", "interrupted")
     val STOP_NEXTS = setOf("look", "lookImage", "list")

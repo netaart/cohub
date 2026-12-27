@@ -58,36 +58,40 @@ const (
 type Hub struct {
 	logger *slog.Logger
 
-	mu         sync.Mutex
-	dial       Dialer
-	dialed     chan struct{}
-	conn       *providerConn
-	displays   []Info // as the provider reports them
-	snapshot   []Info // with viewers, as listeners last saw it
-	streams    map[string]*stream
-	byID       map[uint32]*stream
-	nextStream uint32
-	listeners  map[int]func([]Info)
-	nextListen int
-	focus      map[string]*Focus // by display, as its provider last reported
-	focusTo    map[int]func(string, *Focus)
-	liveAt     map[string]time.Time
-	scripted   map[*scriptedInput]struct{}
-	virtual    string                    // what the provider reports about a virtual screen it can start
-	changes    map[string]*changeLog     // by display, while watched
-	activity   map[string]*activityState // by display
-	held       map[string]bool           // displays a person at the machine took over
-	acting     map[string]chan struct{}  // one plan at a time per display
-	plans      map[string]context.CancelCauseFunc
-	stopped    map[string]string
-	observed   map[string]observation
-	handovers  map[string]*handover
-	handedOver map[string]finishedHandover
-	store      *Store
-	recordings map[string]*recording
-	autoRecord map[string]*Recorder
-	pointerTo  map[int]func(string, AgentPointer)
-	pointerSeq uint64
+	mu          sync.Mutex
+	dial        Dialer
+	dialed      chan struct{}
+	conn        *providerConn
+	displays    []Info // as the provider reports them
+	snapshot    []Info // with viewers, as listeners last saw it
+	streams     map[string]*stream
+	byID        map[uint32]*stream
+	nextStream  uint32
+	listeners   map[int]func([]Info)
+	nextListen  int
+	focus       map[string]*Focus // by display, as its provider last reported
+	focusTo     map[int]func(string, *Focus)
+	cursors     map[string]*ScreenCursor // by display, as its provider last reported
+	cursorTo    map[int]func(string, *ScreenCursor)
+	clipboards  map[string]*Clipboard // by display, as its provider last reported
+	clipboardTo map[int]func(string, *Clipboard)
+	liveAt      map[string]time.Time
+	scripted    map[*scriptedInput]struct{}
+	virtual     string                    // what the provider reports about a virtual screen it can start
+	changes     map[string]*changeLog     // by display, while watched
+	activity    map[string]*activityState // by display
+	held        map[string]bool           // displays a person at the machine took over
+	acting      map[string]chan struct{}  // one plan at a time per display
+	plans       map[string]context.CancelCauseFunc
+	stopped     map[string]string
+	observed    map[string]observation
+	handovers   map[string]*handover
+	handedOver  map[string]finishedHandover
+	store       *Store
+	recordings  map[string]*recording
+	autoRecord  map[string]*Recorder
+	pointerTo   map[int]func(string, AgentPointer)
+	pointerSeq  uint64
 }
 
 type scriptedInput struct {
@@ -97,28 +101,32 @@ type scriptedInput struct {
 
 func NewHub(dial Dialer, logger *slog.Logger) *Hub {
 	return &Hub{
-		dial:       dial,
-		dialed:     make(chan struct{}),
-		logger:     logger.With(slog.String("component", "display")),
-		streams:    map[string]*stream{},
-		byID:       map[uint32]*stream{},
-		listeners:  map[int]func([]Info){},
-		focus:      map[string]*Focus{},
-		focusTo:    map[int]func(string, *Focus){},
-		liveAt:     map[string]time.Time{},
-		scripted:   map[*scriptedInput]struct{}{},
-		changes:    map[string]*changeLog{},
-		activity:   map[string]*activityState{},
-		held:       map[string]bool{},
-		acting:     map[string]chan struct{}{},
-		plans:      map[string]context.CancelCauseFunc{},
-		stopped:    map[string]string{},
-		observed:   map[string]observation{},
-		handovers:  map[string]*handover{},
-		handedOver: map[string]finishedHandover{},
-		recordings: map[string]*recording{},
-		autoRecord: map[string]*Recorder{},
-		pointerTo:  map[int]func(string, AgentPointer){},
+		dial:        dial,
+		dialed:      make(chan struct{}),
+		logger:      logger.With(slog.String("component", "display")),
+		streams:     map[string]*stream{},
+		byID:        map[uint32]*stream{},
+		listeners:   map[int]func([]Info){},
+		focus:       map[string]*Focus{},
+		focusTo:     map[int]func(string, *Focus){},
+		cursors:     map[string]*ScreenCursor{},
+		cursorTo:    map[int]func(string, *ScreenCursor){},
+		clipboards:  map[string]*Clipboard{},
+		clipboardTo: map[int]func(string, *Clipboard){},
+		liveAt:      map[string]time.Time{},
+		scripted:    map[*scriptedInput]struct{}{},
+		changes:     map[string]*changeLog{},
+		activity:    map[string]*activityState{},
+		held:        map[string]bool{},
+		acting:      map[string]chan struct{}{},
+		plans:       map[string]context.CancelCauseFunc{},
+		stopped:     map[string]string{},
+		observed:    map[string]observation{},
+		handovers:   map[string]*handover{},
+		handedOver:  map[string]finishedHandover{},
+		recordings:  map[string]*recording{},
+		autoRecord:  map[string]*Recorder{},
+		pointerTo:   map[int]func(string, AgentPointer){},
 	}
 }
 
@@ -267,6 +275,138 @@ func (h *Hub) setFocus(display string, focus *Focus) {
 	}
 }
 
+func (h *Hub) RemoteCursor(id string) *ScreenCursor {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if cursor := h.cursors[id]; cursor != nil {
+		copy := *cursor
+		return &copy
+	}
+	return nil
+}
+
+func (h *Hub) OnCursor(fn func(display string, cursor *ScreenCursor)) (cancel func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := h.nextListen
+	h.nextListen++
+	h.cursorTo[id] = fn
+	return func() {
+		h.mu.Lock()
+		delete(h.cursorTo, id)
+		h.mu.Unlock()
+	}
+}
+
+func (h *Hub) setCursor(display string, cursor *ScreenCursor) {
+	h.mu.Lock()
+	info, known := h.displayLocked(display)
+	if cursor != nil && (!known || !info.Pointer) || cursor == nil && h.cursors[display] == nil {
+		h.mu.Unlock()
+		return
+	}
+	if cursor == nil {
+		delete(h.cursors, display)
+	} else {
+		clean := cursor.clean()
+		if was := h.cursors[display]; was != nil && was.equal(clean) {
+			h.mu.Unlock()
+			return
+		}
+		h.cursors[display] = &clean
+		cursor = &clean
+	}
+	listeners := make([]func(string, *ScreenCursor), 0, len(h.cursorTo))
+	for _, fn := range h.cursorTo {
+		listeners = append(listeners, fn)
+	}
+	h.mu.Unlock()
+	for _, fn := range listeners {
+		fn(display, cursor)
+	}
+}
+
+func (h *Hub) Clipboard(id string) *Clipboard {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if board := h.clipboards[id]; board != nil && board.Text != "" {
+		copy := *board
+		return &copy
+	}
+	return nil
+}
+
+func (h *Hub) OnClipboard(fn func(display string, clipboard *Clipboard)) (cancel func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := h.nextListen
+	h.nextListen++
+	h.clipboardTo[id] = fn
+	return func() {
+		h.mu.Lock()
+		delete(h.clipboardTo, id)
+		h.mu.Unlock()
+	}
+}
+
+func (h *Hub) setClipboard(display string, clipboard *Clipboard) {
+	h.mu.Lock()
+	if _, known := h.displayLocked(display); !known {
+		h.mu.Unlock()
+		return
+	}
+	if clipboard != nil {
+		clean := clipboard.clean()
+		if clean.Text == "" {
+			clipboard = nil
+		} else {
+			clipboard = &clean
+		}
+	}
+	was := h.clipboards[display]
+	switch {
+	case clipboard == nil && was == nil:
+		h.mu.Unlock()
+		return
+	case clipboard == nil:
+		delete(h.clipboards, display)
+	case was != nil && was.Text == clipboard.Text:
+		h.mu.Unlock()
+		return
+	default:
+		h.clipboards[display] = clipboard
+	}
+	listeners := make([]func(string, *Clipboard), 0, len(h.clipboardTo))
+	for _, fn := range h.clipboardTo {
+		listeners = append(listeners, fn)
+	}
+	h.mu.Unlock()
+	for _, fn := range listeners {
+		fn(display, clipboard)
+	}
+}
+
+// SetClipboard puts text on the machine's clipboard for a viewer that controls it.
+func (h *Hub) SetClipboard(ctx context.Context, display, text string) error {
+	info, ok := h.Display(display)
+	if !ok {
+		return errorf(CodeNotFound, "unknown display")
+	}
+	if !info.Clipboard {
+		return errorf(CodeUnsupported, "this display does not share its clipboard")
+	}
+	conn, err := h.currentConn()
+	if err != nil {
+		return err
+	}
+	board := Clipboard{Text: text}.clean()
+	if err := conn.call(ctx, "clipboard.set", map[string]any{"display": display, "text": board.Text}, nil, callTimeout); err != nil {
+		return err
+	}
+	h.setClipboard(display, &board)
+	return nil
+}
+
 func (h *Hub) setDisplays(displays []Info, virtual string) {
 	h.mu.Lock()
 	h.displays = displays
@@ -395,6 +535,10 @@ func (h *Hub) handleMessage(conn *providerConn, message wireMessage) {
 		h.setDisplays(valid, message.Virtual)
 	case "focus":
 		h.setFocus(message.Display, message.Focus.clean())
+	case "cursor":
+		h.setCursor(message.Display, message.Cursor)
+	case "clipboard":
+		h.setClipboard(message.Display, message.Clipboard)
 	case "changed":
 		h.changed(message.Display)
 	case "hold":
@@ -425,6 +569,10 @@ func (h *Hub) disconnected(conn *providerConn) {
 		return
 	}
 	h.conn = nil
+	for _, display := range h.displays {
+		delete(h.cursors, display.ID)
+		delete(h.clipboards, display.ID)
+	}
 	ids := make([]uint32, 0, len(h.byID))
 	for id := range h.byID {
 		ids = append(ids, id)

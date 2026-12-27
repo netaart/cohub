@@ -239,26 +239,7 @@ func (g *screenGrabber) grab() ([]byte, error) {
 	if ok == 0 {
 		return nil, fmt.Errorf("capture the screen: %w", err)
 	}
-	g.drawCursor()
 	return g.pixels, nil
-}
-
-func (g *screenGrabber) drawCursor() {
-	cursor := cursorInfo{Size: uint32(unsafe.Sizeof(cursorInfo{}))}
-	if ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&cursor))); ok == 0 || cursor.Flags&cursorShowing == 0 {
-		return
-	}
-	var icon iconInfo
-	if ok, _, _ := procGetIconInfo.Call(cursor.Cursor, uintptr(unsafe.Pointer(&icon))); ok == 0 {
-		return
-	}
-	defer procDeleteObject.Call(icon.MaskBitmap)
-	if icon.ColorBitmap != 0 {
-		defer procDeleteObject.Call(icon.ColorBitmap)
-	}
-	x := (int(cursor.X) - int(icon.HotspotX)) * g.width / g.sourceWidth
-	y := (int(cursor.Y) - int(icon.HotspotY)) * g.height / g.sourceHeight
-	_, _, _ = procDrawIconEx.Call(g.memory, uintptr(x), uintptr(y), cursor.Cursor, 0, 0, 0, 0, diNormal)
 }
 
 func (g *screenGrabber) close() {

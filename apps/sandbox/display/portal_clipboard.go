@@ -29,6 +29,7 @@ type portalClipboard struct {
 	session *portalSession
 
 	mu      sync.Mutex
+	owned   bool     // the portal takes what pastes from this session
 	offered []string // the types of what another app copied
 	text    string   // what an app that pastes gets from here
 	served  chan struct{}
@@ -54,7 +55,7 @@ func (c *portalClipboard) signal(signal *dbus.Signal) {
 			types = nil
 		}
 		c.mu.Lock()
-		c.offered = types
+		c.owned, c.offered = ours, types
 		c.mu.Unlock()
 	case portalClipboardName + ".SelectionTransfer":
 		var session dbus.ObjectPath
@@ -107,7 +108,7 @@ func (c *portalClipboard) copied() (string, bool) {
 
 func (c *portalClipboard) offer(text string, served chan struct{}) error {
 	c.mu.Lock()
-	c.text, c.served = text, served
+	c.owned, c.text, c.served = true, text, served
 	c.mu.Unlock()
 	return c.session.call(portalClipboardName+".SetSelection", c.session.path, map[string]dbus.Variant{"mime_types": dbus.MakeVariant(clipboardTypes)})
 }
