@@ -9,16 +9,20 @@ import type { SpacePresenceUser } from "@neta-art/cohub";
 import {
 	ChevronLeft,
 	Circle,
+	Command,
 	Keyboard,
 	Loader2,
 	Maximize,
 	Minimize,
 	MonitorOff,
 	MousePointer2,
+	Pin,
+	PinOff,
 	RefreshCw,
 	Shrink,
 	SlidersHorizontal,
 	Square,
+	ZoomIn,
 } from "lucide-svelte";
 import { onDestroy, type Snippet, untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
@@ -57,6 +61,7 @@ import {
 	writeDisplayTouchMode,
 } from "./display-touch.ts";
 import type { DisplayProblem, DisplayView } from "./display-view.svelte.ts";
+import { actualScale } from "./display-viewport.ts";
 import type { PreviewHeaderAction } from "./preview-header.ts";
 
 type Controls = {
@@ -97,7 +102,8 @@ const {
 	explain,
 }: Props = $props();
 
-const SCROLL_INTERVAL_MS = 250;
+const BAR_IDLE_MS = 3_000;
+const ZOOM_STEP = 1.25;
 const NOTICE_MS = 2_500;
 const AUTO_KEYBOARD_MS = 1_500;
 const FOCUS_LOST_MS = 400;
@@ -129,8 +135,14 @@ const desktop = $derived(display?.desktop === true);
 const meta = $derived(remoteMeta(display?.platform));
 const remoteFocus = $derived(controllable ? view.focus : null);
 
-let root = $state<HTMLDivElement | null>(null);
+let viewport = $state<HTMLDivElement | null>(null);
 let fullscreen = $state(false);
+let barShown = $state(true);
+let barPinned = $state(false);
+let barAt = 0;
+let barTimer: ReturnType<typeof setTimeout> | null = null;
+let wakeLock: { release: () => Promise<void>; released?: boolean } | null =
+	null;
 let video = $state<HTMLVideoElement | null>(null);
 let canvas = $state<HTMLCanvasElement | null>(null);
 /** What the picture comes from, and its size. */
@@ -218,8 +230,12 @@ $effect(() => {
 $effect(() => {
 	const sync = () => {
 		const was = fullscreen;
-		fullscreen = root !== null && document.fullscreenElement === root;
-		if (was && !fullscreen) keyboardLock()?.unlock?.();
+		fullscreen = viewport !== null && document.fullscreenElement === viewport;
+		if (was && !fullscreen) {
+			keyboardLock()?.unlock?.();
+			releaseBar();
+		}
+		if (fullscreen) wakeBar();
 	};
 	document.addEventListener("fullscreenchange", sync);
 	return () => document.removeEventListener("fullscreenchange", sync);
@@ -228,6 +244,25 @@ $effect(() => {
 $effect(() => {
 	if (!active && untrack(() => fullscreen))
 		void document.exitFullscreen().catch(() => undefined);
+});
+
+$effect(() => {
+	if (fullscreen) {
+		void holdScreen();
+		return;
+	}
+	releaseScreen();
+});
+
+$effect(() => {
+	if (!fullscreen) return;
+	const wake = () => wakeBar();
+	window.addEventListener("pointermove", wake);
+	window.addEventListener("pointerdown", wake);
+	return () => {
+		window.removeEventListener("pointermove", wake);
+		window.removeEventListener("pointerdown", wake);
+	};
 });
 
 $effect(() => {
@@ -241,6 +276,7 @@ $effect(() => {
 	const update = () => {
 		pageVisible = document.visibilityState === "visible";
 		if (!pageVisible) release();
+		else if (fullscreen) void holdScreen();
 	};
 	document.addEventListener("visibilitychange", update);
 	window.addEventListener("blur", release);
@@ -324,10 +360,18 @@ $effect(() => {
 onDestroy(() => {
 	touch.dispose();
 	camera.dispose();
-	for (const timer of [noticeTimer, scrollTimer, focusLostTimer, revealTimer])
+	for (const timer of [
+		noticeTimer,
+		wheelTimer,
+		focusLostTimer,
+		revealTimer,
+		barTimer,
+	])
 		if (timer) clearTimeout(timer);
+	releaseScreen();
 	if (frame) cancelAnimationFrame(frame);
 	if (scrollFrame) cancelAnimationFrame(scrollFrame);
+	if (wheelTimer) cancelAnimationFrame(wheelTimer);
 });
 
 export function flash(text: string) {
@@ -660,7 +704,22 @@ let wheelScroll = {
 	y: 0.5,
 	held: [] as DisplayModifierKey[],
 };
-let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+let wheelTimer = 0;
+
+function flushWheel() {
+	wheelTimer = 0;
+	const clamp = (value: number) => Math.max(-1, Math.min(1, value));
+	const { dx, dy, x, y, held } = wheelScroll;
+	wheelScroll = { dx: 0, dy: 0, x, y, held: [] };
+	const scroll: DisplayInputEvent = {
+		type: "scroll",
+		x,
+		y,
+		dx: clamp(dx),
+		dy: clamp(dy),
+	};
+	if (dx || dy) send(desktop ? modifiers.around(held, [scroll]) : [scroll]);
+}
 
 function onWheel(event: WheelEvent) {
 	if (!controllable) return;
@@ -668,6 +727,11 @@ function onWheel(event: WheelEvent) {
 	const point = rect && toDisplayPoint(event.clientX, event.clientY, rect);
 	if (!rect || !point) return;
 	event.preventDefault();
+	// A pinch on a trackpad arrives as ⌃-wheel; it zooms the view, not the screen.
+	if (event.ctrlKey) {
+		zoomBy(Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY);
+		return;
+	}
 	wheelScroll = {
 		dx:
 			wheelScroll.dx + wheelFraction(event.deltaX, event.deltaMode, rect.width),
@@ -675,23 +739,10 @@ function onWheel(event: WheelEvent) {
 			wheelScroll.dy +
 			wheelFraction(event.deltaY, event.deltaMode, rect.height),
 		...point,
-		// The browser has already turned ⇧-wheel sideways; ⌃-wheel (and a pinch) zooms.
+		// The browser has already turned ⇧-wheel sideways; other modifiers go with it.
 		held: eventModifiers(event, meta).filter((key) => key !== "Shift"),
 	};
-	scrollTimer ??= setTimeout(() => {
-		scrollTimer = null;
-		const clamp = (value: number) => Math.max(-1, Math.min(1, value));
-		const { dx, dy, x, y, held } = wheelScroll;
-		wheelScroll = { dx: 0, dy: 0, x, y, held: [] };
-		const scroll: DisplayInputEvent = {
-			type: "scroll",
-			x,
-			y,
-			dx: clamp(dx),
-			dy: clamp(dy),
-		};
-		if (dx || dy) send(desktop ? modifiers.around(held, [scroll]) : [scroll]);
-	}, SCROLL_INTERVAL_MS);
+	wheelTimer ||= requestAnimationFrame(flushWheel);
 }
 
 function remoteKeys(event: KeyboardEvent) {
@@ -888,7 +939,7 @@ async function toggleFullscreen() {
 		return;
 	}
 	try {
-		await root?.requestFullscreen({ navigationUI: "hide" });
+		await viewport?.requestFullscreen({ navigationUI: "hide" });
 	} catch {
 		return;
 	}
@@ -898,6 +949,180 @@ async function toggleFullscreen() {
 		await keyboardLock()
 			?.lock?.()
 			.catch(() => undefined);
+}
+
+function wakeBar() {
+	if (!fullscreen) return;
+	barAt = performance.now();
+	barShown = true;
+	if (barPinned || barTimer) return;
+	barTimer = setTimeout(barTick, BAR_IDLE_MS);
+}
+
+function barTick() {
+	barTimer = null;
+	if (!fullscreen || barPinned) return;
+	const idle = performance.now() - barAt;
+	if (idle < BAR_IDLE_MS) barTimer = setTimeout(barTick, BAR_IDLE_MS - idle);
+	else barShown = false;
+}
+
+function releaseBar() {
+	if (barTimer) clearTimeout(barTimer);
+	barTimer = null;
+	barShown = true;
+}
+
+function togglePin() {
+	barPinned = !barPinned;
+	if (barPinned) {
+		if (barTimer) clearTimeout(barTimer);
+		barTimer = null;
+		barShown = true;
+	} else {
+		wakeBar();
+	}
+}
+
+function showBar() {
+	barShown = true;
+	wakeBar();
+}
+
+async function holdScreen() {
+	if (coarse.current) {
+		const orientation = screen.orientation as
+			| (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
+			| undefined;
+		orientation?.lock?.("landscape").catch(() => undefined);
+	}
+	if ((wakeLock && !wakeLock.released) || !("wakeLock" in navigator)) return;
+	try {
+		wakeLock = await navigator.wakeLock.request("screen");
+	} catch {
+		wakeLock = null;
+	}
+}
+
+function releaseScreen() {
+	void wakeLock?.release().catch(() => undefined);
+	wakeLock = null;
+	(
+		screen.orientation as
+			| (ScreenOrientation & { unlock?: () => void })
+			| undefined
+	)?.unlock?.();
+}
+
+function originalScale() {
+	const box = surface?.getBoundingClientRect();
+	if (!box || !size) return 1;
+	const content = containedRect(
+		{ left: 0, top: 0, width: box.width, height: box.height },
+		size.width,
+		size.height,
+	);
+	return actualScale(content.width, size.width, window.devicePixelRatio || 1);
+}
+
+function zoomBy(factor: number, clientX?: number, clientY?: number) {
+	const box = surface?.getBoundingClientRect();
+	if (!box) return;
+	camera.zoom(
+		factor,
+		clientX ?? box.left + box.width / 2,
+		clientY ?? box.top + box.height / 2,
+	);
+}
+
+function chooseView(target: HTMLElement) {
+	const actual = originalScale();
+	const atFit = camera.scale <= 1.01;
+	const atActual = actual > 1.05 && Math.abs(camera.scale - actual) < 0.02;
+	const items = [
+		{
+			id: "fit",
+			label: m.display_fit({}, { locale }),
+			checked: atFit,
+			run: () => camera.fit(),
+		},
+		...(actual > 1.05
+			? [
+					{
+						id: "actual",
+						label: m.display_view_actual({}, { locale }),
+						checked: atActual,
+						run: () => camera.to(actual),
+					},
+				]
+			: []),
+		{
+			id: "in",
+			label: m.display_view_zoom_in({}, { locale }),
+			run: () => zoomBy(ZOOM_STEP),
+		},
+		{
+			id: "out",
+			label: m.display_view_zoom_out({}, { locale }),
+			run: () => zoomBy(1 / ZOOM_STEP),
+		},
+	];
+	contextMenu.toggle({
+		target,
+		sheet: false,
+		source: () => ({ title: m.display_view({}, { locale }), items }),
+	});
+}
+
+function chooseShortcuts(target: HTMLElement) {
+	const mac = display?.platform === "macos";
+	const hold = (key: string, held: readonly DisplayModifierKey[]) => () => {
+		send([{ type: "key", action: "press", key }], held);
+		send([], []);
+	};
+	const items = [
+		mac
+			? {
+					id: "force-quit",
+					label: m.display_shortcut_force_quit({}, { locale }),
+					run: hold("Escape", ["Meta", "Alt"]),
+				}
+			: {
+					id: "secure-attention",
+					label: "Ctrl+Alt+Del",
+					run: hold("Delete", ["Control", "Alt"]),
+				},
+		{
+			id: "switch-apps",
+			label: mac ? "⌘⇥" : "Alt+Tab",
+			run: hold("Tab", [mac ? "Meta" : "Alt"]),
+		},
+		mac
+			? {
+					id: "quit",
+					label: "⌘Q",
+					run: hold("q", ["Meta"]),
+				}
+			: {
+					id: "close-window",
+					label: "Alt+F4",
+					run: hold("F4", ["Alt"]),
+				},
+		...(mac
+			? []
+			: [
+					{
+						id: "start",
+						label: m.display_shortcut_start({}, { locale }),
+						run: hold("Meta", []),
+					},
+				]),
+	];
+	contextMenu.toggle({
+		target,
+		sheet: false,
+		source: () => ({ title: m.display_shortcuts({}, { locale }), items }),
+	});
 }
 
 function paint(image: CanvasImageSource, width: number, height: number) {
@@ -1049,6 +1274,24 @@ const controls = $derived.by((): PreviewHeaderAction[] => {
 		},
 		...actions,
 		{
+			id: "view",
+			label: m.display_view({}, { locale }),
+			icon: ZoomIn,
+			keepFocus: true,
+			hidden: phase.kind !== "live" || !size,
+			run: (event, anchor) =>
+				chooseView(anchor ?? (event.currentTarget as HTMLElement)),
+		},
+		{
+			id: "shortcuts",
+			label: m.display_shortcuts({}, { locale }),
+			icon: Command,
+			keepFocus: true,
+			hidden: !controllable || !desktop,
+			run: (event, anchor) =>
+				chooseShortcuts(anchor ?? (event.currentTarget as HTMLElement)),
+		},
+		{
 			id: "quality",
 			label: m.display_quality({}, { locale }),
 			icon: SlidersHorizontal,
@@ -1132,10 +1375,15 @@ const problemCopy = $derived.by(() => {
 	{#if phase.kind === "live"}<DisplayViewers viewers={display?.viewers} {people} />{/if}
 {/snippet}
 
-<div bind:this={root} class="flex h-full min-w-0 flex-col bg-bg-content">
+<div class="flex h-full min-w-0 flex-col bg-bg-content">
 	{@render header?.({ actions: controls, status })}
 
-	<div class="relative min-h-0 flex-1 bg-bg-primary" data-drawer-swipe-ignore>
+	<div
+		bind:this={viewport}
+		class="display-viewport relative min-h-0 flex-1 bg-bg-primary"
+		class:is-fullscreen={fullscreen}
+		data-drawer-swipe-ignore
+	>
 		<div
 			bind:this={surface}
 			class="display-surface"
@@ -1176,6 +1424,59 @@ const problemCopy = $derived.by(() => {
 			{onKeyUp}
 			onOpenChange={onKeyboardOpen}
 		/>
+
+		{#if fullscreen}
+			{#if barShown}
+				<div
+					class="display-bar"
+					role="toolbar"
+					tabindex="-1"
+					aria-label={m.display_bar({}, { locale })}
+					onpointerenter={() => wakeBar()}
+					onfocusin={() => wakeBar()}
+				>
+					<button
+						type="button"
+						class="display-bar-key"
+						class:is-active={barPinned}
+						title={barPinned
+							? m.display_bar_unpin({}, { locale })
+							: m.display_bar_pin({}, { locale })}
+						aria-label={barPinned
+							? m.display_bar_unpin({}, { locale })
+							: m.display_bar_pin({}, { locale })}
+						aria-pressed={barPinned}
+						onclick={togglePin}
+					>
+						{#if barPinned}<PinOff class="h-4 w-4" />{:else}<Pin class="h-4 w-4" />{/if}
+					</button>
+					{#each controls.filter((action) => !action.hidden) as action (action.id)}
+						<button
+							type="button"
+							class="display-bar-key"
+							class:is-active={action.active}
+							title={action.label}
+							aria-label={action.label}
+							aria-pressed={action.active}
+							onpointerdown={(event) => { if (action.keepFocus) event.preventDefault(); }}
+							onclick={(event) => void action.run(event, event.currentTarget)}
+						>
+							<action.icon class="h-4 w-4" aria-hidden="true" />
+						</button>
+					{/each}
+				</div>
+			{:else}
+				<button
+					type="button"
+					class="display-bar-handle"
+					title={m.display_bar_show({}, { locale })}
+					aria-label={m.display_bar_show({}, { locale })}
+					onclick={showBar}
+				>
+					<span aria-hidden="true"></span>
+				</button>
+			{/if}
+		{/if}
 
 		{@render overlay?.()}
 
@@ -1307,6 +1608,82 @@ const problemCopy = $derived.by(() => {
 		margin: 0;
 		text-align: right;
 		white-space: nowrap;
+	}
+	.display-viewport.is-fullscreen {
+		background: #000;
+	}
+	.display-bar {
+		position: absolute;
+		top: max(8px, env(safe-area-inset-top));
+		left: 50%;
+		z-index: 20;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 2px;
+		max-width: calc(100% - 16px);
+		padding: 4px;
+		border: 1px solid rgb(255 255 255 / 0.12);
+		border-radius: 999px;
+		background: rgb(20 20 20 / 0.72);
+		box-shadow: 0 4px 20px rgb(0 0 0 / 0.3);
+		transform: translateX(-50%);
+		backdrop-filter: blur(12px);
+		-webkit-backdrop-filter: blur(12px);
+	}
+	.display-bar-key {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 36px;
+		height: 36px;
+		border: 0;
+		border-radius: 999px;
+		background: none;
+		color: rgb(255 255 255 / 0.86);
+		cursor: pointer;
+	}
+	.display-bar-key:hover {
+		background: rgb(255 255 255 / 0.12);
+		color: #fff;
+	}
+	.display-bar-key.is-active {
+		background: var(--brand);
+		color: #fff;
+	}
+	.display-bar-key:focus-visible {
+		outline: 2px solid #fff;
+		outline-offset: -2px;
+	}
+	.display-bar-handle {
+		position: absolute;
+		top: 0;
+		left: 50%;
+		z-index: 20;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 72px;
+		height: 28px;
+		padding: 0;
+		border: 0;
+		border-radius: 0 0 12px 12px;
+		background: rgb(20 20 20 / 0.45);
+		transform: translateX(-50%);
+		cursor: pointer;
+	}
+	.display-bar-handle span {
+		width: 28px;
+		height: 4px;
+		border-radius: 999px;
+		background: rgb(255 255 255 / 0.7);
+	}
+	.display-bar-handle:hover {
+		background: rgb(20 20 20 / 0.7);
+	}
+	.display-bar-handle:focus-visible {
+		outline: 2px solid #fff;
+		outline-offset: -2px;
 	}
 	.display-surface {
 		position: absolute;
