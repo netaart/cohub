@@ -32,11 +32,19 @@ Agent ── display.capture / display.input (sandbox RPC) ───────
   6 Mbps through a TURN relay, whose traffic is billed; the cap follows ICE when it moves between a
   relay and a direct path. A direct path within 15 ms round trip, a LAN, gets 60 fps instead of 30.
   Frames come at a variable rate (a still screen sends almost none), so each RTP frame carries its
-  own capture time. Signaling is one complete offer and answer (WHEP-shaped), so no trickle channel
-  exists. The machine first sends to the viewer's addresses a second after it answered: some NATs block
-  a path for good when the far side sends on it first. It tries public addresses, then the viewer's
-  relays, then private ones, a second apart. At most 4 viewers per Space; a session closes on DELETE, a failed connection, 30 s
-  without a ping, 12 h, or shutdown.
+  own capture time. An estimate says little while hardly anything is sent, so what is allowed grows to at most
+  half again what was lately sent, short of a rate that just failed, and the pacer spreads key frames out.
+  Signaling is one complete offer and answer (WHEP-shaped), so no trickle channel exists. The machine first
+  sends to the viewer's addresses a second after it answered: some NATs block a path for good when the far
+  side sends on it first. It tries public addresses, then the viewer's relays, then private ones, a second
+  apart. At most 4 viewers per Space; a session closes on DELETE, a failed connection, 30 s without a ping, 12
+  h, or shutdown.
+- **Quality** (`display/quality.go`) — a slower link first costs bitrate, down to 0.0125 bits per pixel;
+  below that text breaks into blocks, so frames go next and pixels last: `auto` keeps at least 15 fps
+  before it gives up resolution, `sharp` 10, and `smooth` stays within 1280 pixels to keep 30. A picture
+  that got worse stays so for 10 s, and gets better only with bitrate to spare. A viewer chooses with
+  `quality` on the control channel; the last one to choose decides for all, since they share an encoder.
+  Displays whose provider follows `maxSize` and `fps` in `stream.update` say so with `quality`.
 - **Viewers** ping every 5 s; the SDK closes a session as `lost` when two pings in a row go
   unanswered (10 s) or its control channel drops without a closing message. The web viewer retries a link
   that dropped (`lost`, `failed`, `idle`, `connect_timeout`, `shutdown`) a few times with backoff,
@@ -212,9 +220,10 @@ scheduled input and the encoder. An encoder is a process writing H.264 in FLV, w
 access unit so it leaves the moment it is encoded:
 
 - **ffmpeg** — `h264_videotoolbox` on macOS or `libx264` (on Windows, a GPL build such as gyan.dev's) (Constrained Baseline, zero latency,
-  longest edge 1920). `mpdecimate` drops frames that repeat the last one, so a still screen sends one
-  frame every 2 s, a key frame; key frames come every 2 s by time, since ffmpeg cannot make one on
-  request. A new bitrate (by more than a third) or frame rate restarts it in place.
+  longest edge 1920). `libx264` encodes at a constant quality below the bitrate. `mpdecimate` drops frames
+  that repeat the last one, after a second for the picture to sharpen where the filter has `keep`, so a still screen sends
+  one frame every 2 s. Key frames come every 10 s; ffmpeg cannot make one on request, so one that is due
+  sooner restarts it, as do a new size, frame rate, or much different bitrate.
 - **Native, on macOS 12.3+** — sandboxd runs itself as a child (`__display-encoder`) that captures
   with ScreenCaptureKit and encodes with VideoToolbox in low-latency mode. It changes bitrate and
   frame rate in place and encodes a key frame whenever one is asked for, re-encoding the last frame

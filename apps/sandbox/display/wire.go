@@ -36,8 +36,8 @@ import (
 //	sandboxd → provider  {"type":"call","id":N,"method":…,"params":…}    id 0 expects no reply
 //
 // Methods: stream.start {stream, display, codec, bitrate, fps, maxSize};
-// stream.stop {stream}; stream.update {stream, bitrate, fps?}; stream.keyframe
-// {stream}; capture CaptureParams → CaptureResult; tree TreeParams → Tree;
+// stream.stop {stream}; stream.update {stream, bitrate, fps?, maxSize?};
+// stream.keyframe {stream}; capture CaptureParams → CaptureResult; tree TreeParams → Tree;
 // input InputBatch, refused once past its startBy; cancel {id}, sent when
 // sandboxd stops waiting for call id, which a provider may abandon. Displays
 // that say so also take: changes {display, watch}, answered once the provider
@@ -200,6 +200,7 @@ type StreamControl struct {
 	Stream  uint32 `json:"stream"`
 	Bitrate int    `json:"bitrate,omitempty"`
 	FPS     int    `json:"fps,omitempty"`
+	MaxSize int    `json:"maxSize,omitempty"`
 }
 
 type wireCancel struct {

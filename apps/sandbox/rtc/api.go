@@ -131,11 +131,10 @@ func newAPI(logger *slog.Logger) (*webrtc.API, <-chan cc.BandwidthEstimator, err
 	registry := &interceptor.Registry{}
 	congestion, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
 		return gcc.NewSendSideBWE(
-			gcc.SendSideBWEInitialBitrate(display.DefaultBitrate),
+			gcc.SendSideBWEInitialBitrate(initialEstimate),
 			gcc.SendSideBWEMinBitrate(display.MinBitrate),
 			gcc.SendSideBWEMaxBitrate(display.MaxBitrate),
-			// Pacing bursty screen frames only adds latency.
-			gcc.SendSideBWEPacer(gcc.NewNoOpPacer()),
+			gcc.SendSideBWEPacer(gcc.NewLeakyBucketPacer(initialEstimate*3/2)),
 		)
 	})
 	if err != nil {

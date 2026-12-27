@@ -9,6 +9,7 @@ import {
   type DisplayFocus,
   type DisplayInfo,
   type DisplayInputEvent,
+  type DisplayQuality,
   type DisplaySession,
   type DisplayViewerMessage,
   type RtcIceServers,
@@ -46,6 +47,8 @@ export interface DisplayLink {
   sendInput(events: DisplayInputEvent[]): boolean;
   sendCursor(point: { x: number; y: number } | null): void;
   requestKeyframe(): void;
+  /** What gives way when the link is slow, for everyone who watches; the last one to choose decides. */
+  setQuality(quality: DisplayQuality): void;
   pause(): void;
   resume(): void;
   stats(): Promise<DisplayConnectionStats>;
@@ -78,6 +81,7 @@ export abstract class DisplayLinkState {
   protected currentState: DisplayConnectionState = "connecting";
   protected reason: string | null = null;
   protected isPaused = false;
+  protected quality: DisplayQuality = "auto";
   private currentDisplay: DisplayInfo | null = null;
   private currentFocus: DisplayFocus | null = null;
   private readonly listeners = new Map<keyof DisplayEvents, Set<(value: never) => void>>();
@@ -161,6 +165,7 @@ export class DisplayConnection extends DisplayLinkState implements DisplayLink {
     this.controlChannel.onmessage = (event) => this.onControl(event.data);
     this.controlChannel.onopen = () => {
       if (this.isPaused) this.sendControl({ type: "pause" });
+      if (this.quality !== "auto") this.sendControl({ type: "quality", quality: this.quality });
       this.startPings();
     };
     // Closing on purpose, from either side, sets the reason first; a bare close means the link died.
@@ -225,6 +230,12 @@ export class DisplayConnection extends DisplayLinkState implements DisplayLink {
 
   requestKeyframe() {
     this.sendControl({ type: "keyframe" });
+  }
+
+  setQuality(quality: DisplayQuality) {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    this.sendControl({ type: "quality", quality });
   }
 
   pause() {

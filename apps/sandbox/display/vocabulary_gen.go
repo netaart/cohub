@@ -52,6 +52,7 @@ var (
 	elementStates      = names("focused", "selected", "checked", "disabled", "editable", "password", "scrollable", "expanded")
 	elementActions     = names("click", "longPress", "focus", "setText", "scrollForward", "scrollBackward")
 	kinds              = names("screen", "agent")
+	qualities          = names("auto", "sharp", "smooth")
 	effects            = names("none", "changed", "navigated")
 	actStops           = names("not_found", "ambiguous", "moved", "timeout", "dialog", "app_changed", "failed", "preempted", "interrupted")
 	stopNexts          = names("look", "lookImage", "list")

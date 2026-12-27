@@ -44,7 +44,7 @@ func (s *waylandScreen) nativeEncoders() []*videoEncoder {
 }
 
 // feed writes first and then every change, at most one each interval, and
-// repeats the last one often enough for key frames. While it writes one
+// repeats the last one until it settled, then now and then. While it writes one
 // picture, the compositor already draws the next into the other buffer.
 func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPicture, interval time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -72,7 +72,7 @@ func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPi
 	}
 	repeat := time.NewTimer(0)
 	defer repeat.Stop()
-	for last := first; ; {
+	for last, changedAt := first, time.Now(); ; {
 		if !taking {
 			take(interval-waylandLead, true)
 		}
@@ -80,7 +80,11 @@ func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPi
 		if err := last.writeTo(to); err != nil {
 			return err
 		}
-		repeat.Reset(stillFrameSeconds * time.Second)
+		again := stillFrameSeconds * time.Second
+		if time.Since(changedAt) < settleSeconds*time.Second {
+			again = interval
+		}
+		repeat.Reset(again)
 		for waiting := true; waiting; {
 			select {
 			case <-ctx.Done():
@@ -100,7 +104,7 @@ func (c *waylandCapture) feed(ctx context.Context, to io.Writer, first waylandPi
 				if sleep(ctx, time.Until(due)); ctx.Err() != nil {
 					return ctx.Err()
 				}
-				last, waiting = taken.picture, false
+				last, changedAt, waiting = taken.picture, time.Now(), false
 			}
 		}
 	}

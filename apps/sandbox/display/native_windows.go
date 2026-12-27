@@ -61,7 +61,6 @@ func RunEncoder(args []string) int {
 }
 
 const (
-	stillFrameInterval = keyframeSeconds * time.Second
 	lockedDesktopRetry = time.Second
 	nativeStartup      = 5 * time.Second
 )
@@ -112,7 +111,7 @@ func runNativeEncoder(control io.Reader, stdout io.Writer, fps, bitrate, maxSize
 	start := time.Now()
 	nv12 := make([]byte, width*height*3/2)
 	var previous []byte
-	var sentAt time.Time
+	var sentAt, changedAt time.Time
 	for {
 		select {
 		case <-ended:
@@ -132,8 +131,10 @@ func runNativeEncoder(control io.Reader, stdout io.Writer, fps, bitrate, maxSize
 			continue
 		}
 		key := wantKey.Swap(false)
-		if key || !bytes.Equal(pixels, previous) || time.Since(sentAt) >= stillFrameInterval {
-			previous = append(previous[:0], pixels...)
+		if !bytes.Equal(pixels, previous) {
+			previous, changedAt = append(previous[:0], pixels...), time.Now()
+		}
+		if key || time.Since(changedAt) < settleSeconds*time.Second || time.Since(sentAt) >= stillFrameSeconds*time.Second {
 			if key {
 				transform.forceKeyFrame()
 			}
