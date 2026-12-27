@@ -171,14 +171,18 @@ cohub boards viewers <board>       # each screen: loaded, followed the camera, l
 
 | To see | Use |
 |---|---|
-| Overlaps, clipping, measured bounds, timeline samples | `inspect --json`, with `--animation <id> --at 0:10s:1s` for playback |
+| Faults anywhere in an animation, with their times | `inspect --animation <id>` |
+| Overlaps, clipping, contrast, measured bounds | `inspect --json`; add `--animation <id> --at 1s,5s` for moments of playback |
 | The Board as drawn | `export -o shot.png`, or one part with `--frame`, `--items`, `--rect` |
-| What the audience sees | `export --animation <id> --at … --camera` |
+| What the audience sees | `export --animation <id> --at 0:20s:2s --camera --sheet`, one image of many moments |
+| A change before writing it | `--patch '<json>'` on `inspect`, `export` or `simulate` |
 | Scripts reacting to input | `simulate` (see [scripts](references/scripts.md)) |
 | Shader cost | `profile` (see [shaders](references/shaders.md)) |
 
 ```bash
 cohub boards inspect <board> --json
+cohub boards inspect <board> --animation intro                       # check all of it
+cohub boards export <board> --animation intro --at 0:10s:1s --camera --sheet -o /tmp/intro.png
 cohub boards export <board> -o /tmp/board.png
 cohub boards export <board> --frame s2 -o /tmp/page.png
 cohub boards export <board> --animation intro --at 1s,5s,9s --camera -o /tmp/intro-%d.png
@@ -186,8 +190,10 @@ cohub boards export <board> --animation intro --at 0:10s --fps 24 --camera -o /t
 cohub boards export <board> --view 1300,3400,0.7 -o /tmp/spot.png    # a temporary camera
 ```
 
-- `inspect` checks native layout only. It misses camera cropping, script drawing and
-  shader pixels, so also review exported images at the moments that matter.
+- Before exporting a video, run `inspect --animation <id>` and fix or explain each finding;
+  then look at a `--sheet`. `inspect` does not see script drawing or shader pixels, so
+  review exported images at the moments that matter.
+- To compare looks, export with `--patch` instead of writing each try to the Board.
 - To look at a spot, use `--view` or `--rect`; never add probe items or animations to the Board.
 - `-o` picks the format, and `%d` writes a frame sequence.
 - Long videos, especially with shaders, render slowly on a CPU. Add `--async` to run

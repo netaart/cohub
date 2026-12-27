@@ -11,52 +11,86 @@ import {
   buildBoardScene,
   createBoardAnimationSampler,
 } from "@neta-art/cohub/board";
+import type { BoardTimelineCheck } from "@neta-art/cohub/board/render";
 import { readBoardJsonObject } from "../../board-command-support.js";
-import { loadBoardDocument } from "../../board-document.js";
-import { settleBoardDocument, settleBoardMediaDurations } from "../../board-media.js";
-import { parseBoardTime, parseBoardTimes } from "../../board-time.js";
+import { loadBoardDocument, loadPatchedBoardDocument } from "../../board-document.js";
+import { settleBoardMediaDurations } from "../../board-media.js";
+import { formatBoardTime, parseBoardTime, parseBoardTimes } from "../../board-time.js";
 import { handleHttp, json as outJson, jsonRequested, table } from "../../output.js";
 import { resolveSpace } from "../../space.js";
 
 const DIRECTIONS: readonly BoardRegionDirection[] = ["left", "right", "up", "down"];
 
+function printTimelineCheck(animation: string, { from, to, frames, findings, omitted }: BoardTimelineCheck) {
+  const total = findings.length + omitted;
+  console.log(`${animation} · ${formatBoardTime(from)}–${formatBoardTime(to)} · ${frames} frames · ${total ? `${total} finding${total === 1 ? "" : "s"}` : "no findings"}`);
+  if (!total) return;
+  const time = (ms: number) => formatBoardTime(Math.round(ms / 10) * 10);
+  table(findings.map(({ code, item, start, end, detail }) => ({ code, item, time: end > start ? `${time(start)}–${time(end)}` : time(start), detail })), [
+    { key: "code", label: "Finding" },
+    { key: "item", label: "Item" },
+    { key: "time", label: "Time" },
+    { key: "detail", label: "Detail" },
+  ]);
+  if (omitted) console.log(`  ${omitted} more; narrow with --from, --to or --items.`);
+}
+
 export function registerBoardAuthoringCommands(boards: Command) {
   boards
     .command("inspect <board>")
-    .description("Measure items and report visible layout hints without changing the Board")
-    .option("--animation <id>", "Animation to sample")
-    .option("--at <times>", "Time, comma-separated times, or start:end:step (up to 100 samples)", "0")
-    .option("--items <ids>", "Limit measurements to comma-separated item ids")
+    .description("Check a whole animation for visible faults, or measure items; changes nothing")
+    .option("--animation <id>", "Check this animation frame by frame; with --at, measure items at those times")
+    .option("--at <times>", "Measure at a time, comma-separated times, or start:end:step (up to 100 samples)")
+    .option("--from <time>", "Start the check here")
+    .option("--to <time>", "End the check here")
+    .option("--items <ids>", "Limit the check or measurements to comma-separated item ids")
+    .option("--patch <patch>", "Inspect the Board as if this patch were applied: JSON, a file, or - for stdin; saves nothing")
     .option("--view <widthxheight>", "Screen lifted items are measured on, looking straight at each (default: 1600x900)")
     .option("--json", "Output as JSON")
     .addHelpText("after", `
-Without --animation, inspects the static document, not playback.
+With --animation alone, plays all of it without drawing and lists what a viewer would
+notice, each with its time: text resting across the edge of the shot, jumps no keyframe
+asks for, a track that snaps when it takes over from another, loops that do not close,
+fast flashing, overlapping or clipped text and low contrast. Steps, hard cuts and camera
+cuts are taken as meant. Findings are hints; what scripts and shaders draw is not checked.
+Without --animation, measures the static document. Measurements always print JSON.
 Bounds use world units with x/y at the top left; worldBounds includes rotation.
 Items lifted with depth add depth: the root carrying them, the face that shows,
 how much larger they look, and seenBounds, the area of the Board they cover as seen.
-Checks native layout only, not camera cropping or content drawn inside scripts.
-Example: cohub boards inspect lesson.board --animation lecture --at 0:20s:1s --json`)
-    .action(async (target: string, options: { animation?: string; at: string; items?: string; view?: string }) => {
+Measurements leave out camera cropping.
+  cohub boards inspect lesson.board --animation lecture
+  cohub boards inspect lesson.board --animation lecture --at 1s,5s --items title`)
+    .action(async (target: string, options: { animation?: string; at?: string; from?: string; to?: string; items?: string; patch?: string; view?: string; json?: boolean }) => {
       try {
         const view = options.view ? parseBoardViewSize(options.view) : undefined;
+        const check = Boolean(options.animation && options.at === undefined);
+        if (!check && (options.from || options.to)) throw new Error("--from and --to bound the check of an --animation; drop --at, or use --at start:end:step.");
+        const range = { ...(options.from ? { from: parseBoardTime(options.from, "--from") } : {}), ...(options.to ? { to: parseBoardTime(options.to, "--to") } : {}) };
         const spaceId = await resolveSpace(boards);
-        const document = await settleBoardDocument(spaceId, (await loadBoardDocument(spaceId, target)).document);
-        const times = parseBoardTimes(options.at, "--at", 100);
+        const document = await loadPatchedBoardDocument(spaceId, target, options.patch);
+        const times = parseBoardTimes(options.at ?? "0", "--at", 100);
         const sampler = options.animation ? createBoardAnimationSampler(document, options.animation) : null;
-        const [{ resolveBundledFonts }, { createNodeBoardRenderer, inspectBoardItems }] = await Promise.all([
+        const [{ resolveBundledFonts }, { checkBoardTimeline, createNodeBoardRenderer, inspectBoardItems }] = await Promise.all([
           import("../../board-export.js"),
           import("../../board-kernel.js"),
         ]);
         const renderer = await createNodeBoardRenderer({ fonts: resolveBundledFonts() });
         try {
-          const ids = options.items ? new Set(options.items.split(",")) : null;
+          const ids = options.items ? new Set(options.items.split(",").map((id) => id.trim())) : null;
+          if (check) {
+            const animation = options.animation as string;
+            const result = checkBoardTimeline(document, animation, { ...range, ...(ids ? { items: ids } : {}) });
+            const coverage = "Native items and camera tracks; excludes what scripts and shaders draw or move.";
+            if (jsonRequested(options)) return outJson({ mode: "check", animation, coverage, ...result });
+            return printTimelineCheck(animation, result);
+          }
           outJson({
             mode: sampler ? "animation" : "static",
             animation: options.animation ?? null,
             coverage: "Native layout in world coordinates; excludes camera cropping and script-drawn content.",
             samples: times.map((time) => ({
               time,
-              ...inspectBoardItems(sampler?.at(time).scene ?? buildBoardScene(document), ids ?? undefined, { view }),
+              ...inspectBoardItems(sampler?.at(time).scene ?? buildBoardScene(document), ids ?? undefined, { view, board: document.board }),
             })),
           });
         } finally {

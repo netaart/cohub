@@ -1,4 +1,4 @@
-import { layoutBoardText, type BoardTextItem } from "@cohub/protocol";
+import { type BoardSettings, type BoardTextItem, layoutBoardText } from "@cohub/protocol";
 import { DOMAdapter } from "pixi.js";
 import type { BoardScene } from "../model/scene.js";
 import { boardAutoplayKind } from "../model/autoplay.js";
@@ -6,13 +6,16 @@ import { effectBounds, itemBounds, rectsIntersect } from "../model/geometry.js";
 import { boardFontFamily } from "../model/text-metrics.js";
 import { boardDepthItemOutline, boardDepthOf, boardDepthPose, isBoardModelObject, boardDepthRootOf, boardDepthScreenPoint, boardDepthSurface, hitBoardDepthSurface } from "../model/depth.js";
 import { boardProjection } from "../model/view-camera.js";
+import { boardContrastIssues } from "./contrast.js";
 import { BOARD_FONT_STACKS, ensureBoardTextMeasurement } from "./text-measurement.js";
 
 export type BoardRenderDiagnostic = {
-  code: "text-clipped" | "text-overlap" | "glyph-unavailable" | "effect-follow-unused" | "autoplay-unused" | "attach-node-unknown";
+  code: "text-clipped" | "text-overlap" | "glyph-unavailable" | "effect-follow-unused" | "autoplay-unused" | "attach-node-unknown" | "contrast-low";
   item: string;
   related?: string;
   characters?: string;
+  scheme?: "dark" | "light";
+  ratio?: number;
 };
 const glyphCache = new Map<string, boolean>();
 let glyphContext: CanvasRenderingContext2D | undefined;
@@ -84,10 +87,11 @@ function inspectBoardDepth(scene: BoardScene, id: string, screen: { width: numbe
   };
 }
 
-export function inspectBoardItems(scene: BoardScene, ids?: ReadonlySet<string>, options: { view?: { width: number; height: number } } = {}) {
+export function inspectBoardItems(scene: BoardScene, ids?: ReadonlySet<string>, options: { view?: { width: number; height: number }; board?: BoardSettings } = {}) {
   const view = options.view ?? BOARD_INSPECT_VIEW;
+  const contrast = options.board ? boardContrastIssues(scene, options.board, ids) : [];
   return {
-    diagnostics: inspectBoardScene(scene, 100, ids),
+    diagnostics: [...inspectBoardScene(scene, 100, ids), ...contrast.map((issue): BoardRenderDiagnostic => ({ code: "contrast-low", ...issue }))],
     items: scene.items
       .filter((item) => !ids || ids.has(item.id))
       .map((item) => {

@@ -24,5 +24,5 @@ export {
   selectBoardExportAssets,
 } from "@neta-art/cohub/board";
 export { describeBoardExportWarning, prepareBoardExport } from "@neta-art/cohub/board/export";
-export { boardRenderTheme, createBoardRenderSampler, inspectBoardScene, inspectBoardItems, measureBoardText } from "@neta-art/cohub/board/render";
+export { boardRenderTheme, checkBoardTimeline, createBoardRenderSampler, inspectBoardScene, inspectBoardItems, measureBoardText } from "@neta-art/cohub/board/render";
 export { createNodeBoardRenderer, exportBoardImageBytes } from "@neta-art/cohub/board/export/node";

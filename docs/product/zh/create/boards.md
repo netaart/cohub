@@ -84,7 +84,10 @@ cohub boards history slides.board --restore 12
 # 按阅读顺序（自上而下、自左向右）列出顶层演示画框
 cohub boards frames slides.board
 
-# 测量元素边界并检测排版提示（只读，不改动文档）
+# 检查整段动画：文字被镜头裁切、意外跳变、循环接缝、频闪与低对比度
+cohub boards inspect slides.board --animation lecture
+
+# 测量指定时刻的元素边界
 cohub boards inspect slides.board --animation lecture --at 0:20s:1s --json
 
 # 在本地用输入步骤模拟运行脚本并截图（不写回画板）
@@ -169,6 +172,10 @@ cohub boards export slides.board --frame s2 -o slide-2.png
 
 # 用固定镜头（中心 x,y、缩放、可选俯仰与偏航）导出，不改动文档
 cohub boards export map.board --view 1300,3400,0.7,35 -o tower.png
+
+# 把多个时刻拼成一张图，或在不保存的情况下预览改动
+cohub boards export slides.board --animation lecture --at 0:20s:2s --camera --sheet -o sheet.png
+cohub boards export slides.board --patch '{"items":{"title":{"style":{"fill":"blue"}}}}' -o blue.png
 
 # 导出帧序列，或在 Space Sandbox 内异步渲染 24 fps MP4（--async）
 cohub boards export slides.board --animation lecture --at 0:6s:40ms -o frames/%04d.png

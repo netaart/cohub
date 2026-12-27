@@ -37,6 +37,7 @@ import {
   readBoardJsonObject,
   writeBoardOutput,
 } from "../board-command-support.js";
+import { BOARD_SHEET_MAX_FRAMES } from "../board-sheet.js";
 import { BOARD_EXPORT_IMAGE_MEMORY_MIB, BOARD_EXPORT_RENDERERS, BOARD_GPU_EXPORT_MAX_PIXELS } from "../board-export-resources.js";
 import type { BoardExportFrame, BoardExportRunOptions, BoardExportRunResult } from "../board-export.js";
 import type { BoardMediaFiles } from "../board-media-export.js";
@@ -47,7 +48,7 @@ import { settleBoardPatch } from "../board-media.js";
 import { formatBoardTime, parseBoardTime, parseBoardTimes } from "../board-time.js";
 import { createClient, createRealtimeClient } from "../client.js";
 import { error, handleHttp, json as outJson, jsonRequested, ok, printable, table } from "../output.js";
-import { boardTarget } from "../board-document.js";
+import { boardTarget, loadPatchedBoardDocument } from "../board-document.js";
 import { resolveSpace, resolveSpacePath, spaceCwd } from "../space.js";
 import { registerBoardExampleCommands } from "./boards/examples.js";
 import { registerBoardAuthoringCommands } from "./boards/authoring.js";
@@ -192,6 +193,8 @@ type ExportOptions = JsonOptions & {
   timeout?: string;
   inputs?: string;
   screen?: boolean;
+  sheet?: boolean;
+  patch?: string;
 };
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -287,6 +290,8 @@ function withRenderOptions(command: Command, camera: string): Command {
     .option("--image-memory <mib>", "Decoded image memory budget in MiB", String(BOARD_EXPORT_IMAGE_MEMORY_MIB))
     .option("--no-images", "Draw placeholders instead of downloading images")
     .option("--renderer <renderer>", "auto draws Boards with scripts, shaders or 3D in Chrome and others in Node; canvas or gpu forces one", "auto")
+    .option("--sheet", `Draw the --at moments side by side in one image, each under its time (up to ${BOARD_SHEET_MAX_FRAMES})`)
+    .option("--patch <patch>", "Draw the Board as if this patch were applied: JSON, a file, or - for stdin; saves nothing")
     .option("--force", "Replace existing output files");
 }
 
@@ -294,6 +299,7 @@ type RenderSpec = {
   out: string;
   times?: number[];
   sequence: boolean;
+  sheet: boolean;
   video: { format: BoardVideoExportFormat; fps: number } | null;
   format: BoardNodeExportFormat;
   camera: boolean;
@@ -308,11 +314,15 @@ function parseRenderSpec(options: ExportOptions, out: string): RenderSpec {
   const requested = options.format?.toLowerCase();
   if (requested && ![...BOARD_EXPORT_FORMATS, ...BOARD_VIDEO_FORMATS].includes(requested as never)) throw new Error(`--format must be one of ${[...BOARD_EXPORT_FORMATS, ...BOARD_VIDEO_FORMATS].join(", ")}.`);
   const video = requested ? (BOARD_VIDEO_FORMATS.includes(requested as never) ? requested as BoardVideoExportFormat : null) : videoFormatFromPath(out);
-  const sequence = (times?.length ?? 0) > 1;
-  if (sequence && !video && !/%0?\d*d/.test(out)) throw new Error("A range needs %d in --out, e.g. frames/%04d.png.");
+  const sheet = Boolean(options.sheet);
+  if (sheet && video) throw new Error("--sheet draws an image; use a .png, .jpg or .webp output.");
+  if (sheet && (times?.length ?? 0) < 2) throw new Error("--sheet needs two or more --at moments.");
+  if (sheet && (times?.length ?? 0) > BOARD_SHEET_MAX_FRAMES) throw new Error(`--sheet holds up to ${BOARD_SHEET_MAX_FRAMES} moments; ${times?.length} were asked for. Use a longer --at step.`);
+  const sequence = !sheet && (times?.length ?? 0) > 1;
+  if (sequence && !video && !/%0?\d*d/.test(out)) throw new Error("Several moments need %d in --out, e.g. frames/%04d.png, or --sheet for one image.");
   if (video && (!times || times.length < 2)) throw new Error("Video export needs an --at range.");
   if (video && existsSync(out) && !options.force) throw new Error(`${out} already exists; use --force to replace it.`);
-  if (!video) for (let index = 0; index < (times?.length ?? 1); index++) {
+  if (!video) for (let index = 0; index < (sequence ? times?.length ?? 1 : 1); index++) {
     const path = sequence ? framePath(out, index) : out;
     if (!options.force && existsSync(path)) throw new Error(`${path} already exists; use --force to replace it.`);
   }
@@ -321,6 +331,7 @@ function parseRenderSpec(options: ExportOptions, out: string): RenderSpec {
     out,
     ...(times ? { times } : {}),
     sequence,
+    sheet,
     video: video ? { format: video, fps: rate ?? 1000 / ((times?.[1] as number) - (times?.[0] as number)) } : null,
     format: video ? "png" : requested ? requested as BoardNodeExportFormat : formatFromPath(out),
     camera: Boolean(options.camera || options.view),
@@ -371,6 +382,19 @@ async function writeRendered(spaceId: string, spec: RenderSpec, options: ExportO
       }, mediaFiles));
     return { json: { file: out, ...result }, message: `${result.width}×${result.height} ${spec.video.format.toUpperCase()} to ${out}`, warnings: result.warnings };
   }
+  if (spec.sheet) {
+    const { createBoardSheet } = await import("../board-sheet.js");
+    const sheet = await createBoardSheet(total);
+    const result = await draw("png", async (frame) => {
+      await sheet.add(frame);
+      progress(total);
+    });
+    if (!result || !counted) return null;
+    const { bytes, width, height } = sheet.encode(spec.format as Exclude<BoardNodeExportFormat, "rgba">, spec.options.quality);
+    await mkdir(dirname(out), { recursive: true });
+    await writeBoardOutput(out, bytes, Boolean(options.force));
+    return { json: { file: out, times: spec.times, width, height, bytes: bytes.length, warnings: result.warnings }, message: `${width}×${height} sheet of ${counted} moments to ${out}`, warnings: result.warnings };
+  }
   const written: Array<{ path: string; time: number | null; width: number; height: number; bytes: number }> = [];
   const result = await draw(spec.format, async (frame) => {
     const path = spec.sequence ? framePath(out, written.length) : out;
@@ -386,6 +410,7 @@ async function writeRendered(spaceId: string, spec: RenderSpec, options: ExportO
 }
 
 async function renderBoard(spaceId: string, target: string, spec: RenderSpec, options: ExportOptions, signal: AbortSignal, inputs?: string): Promise<Rendered | null> {
+  const document = options.patch === undefined ? undefined : await loadPatchedBoardDocument(spaceId, target, options.patch);
   const quiet = jsonRequested(options);
   const { checkBoardVideoTimes, runBoardExport } = await import("../board-export.js");
   if (spec.video && !spec.options.animation) throw new Error("Video export needs --animation.");
@@ -394,6 +419,7 @@ async function renderBoard(spaceId: string, target: string, spec: RenderSpec, op
     ...spec.options,
     spaceId,
     target,
+    ...(document ? { document } : {}),
     format,
     ...(spec.camera ? { camera: spec.size ?? "viewport" as const } : {}),
     ...(spec.view ? { view: spec.view } : {}),
@@ -410,12 +436,13 @@ async function renderBoard(spaceId: string, target: string, spec: RenderSpec, op
 async function simulateBoardRun(
   spaceId: string,
   target: string,
-  input: { simulation: BoardSimulation; leader: boolean; view?: BoardScriptCamera; timeoutMs: number },
+  input: { simulation: BoardSimulation; leader: boolean; view?: BoardScriptCamera; timeoutMs: number; patch?: string },
   render: { spec: RenderSpec; options: ExportOptions } | null,
   signal: AbortSignal,
 ): Promise<{ result: BoardSimulationRun; rendered?: Rendered | null }> {
   const { runBoardSimulation } = await import("../board-simulate.js");
-  const run = (drawing?: Parameters<typeof runBoardSimulation>[0]["drawing"]) => runBoardSimulation({ spaceId, target, signal, ...input, ...(drawing ? { drawing } : {}) });
+  const document = input.patch === undefined ? undefined : await loadPatchedBoardDocument(spaceId, target, input.patch);
+  const run = (drawing?: Parameters<typeof runBoardSimulation>[0]["drawing"]) => runBoardSimulation({ spaceId, target, signal, ...input, ...(document ? { document } : {}), ...(drawing ? { drawing } : {}) });
   if (!render) return { result: await run() };
   const { spec } = render;
   if (spec.video) (await import("../board-export.js")).checkBoardVideoTimes(spec.times, spec.video.fps);
@@ -466,6 +493,8 @@ Examples:
   cohub boards export plan.board --frame s2 -o slide-2.png
   cohub boards export plan.board --animation lecture --at 4.5s -o moment.png
   cohub boards export plan.board --animation lecture --at 0:6s:40ms -o frames/%04d.png
+  cohub boards export plan.board --animation lecture --at 0:20s:2s --camera --sheet -o lecture.png
+  cohub boards export plan.board --patch '{"items":{"title":{"style":{"fill":"blue"}}}}' -o blue.png
   cohub boards export map.board --view 1300,3400,0.7,35 -o tower.png
   cohub boards export game.board --inputs takes/level-1.json --camera --at 0:8s --fps 30 -o take.mp4
 
@@ -478,6 +507,7 @@ and pointer apply. --view frames x,y at zoom (1 fits a 1600×900 screen at 100%)
 writing a probe animation. --frame draws the frame as a page: its fill and shaders,
 without its outline and label.`)
     .action(async (target: string, options: ExportOptions) => {
+      if (options.async && options.patch === "-") return error("--async runs elsewhere and cannot read this stdin; pass --patch as JSON or a Space file.");
       if (options.async) return runExportTask(boards, options);
       try {
         await cancellable(async (signal) => {
@@ -493,6 +523,7 @@ without its outline and label.`)
               simulation: parseBoardSimulation(steps),
               leader: true,
               ...(spec.view ? { view: spec.view } : {}),
+              ...(options.patch === undefined ? {} : { patch: options.patch }),
               timeoutMs: spec.options.timeoutMs ?? parseBoardTime("2m", "--timeout"),
             }, { spec, options }, signal);
             rendered = simulation.rendered;
@@ -595,7 +626,7 @@ Examples:
           ...(options.viewport ? { viewport: options.viewport } : {}),
           ...(options.pointer ? { pointer: options.pointer } : {}),
         });
-        if (!options.out && (options.at || options.camera || options.size)) throw new Error("--at, --camera and --size describe what -o draws; add -o.");
+        if (!options.out && (options.at || options.camera || options.size || options.sheet)) throw new Error("--at, --camera, --size and --sheet describe what -o draws; add -o.");
         const spec = options.out ? parseRenderSpec(options, options.out) : null;
         const view = options.view ? parseBoardView(options.view) : undefined;
         const spaceId = await resolveSpace(boards);
@@ -603,6 +634,7 @@ Examples:
           simulation,
           leader: !options.follower,
           ...(view ? { view } : {}),
+          ...(options.patch === undefined ? {} : { patch: options.patch }),
           timeoutMs: parseBoardTime(options.timeout ?? "2m", "--timeout"),
         }, spec ? { spec, options } : null, signal));
         const { drawn: _drawn, ...result } = run;

@@ -1,6 +1,8 @@
 
 export * from "./sampling.js";
+export * from "./contrast.js";
 export * from "./diagnostics.js";
+export * from "./timeline-check.js";
 export * from "./lod.js";
 export * from "./backdrop.js";
 export * from "./atmosphere.js";

@@ -84,7 +84,10 @@ cohub boards history slides.board --restore 12
 # List presentation frames in reading order (rows top to bottom, left to right)
 cohub boards frames slides.board
 
-# Measure item bounds and detect layout hints without modifying the Board
+# Check a whole animation for cropped text, unintended jumps, loop seams, flashing and low contrast
+cohub boards inspect slides.board --animation lecture
+
+# Measure item bounds at chosen moments
 cohub boards inspect slides.board --animation lecture --at 0:20s:1s --json
 
 # Simulate scripts locally through input steps (nothing is saved to the Board)
@@ -169,6 +172,10 @@ cohub boards export slides.board --frame s2 -o slide-2.png
 
 # Export from a fixed camera (center x,y,zoom[,pitch,bearing]) without editing the Board
 cohub boards export map.board --view 1300,3400,0.7,35 -o tower.png
+
+# See many moments in one image, or try a change without saving it
+cohub boards export slides.board --animation lecture --at 0:20s:2s --camera --sheet -o sheet.png
+cohub boards export slides.board --patch '{"items":{"title":{"style":{"fill":"blue"}}}}' -o blue.png
 
 # Export a frame sequence or a 24 fps MP4 video inside the Space sandbox (--async)
 cohub boards export slides.board --animation lecture --at 0:6s:40ms -o frames/%04d.png

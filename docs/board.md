@@ -651,7 +651,13 @@ cohub boards export lesson.board --animation lecture --at 10s --camera --size 16
 cohub boards export lesson.board --animation lecture --at 1s,5s,9s --camera -o /tmp/preview-%d.png
 cohub boards export lesson.board --animation lecture --at 0:30s:100ms --camera -o lesson.mp4
 cohub boards export map.board --view 1300,3400,0.7,35 -o tower.png
+cohub boards export lesson.board --animation lecture --at 0:20s:2s --camera --sheet -o sheet.png
 ```
+
+`--sheet` draws up to 64 `--at` moments in one image, each under its time. `--patch` (also
+on `simulate` and `inspect`) takes the same patch as `apply`, as JSON, a file or `-`, and
+works on the Board as if it were applied, without writing a version, so two looks can be
+compared before anyone else sees either.
 
 `--theme` picks any built-in Cohub theme (`dark`, `light`, `solarized-dark`,
 `solarized-light`, `neta-pixel`, `neta-pixel-dark`, `riot`), with its colors and
@@ -731,10 +737,31 @@ for the current viewport; sequence export releases textures that leave it.
 ## Inspect and measure
 
 ```sh
+cohub boards inspect lesson.board --animation lecture
 cohub boards inspect lesson.board --animation lecture --at 1s,5s,9s --json
 cohub boards inspect lesson.board --items title,formula --json
 ```
 
+With `--animation` and no `--at`, `inspect` plays the whole animation at 30 fps without
+drawing it and lists what a viewer would notice, each finding once with the time it lasts:
+
+| Finding | Meaning |
+|---|---|
+| `text-cropped` | Text rests across the edge of the camera's shot for half a second or more |
+| `track-takeover` | A `replace` track starts at another value than the track before it left |
+| `jump` | An item crosses a quarter of the shot in one frame |
+| `loop-seam` | A looping animation does not end where it starts |
+| `flash-rate` | A large area flashes more than three times a second |
+| `text-overlap`, `text-clipped` | Text at rest covers other text or is cut off by its frame |
+| `contrast-low` | Text under 3:1 against the solid color behind it, in the dark or light theme |
+
+Steps, `visible` switches, two keyframes less than a frame apart and camera cuts are taken
+as meant. `--from` and `--to` check a part, `--items` some items, and `--json` gives the
+same as data, up to 64 findings. Findings are hints and never block anything. What scripts
+and shaders draw or move is not checked, nor is text over pictures for contrast; use
+`simulate` and exports there. The SDK exposes it as `checkBoardTimeline`.
+
+With `--at`, or without `--animation`, it measures instead.
 Results include `mode` (`static` or `animation`) and the sampled times. Without
 `--animation`, inspection uses the static document, not playback. Each item's
 `bounds` is its world-space frame (`x/y` at the top left, independent of text
@@ -751,6 +778,3 @@ clipped or overlapping text, unavailable glyphs and unused `follow` parameters.
 Checks have work/output limits; hints are advisory and never block saving. They
 exclude camera cropping and content painted inside scripts. Font availability
 affects measurements and glyph coverage; review exported images as well.
-
-In the web export dialog, **Check layout** inspects the selected time. Select a hint
-to locate its item. This is a local inspection, not a shared playback command.
