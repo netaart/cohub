@@ -28,7 +28,12 @@ data class Capture(val mimeType: String, val base64: String, val width: Int, val
 
 data class ScreenSize(val width: Int, val height: Int, val densityDpi: Int)
 
-data class StreamTarget(val bitrate: Int = Screen.DEFAULT_BITRATE, val fps: Int = Screen.FPS, val maxSize: Int = Screen.MAX_STREAM_EDGE)
+data class StreamTarget(val bitrate: Int = 2_000_000, val fps: Int = MAX_FPS, val maxSize: Int = MAX_EDGE) {
+    companion object {
+        const val MAX_FPS = 30
+        const val MAX_EDGE = 1920
+    }
+}
 
 interface StreamSink {
     fun sample(data: ByteArray, length: Int, ptsUs: Long, key: Boolean)
@@ -128,8 +133,8 @@ internal class Screen(
     /** Follows the viewer that needs the least. An encoder keeps its size and frame rate, so new ones start it anew. */
     private fun followTargets() {
         val bitrate = sinks.values.minOf { it.bitrate }.coerceIn(MIN_BITRATE, MAX_BITRATE)
-        val fps = sinks.values.minOf { it.fps }.coerceIn(1, FPS)
-        val (width, height) = fit(size.width, size.height, sinks.values.minOf { it.maxSize }.coerceIn(1, MAX_STREAM_EDGE), align = 16)
+        val fps = sinks.values.minOf { it.fps }.coerceIn(1, StreamTarget.MAX_FPS)
+        val (width, height) = fit(size.width, size.height, sinks.values.minOf { it.maxSize }.coerceIn(1, StreamTarget.MAX_EDGE), align = 16)
         val current = encoder
         if (current != null && current.width == width && current.height == height && current.fps == fps) {
             current.setBitrate(bitrate)
@@ -245,11 +250,8 @@ internal class Screen(
     }
 
     companion object {
-        const val FPS = 30
-        const val DEFAULT_BITRATE = 2_000_000
         const val MIN_BITRATE = 150_000
         const val MAX_BITRATE = 8_000_000
-        const val MAX_STREAM_EDGE = 1920
         private const val CAPTURE_TIMEOUT_MS = 2_000L
 
         fun fit(width: Int, height: Int, limit: Int, align: Int = 2): Pair<Int, Int> {
