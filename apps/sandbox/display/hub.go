@@ -751,13 +751,15 @@ func (h *Hub) subscribe(ctx context.Context, display string, viewer Viewer, pass
 	current := h.streams[display]
 	if current == nil {
 		h.nextStream++
-		current = &stream{id: h.nextStream, display: display, conn: h.conn, subs: map[*Subscriber]struct{}{}, ready: make(chan struct{}), bitrate: DefaultBitrate, picture: picture{DefaultMaxSize, DefaultFPS}}
+		current = &stream{id: h.nextStream, display: display, conn: h.conn, subs: map[*Subscriber]struct{}{}, ready: make(chan struct{}), bitrate: DefaultBitrate, picture: picture{DefaultMaxSize, DefaultFPS}, updateSentAt: time.Now()}
 		if passive {
 			current.bitrate, current.picture = recordBitrate, recordPicture
 		}
 		h.streams[display] = current
 		h.byID[current.id] = current
-		go h.start(current)
+		go h.start(current, StreamStart{
+			Stream: current.id, Display: display, Codec: "h264", Bitrate: current.bitrate, FPS: current.picture.fps, MaxSize: current.picture.edge,
+		})
 	}
 	if current.lingerTimer != nil {
 		current.lingerTimer.Stop()
@@ -786,12 +788,10 @@ func (h *Hub) subscribe(ctx context.Context, display string, viewer Viewer, pass
 	return sub, nil
 }
 
-func (h *Hub) start(current *stream) {
+func (h *Hub) start(current *stream, params StreamStart) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	err := current.conn.call(ctx, "stream.start", StreamStart{
-		Stream: current.id, Display: current.display, Codec: "h264", Bitrate: current.bitrate, FPS: current.picture.fps, MaxSize: current.picture.edge,
-	}, nil, startTimeout)
+	err := current.conn.call(ctx, "stream.start", params, nil, startTimeout)
 	if err != nil {
 		h.logger.Warn("display stream failed to start", slog.String("display", current.display), slog.String("error", err.Error()))
 		current.err = err
