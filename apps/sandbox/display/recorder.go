@@ -27,6 +27,8 @@ const (
 	autoRecordTail     = 15 * time.Second
 )
 
+var recordPicture = picture{DefaultMaxSize, recordFPS}
+
 type Recorder struct {
 	UserID    string `json:"userId,omitempty"`
 	SessionID string `json:"sessionId,omitempty"`

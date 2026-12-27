@@ -26,6 +26,7 @@ type Info struct {
 	Kind     string    `json:"kind,omitempty"`
 	Apps     bool      `json:"apps,omitempty"`    // launches apps and opens links
 	Changes  bool      `json:"changes,omitempty"` // reports what it shows changing, while watched
+	Quality  bool      `json:"quality,omitempty"` // encodes at the frame rate and size asked for, also while it runs
 	Viewers  []Viewer  `json:"viewers,omitempty"`
 	Activity *Activity `json:"activity,omitempty"`
 	Held     bool      `json:"held,omitempty"` // a person at the machine took it over
@@ -119,7 +120,7 @@ func (i Info) equal(other Info) bool {
 	return i.ID == other.ID && i.Name == other.Name && i.Width == other.Width && i.Height == other.Height &&
 		i.Stream == other.Stream && i.Capture == other.Capture && i.Input == other.Input &&
 		i.Desktop == other.Desktop && i.Platform == other.Platform && i.Tree == other.Tree && i.Focus == other.Focus &&
-		i.Kind == other.Kind && i.Apps == other.Apps && i.Changes == other.Changes && i.Held == other.Held &&
+		i.Kind == other.Kind && i.Apps == other.Apps && i.Changes == other.Changes && i.Quality == other.Quality && i.Held == other.Held &&
 		i.Windows == other.Windows && i.Record == other.Record &&
 		slices.Equal(i.System, other.System) && slices.Equal(i.Needs, other.Needs) &&
 		slices.Equal(i.Viewers, other.Viewers) && i.Activity.equal(other.Activity) && i.Handover.equal(other.Handover) &&

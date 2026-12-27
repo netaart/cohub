@@ -198,7 +198,7 @@ internal class DisplayProvider(
                     val sink = Stream(stream, screen)
                     synchronized(streams) { streams.put(stream, sink) }?.close()
                     try {
-                        screen.subscribe(sink, params.int("bitrate") ?: Screen.DEFAULT_BITRATE)
+                        screen.subscribe(sink, StreamTarget().with(params))
                     } catch (error: DisplayError) {
                         synchronized(streams) { streams.remove(stream, sink) }
                         sink.close()
@@ -212,8 +212,7 @@ internal class DisplayProvider(
                 }
                 "stream.update" -> {
                     val sink = synchronized(streams) { streams[params.int("stream")] }
-                    val bitrate = params.int("bitrate")
-                    if (sink != null && bitrate != null) sink.capture.setBitrate(sink, bitrate)
+                    sink?.capture?.update(sink) { it.with(params) }
                     null
                 }
                 "stream.keyframe" -> {
@@ -276,5 +275,8 @@ internal class DisplayProvider(
 private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
 
 private fun JsonObject.int(key: String): Int? = this[key]?.jsonPrimitive?.intOrNull
+
+private fun StreamTarget.with(params: JsonObject) =
+    StreamTarget(params.int("bitrate") ?: bitrate, params.int("fps") ?: fps, params.int("maxSize") ?: maxSize)
 
 private fun JsonObject.long(key: String): Long? = this[key]?.jsonPrimitive?.longOrNull

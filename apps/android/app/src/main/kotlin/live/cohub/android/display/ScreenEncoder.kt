@@ -16,7 +16,7 @@ internal class ScreenEncoder(
     val width: Int,
     val height: Int,
     bitrate: Int,
-    private val fps: Int,
+    val fps: Int,
     private val onSample: (data: ByteArray, length: Int, ptsUs: Long, key: Boolean) -> Unit,
     private val onFailure: (Throwable) -> Unit,
 ) {

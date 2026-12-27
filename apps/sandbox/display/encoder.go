@@ -35,8 +35,9 @@ var errPictureChanged = errors.New("the screen's picture changed its shape")
 const EncoderCommand = "__display-encoder"
 
 type ffmpeg struct {
-	path  string
-	codec string // h264_videotoolbox or libx264
+	path    string
+	codec   string // h264_videotoolbox or libx264
+	settles bool   // can keep a picture that stopped for a while
 }
 
 var (
@@ -61,21 +62,30 @@ func findFFmpeg() *ffmpeg {
 		case strings.Contains(encoders, " libx264 "):
 			ffmpegFound = &ffmpeg{path: path, codec: "libx264"}
 		}
+		if ffmpegFound != nil {
+			help, _ := exec.Command(path, "-hide_banner", "-h", "filter=mpdecimate").Output()
+			ffmpegFound.settles = strings.Contains(string(help), " keep ")
+		}
 	})
 	return ffmpegFound
 }
 
 const (
-	// keyframeSeconds bounds how long a viewer that lost a packet, or joined
-	// a running stream, waits: ffmpeg cannot insert a key frame on request.
-	keyframeSeconds   = 2
-	stillFrameSeconds = keyframeSeconds
+	// A key frame starts the picture over, blurred on a slow link, so they are
+	// rare; an encoder that takes no requests starts anew for one.
+	keyframeSeconds   = 10
+	stillFrameSeconds = 2
+	// settleSeconds is how long a picture that stopped is sent on, to sharpen.
+	settleSeconds = 1
 )
 
 func (f *ffmpeg) encoder(source func(fps int) []string) *videoEncoder {
 	return &videoEncoder{name: "ffmpeg", command: func(ctx context.Context, fps, bitrate, maxSize int) (*encoderRun, error) {
 		// Repeated pictures are dropped, but one still comes for each key frame.
 		filter := fmt.Sprintf(",mpdecimate=max=%d", fps*stillFrameSeconds)
+		if f.settles {
+			filter += fmt.Sprintf(":keep=%d", fps*settleSeconds)
+		}
 		return &encoderRun{Cmd: exec.CommandContext(ctx, f.path, f.encodeArgs(source(fps), filter, fps, bitrate, maxSize)...)}, nil
 	}}
 }
@@ -87,41 +97,54 @@ func (f *ffmpeg) encodeArgs(source []string, filter string, fps, bitrate, maxSiz
 	args := append([]string{"-hide_banner", "-loglevel", "error", "-nostdin"}, source...)
 	args = append(args, "-vf", filters, "-c:v", f.codec)
 	if f.codec == "h264_videotoolbox" {
-		args = append(args, "-realtime", "1", "-allow_sw", "1", "-profile:v", "baseline")
+		args = append(args, "-realtime", "1", "-allow_sw", "1", "-profile:v", "baseline", "-b:v", rate)
 	} else {
-		args = append(args, "-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline")
+		preset := "veryfast"
+		if fps > DefaultFPS {
+			preset = "ultrafast"
+		}
+		args = append(args, "-preset", preset, "-tune", "zerolatency", "-profile:v", "baseline", "-crf", "23", "-qmin", "18")
 	}
 	return append(args,
 		"-g", strconv.Itoa(fps*keyframeSeconds*5), "-bf", "0",
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", keyframeSeconds),
-		"-b:v", rate, "-maxrate", rate, "-bufsize", rate,
+		"-maxrate", rate, "-bufsize", strconv.Itoa(bitrate/2),
+		// Keeps the first key frame from filling the link's queue.
+		"-rc_init_occupancy", strconv.Itoa(bitrate/5),
 		"-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1",
 	)
 }
 
 const (
-	restartRatio    = 0.35
-	restartInterval = 4 * time.Second
-	stderrLimit     = 4 << 10
+	restartInterval = 2 * time.Second
+	// Each start is a key frame: worth it soon for a link that got slower, later
+	// for one that got faster.
+	restartBelow  = 0.65
+	restartAbove  = 1.35
+	raiseInterval = 10 * time.Second
+	keyPatience   = 2 * time.Second
+	stderrLimit   = 4 << 10
 	// An encoder that ends sooner than this fails.
 	restartAgainAfter = time.Second
 )
 
 type encoderStream struct {
 	encoders []*videoEncoder
-	maxSize  int
 	deliver  func(Sample) error
 	logger   *slog.Logger
 
 	mu         sync.Mutex
 	bitrate    int
 	fps        int
+	maxSize    int
 	runBitrate int
 	runFPS     int
+	runMaxSize int
 	runAgain   bool
 	startedAt  time.Time
 	cancel     context.CancelFunc
 	restart    *time.Timer
+	raise      *time.Timer // tries a higher bitrate once this run is old enough
 	lastKey    time.Time
 	keyTimer   *time.Timer // restarts a run that owes a key frame
 	control    io.Writer   // the running live encoder's stdin
@@ -134,11 +157,11 @@ func (s *encoderStream) start(ctx context.Context, ended func(error)) {
 			encoder, began := s.encoders[0], time.Now()
 			s.mu.Lock()
 			runCtx, cancel := context.WithCancel(ctx)
-			s.cancel, s.runBitrate, s.runFPS, s.runAgain, s.startedAt = cancel, s.bitrate, s.fps, encoder.again, began
-			bitrate, fps := s.bitrate, s.fps
+			s.cancel, s.runBitrate, s.runFPS, s.runMaxSize, s.runAgain, s.startedAt = cancel, s.bitrate, s.fps, s.maxSize, encoder.again, began
+			bitrate, fps, maxSize := s.bitrate, s.fps, s.maxSize
 			s.mu.Unlock()
 			var frames int
-			frames, err = s.run(runCtx, encoder, fps, bitrate)
+			frames, err = s.run(runCtx, encoder, fps, bitrate, maxSize)
 			restarted := (runCtx.Err() != nil || errors.Is(err, errPictureChanged)) && ctx.Err() == nil
 			cancel()
 			if restarted {
@@ -164,8 +187,8 @@ func (s *encoderStream) start(ctx context.Context, ended func(error)) {
 	}()
 }
 
-func (s *encoderStream) run(ctx context.Context, encoder *videoEncoder, fps, bitrate int) (frames int, err error) {
-	cmd, err := encoder.command(ctx, fps, bitrate, s.maxSize)
+func (s *encoderStream) run(ctx context.Context, encoder *videoEncoder, fps, bitrate, maxSize int) (frames int, err error) {
+	cmd, err := encoder.command(ctx, fps, bitrate, maxSize)
 	if err != nil {
 		return 0, err
 	}
@@ -247,14 +270,24 @@ func (s *encoderStream) setBitrate(bps int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.bitrate = bps
-	if s.tellLocked("bitrate %d", bps) {
-		return
+	if !s.tellLocked("bitrate %d", bps) {
+		s.followBitrateLocked()
 	}
-	change := float64(bps-s.runBitrate) / float64(max(1, s.runBitrate))
-	if change > -restartRatio && change < restartRatio {
-		return
+}
+
+func (s *encoderStream) followBitrateLocked() {
+	change, age := float64(s.bitrate)/float64(max(1, s.runBitrate)), time.Since(s.startedAt)
+	switch {
+	case change < restartBelow, change > restartAbove && age >= raiseInterval:
+		s.scheduleRestartLocked()
+	case change > restartAbove && s.raise == nil:
+		s.raise = time.AfterFunc(raiseInterval-age, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.raise = nil
+			s.followBitrateLocked()
+		})
 	}
-	s.scheduleRestartLocked()
 }
 
 func (s *encoderStream) setFPS(fps int) {
@@ -262,6 +295,15 @@ func (s *encoderStream) setFPS(fps int) {
 	defer s.mu.Unlock()
 	s.fps = fps
 	if !s.tellLocked("fps %d", fps) && fps != s.runFPS {
+		s.scheduleRestartLocked()
+	}
+}
+
+func (s *encoderStream) setMaxSize(maxSize int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxSize = maxSize
+	if maxSize != s.runMaxSize {
 		s.scheduleRestartLocked()
 	}
 }
@@ -274,7 +316,7 @@ func (s *encoderStream) requestKeyframe() {
 	}
 	// One that takes no requests starts anew, unless its next key frame comes in
 	// time. Those that count frames to it make none while the screen is still.
-	patience := 2 * keyframeSeconds * time.Second
+	patience := keyPatience
 	if s.runAgain {
 		patience = time.Second
 	}
@@ -320,6 +362,9 @@ func (s *encoderStream) stop() {
 	s.mu.Lock()
 	if s.restart != nil {
 		s.restart.Stop()
+	}
+	if s.raise != nil {
+		s.raise.Stop()
 	}
 	s.stopKeyTimerLocked()
 	s.mu.Unlock()

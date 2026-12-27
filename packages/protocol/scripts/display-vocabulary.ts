@@ -30,6 +30,7 @@ const lists = {
   elementStates: display.DISPLAY_ELEMENT_STATES,
   elementActions: display.DISPLAY_ELEMENT_ACTIONS,
   kinds: display.DISPLAY_KINDS,
+  qualities: display.DISPLAY_QUALITIES,
   effects: display.DISPLAY_EFFECTS,
   actStops: display.DISPLAY_ACT_STOPS,
   stopNexts: display.DISPLAY_STOP_NEXTS,

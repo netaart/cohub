@@ -50,6 +50,7 @@ type controlMessage struct {
 	Code    string                `json:"code,omitempty"`
 	Message string                `json:"message,omitempty"`
 	Session string                `json:"session,omitempty"`
+	Quality display.Quality       `json:"quality,omitempty"`
 	SDP     string                `json:"sdp,omitempty"`
 }
 
@@ -69,15 +70,17 @@ type session struct {
 	candidates           [][]string // the viewer's, in the order to try them
 	subscribed, gathered time.Duration
 
-	mediaMu sync.Mutex
-	sub     *display.Subscriber
-	paused  bool
-	fps     atomic.Int64
+	mediaMu  sync.Mutex
+	sub      *display.Subscriber
+	paused   bool
+	quality  display.Quality
+	chosenAt time.Time
+	fps      atomic.Int64
 
 	connected atomic.Bool
 	relayed   atomic.Bool
 	path      atomic.Pointer[string]
-	estimate  atomic.Int64
+	link      link
 	lastPing  atomic.Int64
 	channelMu sync.Mutex
 	channel   *webrtc.DataChannel
@@ -240,7 +243,7 @@ func gatheredWithin(pc *webrtc.PeerConnection, wait time.Duration) <-chan struct
 // a relayed one stays below relayMaxBitrate.
 func (s *session) followEstimate(estimator cc.BandwidthEstimator) {
 	follow := func(bitrate int) {
-		s.estimate.Store(int64(bitrate))
+		s.link.estimated(bitrate)
 		s.applyBitrate()
 	}
 	follow(estimator.GetTargetBitrate())
@@ -248,7 +251,7 @@ func (s *session) followEstimate(estimator cc.BandwidthEstimator) {
 }
 
 func (s *session) applyBitrate() {
-	bitrate := int(s.estimate.Load())
+	bitrate := s.link.allow(time.Now())
 	sub := s.subscription()
 	if bitrate == 0 || sub == nil {
 		return
@@ -309,7 +312,11 @@ func (s *session) attach() error {
 		return nil
 	}
 	s.sub = sub
+	quality, chosenAt := s.quality, s.chosenAt
 	s.mediaMu.Unlock()
+	if quality != "" {
+		sub.SetQuality(quality, chosenAt)
+	}
 	s.applyBitrate()
 	if fps := s.fps.Load(); fps > 0 {
 		sub.SetFPS(int(fps))
@@ -329,6 +336,9 @@ func (s *session) forward(sub *display.Subscriber) {
 			}
 			return
 		case sample := <-sub.Samples():
+			if s.link.sent(len(sample.Data), time.Now()) {
+				s.applyBitrate()
+			}
 			if err := s.track.WriteFrame(sample.Data, sample.PTS, sample.Key); err != nil && !errors.Is(err, context.Canceled) {
 				s.logger.Debug("rtc write failed", slog.String("error", err.Error()))
 			}
@@ -372,6 +382,19 @@ func (s *session) resume() {
 			reason = ReasonDisplayEnded
 		}
 		s.close(reason)
+	}
+}
+
+func (s *session) setQuality(quality display.Quality) {
+	if !quality.Valid() {
+		return
+	}
+	s.mediaMu.Lock()
+	s.quality, s.chosenAt = quality, time.Now()
+	sub, chosenAt := s.sub, s.chosenAt
+	s.mediaMu.Unlock()
+	if sub != nil {
+		sub.SetQuality(quality, chosenAt)
 	}
 }
 
@@ -503,6 +526,8 @@ func (s *session) onControl(message webrtc.DataChannelMessage) {
 		go s.resume()
 	case "cursor":
 		s.manager.cursor(s, incoming.X, incoming.Y)
+	case "quality":
+		s.setQuality(incoming.Quality)
 	}
 }
 

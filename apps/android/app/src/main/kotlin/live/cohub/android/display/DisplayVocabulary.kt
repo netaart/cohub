@@ -41,6 +41,7 @@ internal object DisplayVocabulary {
     val ELEMENT_STATES = setOf("focused", "selected", "checked", "disabled", "editable", "password", "scrollable", "expanded")
     val ELEMENT_ACTIONS = setOf("click", "longPress", "focus", "setText", "scrollForward", "scrollBackward")
     val KINDS = setOf("screen", "agent")
+    val QUALITIES = setOf("auto", "sharp", "smooth")
     val EFFECTS = setOf("none", "changed", "navigated")
     val ACT_STOPS = setOf("not_found", "ambiguous", "moved", "timeout", "dialog", "app_changed", "failed", "preempted", "interrupted")
     val STOP_NEXTS = setOf("look", "lookImage", "list")

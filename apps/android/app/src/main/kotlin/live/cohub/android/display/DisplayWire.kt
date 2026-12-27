@@ -162,6 +162,7 @@ data class DisplayInfo(
     val kind: String? = null,
     val apps: Boolean = false,
     val changes: Boolean = false,
+    val quality: Boolean = false,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id)
@@ -179,6 +180,7 @@ data class DisplayInfo(
         if (kind != null) put("kind", kind)
         if (apps) put("apps", true)
         if (changes) put("changes", true)
+        if (quality) put("quality", true)
     }
 }
 

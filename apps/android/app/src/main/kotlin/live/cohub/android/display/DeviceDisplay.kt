@@ -270,7 +270,7 @@ class DeviceDisplay(private val context: Context, private val scope: CoroutineSc
                 name = android.os.Build.MODEL ?: "Android",
                 width = size.width, height = size.height, stream = true, capture = true, input = control || !served.screen.recording,
                 system = InputDriver.systemButtons(agent), platform = "android", tree = control, focus = control, needs = needs,
-                kind = if (agent) "agent" else "screen", apps = agent, changes = true,
+                kind = if (agent) "agent" else "screen", apps = agent, changes = true, quality = true,
             )
         }
     }
