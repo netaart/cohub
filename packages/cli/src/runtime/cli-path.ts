@@ -21,8 +21,9 @@ export function appendCliToPath(env: NodeJS.ProcessEnv = process.env, node = pro
   const temporary = `${file}.${process.pid}`;
   writeFileSync(temporary, script, { mode: 0o755 });
   renameSync(temporary, file);
-  const path = env.PATH?.split(delimiter).filter((item) => item && dirname(item) !== dirname(dir)) ?? [];
-  if (!path.includes(dir)) env.PATH = [...path, dir].join(delimiter);
+  const pathKey = windows ? (Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH") : "PATH";
+  const path = env[pathKey]?.split(delimiter).filter((item) => item && dirname(item) !== dirname(dir)) ?? [];
+  if (!path.includes(dir)) env[pathKey] = [...path, dir].join(delimiter);
   return dir;
 }
 

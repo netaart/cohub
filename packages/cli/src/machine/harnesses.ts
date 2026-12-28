@@ -148,11 +148,11 @@ export async function runMachineHarnesses(pid: number, start = launch) {
 const cliCommand = () => import.meta.url.endsWith(".ts") ? ["--import", "tsx", packagePath("src", "index.ts")] : [packagePath("bin", "cohub.js")];
 
 /** Runs beside sandboxd `pid`, however that was started, and ends with it. */
-export function startMachineHarnesses(pid: number) {
+export function startMachineHarnesses(pid: number, env: NodeJS.ProcessEnv = process.env) {
   const output = openSync(machineLogPath(), "a", 0o600);
   try {
     const child = spawn(process.execPath, [...cliCommand(), "machine", "harnesses", String(pid)], {
-      detached: true, stdio: ["ignore", output, output], windowsHide: true,
+      detached: true, env, stdio: ["ignore", output, output], windowsHide: true,
     });
     child.once("error", () => undefined);
     child.unref();

@@ -5,6 +5,7 @@ import { sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveApiBaseUrl } from "@neta-art/cohub";
 import { endpointConfigPath, writePrivateJson } from "../auth.js";
+import { appendCliToPath } from "../runtime/cli-path.js";
 import { startMachineHarnesses } from "./harnesses.js";
 
 /**
@@ -172,17 +173,25 @@ export type BackgroundMachine = { logOffset: number; exitCode: () => number | nu
 
 export const machineLogSize = () => statSync(machineLogPath(), { throwIfNoEntry: false })?.size ?? 0;
 
+/** Prepares an environment for a machine sandboxd process with this CLI on PATH. */
+export function machineProcessEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = { ...base };
+  appendCliToPath(env);
+  return env;
+}
+
 export function startMachineInBackground(sandboxd: string): BackgroundMachine {
   const logOffset = machineLogSize();
   const log = openSync(machineLogPath(), "a", 0o600);
   try {
-    const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { detached: true, stdio: ["ignore", log, log], windowsHide: true });
+    const env = machineProcessEnv();
+    const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { detached: true, env, stdio: ["ignore", log, log], windowsHide: true });
     if (!child.pid) throw new Error("sandboxd did not start");
     let code: number | null | undefined;
     child.once("exit", (exitCode) => { code = exitCode; });
     child.unref();
     writeFileSync(pidPath(), `${child.pid}\n`, { mode: 0o600 });
-    startMachineHarnesses(child.pid);
+    startMachineHarnesses(child.pid, env);
     return { logOffset, exitCode: () => code };
   } finally {
     closeSync(log);
