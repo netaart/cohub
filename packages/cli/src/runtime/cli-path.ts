@@ -31,6 +31,11 @@ export function appendCliToPath(
   const pathKey = windows
     ? (Object.keys(env).find((key) => key.toLowerCase() === "path" && env[key] !== undefined) ?? "PATH")
     : "PATH";
+  if (windows) {
+    for (const key of Object.keys(env)) {
+      if (key !== pathKey && key.toLowerCase() === "path") delete env[key];
+    }
+  }
   const path = env[pathKey]?.split(pathDelimiter).filter((item) => item && dirname(item) !== dirname(dir)) ?? [];
   if (!path.includes(dir)) env[pathKey] = [...path, dir].join(pathDelimiter);
   return dir;

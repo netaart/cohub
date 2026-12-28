@@ -75,7 +75,7 @@ function selectProfile(profile: string) {
   if (machineConfigPath() !== path) throw new Error("Machine endpoint changed; reinstall the service");
 }
 
-function startChild(binary: string, env: NodeJS.ProcessEnv) {
+function startChild(binary: string, env: NodeJS.ProcessEnv, inheritedEnv: boolean) {
   const log = openSync(machineLogPath(), constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
     const child = spawn(binary, ["--machine", "--config", machineConfigPath()], { env, stdio: ["ignore", log, log], windowsHide: true });
@@ -90,7 +90,7 @@ function startChild(binary: string, env: NodeJS.ProcessEnv) {
         child.kill();
         throw err;
       }
-      startMachineHarnesses(child.pid, env);
+      startMachineHarnesses(child.pid, env, inheritedEnv);
     }
     return { child, exited };
   } finally {
@@ -143,7 +143,7 @@ export async function superviseMachine(profile: string, key: string, binary: str
     let backoff = 1000;
     while (allowed() && !runningMachinePid()) {
       const started = Date.now();
-      const { child, exited } = startChild(current, env);
+      const { child, exited } = startChild(current, env, resolved !== null);
       active = child;
       const code = await exited;
       active = undefined;

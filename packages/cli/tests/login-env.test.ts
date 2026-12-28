@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -77,15 +77,38 @@ test("loginShellEnv works with /bin/sh and never executes POSIX $ENV", unix, asy
   assert.ok(env.PATH?.split(delimiter).includes(`${dir}/bin`));
 });
 
-test("loginShellEnv enforces timeout even if probe ignores SIGTERM or spawns a descendant", unix, async (t) => {
+test("loginShellEnv enforces timeout and SIGKILLs TERM-resistant descendants even after the shell leader exits", unix, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "login-env-timeout-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const helperPidFile = join(dir, "helper.pid");
   const shell = join(dir, "stuck-shell");
-  writeFileSync(shell, "#!/bin/sh\ntrap '' TERM\nsleep 30 &\nsleep 30\n", { mode: 0o700 });
+  // Shell leader exits on SIGTERM while its helper ignores SIGTERM; group SIGKILL must still reap the helper.
+  writeFileSync(
+    shell,
+    `#!/bin/sh
+/bin/sh -c 'trap "" TERM; echo $$ > "${helperPidFile}"; sleep 30' &
+sleep 30
+`,
+    { mode: 0o700 },
+  );
   const started = Date.now();
-  const env = await loginShellEnv({ HOME: dir, SHELL: shell, PATH: "/usr/bin:/bin" }, { timeoutMs: 200 });
+  const env = await loginShellEnv({ HOME: dir, SHELL: shell, PATH: "/usr/bin:/bin" }, { timeoutMs: 250 });
   assert.equal(env, null);
   assert.ok(Date.now() - started < 3_000);
+  const helperPid = Number(readFileSync(helperPidFile, "utf8").trim());
+  assert.ok(Number.isSafeInteger(helperPid) && helperPid > 0);
+  const deadline = Date.now() + 2_000;
+  let alive = true;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(helperPid, 0);
+    } catch {
+      alive = false;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(alive, false, "TERM-resistant descendant should be SIGKILLed with its process group");
 });
 
 test("loginShellEnv cancels promptly when AbortSignal aborts", unix, async (t) => {
@@ -109,7 +132,7 @@ test("loginShellEnv returns a shallow copy on win32 and appendCliToPath preserve
     assert.ok(env);
     assert.notEqual(env, base);
     const cliDir = appendCliToPath(env, "C:\\node\\node.exe", "C:\\cohub\\bin\\cohub.js", "win32");
-    assert.equal(env.PATH, undefined);
+    assert.equal("PATH" in env, false, "duplicate case-insensitive PATH key should be removed");
     assert.equal(env.Path, `C:\\Windows\\System32;${cliDir}`);
     assert.equal(existsSync(join(cliDir, "cohub.cmd")), true);
   });

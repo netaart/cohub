@@ -88,7 +88,7 @@ export async function loginShellEnv(
     let settled = false;
     let stdout = "";
     let bytes = 0;
-    let killTimer: NodeJS.Timeout | undefined;
+    let cancelled = false;
     const child = spawn(shell, ["-l", "-i", "-c", command], {
       env: probeEnv,
       stdio: ["ignore", "pipe", "ignore"],
@@ -103,8 +103,19 @@ export async function loginShellEnv(
       resolve(value);
     };
     const terminate = () => {
-      killGroup(child.pid, "SIGTERM");
-      killTimer = setTimeout(() => killGroup(child.pid, "SIGKILL"), KILL_GRACE_MS);
+      if (cancelled) return;
+      cancelled = true;
+      const pid = child.pid;
+      killGroup(pid, "SIGTERM");
+      // Keep SIGKILL escalation alive even after the shell leader exits so TERM-resistant descendants in the group are cleaned up.
+      const killTimer = setTimeout(() => {
+        if (!pid) return;
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // Process group already exited.
+        }
+      }, KILL_GRACE_MS);
       killTimer.unref();
     };
     const cancel = () => {
@@ -125,13 +136,7 @@ export async function loginShellEnv(
       stdout += chunk;
     });
     child.once("error", () => finish(null));
-    child.once("exit", () => {
-      if (killTimer) clearTimeout(killTimer);
-    });
-    child.once("close", () => {
-      if (killTimer) clearTimeout(killTimer);
-      finish(stdout);
-    });
+    child.once("close", () => finish(stdout));
   });
 
   const parts = output?.split(mark);
