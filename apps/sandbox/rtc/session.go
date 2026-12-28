@@ -83,6 +83,7 @@ type session struct {
 	relayed   atomic.Bool
 	path      atomic.Pointer[string]
 	link      link
+	paced     atomic.Pointer[pacedEstimator]
 	lastPing  atomic.Int64
 	channelMu sync.Mutex
 	channel   *webrtc.DataChannel
@@ -244,25 +245,34 @@ func gatheredWithin(pc *webrtc.PeerConnection, wait time.Duration) <-chan struct
 // e.g. on a LAN, may use the hub's full range; TURN traffic is billed, so
 // a relayed one stays below relayMaxBitrate.
 func (s *session) followEstimate(estimator cc.BandwidthEstimator) {
+	initial := estimator.GetTargetBitrate()
+	if paced, ok := estimator.(*pacedEstimator); ok {
+		s.paced.Store(paced)
+		initial = paced.rawTargetBitrate()
+	}
 	follow := func(bitrate int) {
 		loss, _ := estimator.GetStats()["averageLoss"].(float64)
 		s.link.estimated(bitrate, loss)
 		s.applyBitrate()
 	}
-	follow(estimator.GetTargetBitrate())
+	follow(initial)
 	estimator.OnTargetBitrateChange(follow)
 }
 
 func (s *session) applyBitrate() {
 	bitrate := s.link.allow(time.Now())
-	sub := s.subscription()
-	if bitrate == 0 || sub == nil {
+	if bitrate == 0 {
 		return
 	}
 	if s.relayed.Load() {
 		bitrate = min(bitrate, relayMaxBitrate)
 	}
-	sub.SetBitrate(bitrate)
+	if paced := s.paced.Load(); paced != nil {
+		paced.setFloor(bitrate)
+	}
+	if sub := s.subscription(); sub != nil {
+		sub.SetBitrate(bitrate)
+	}
 }
 
 func (s *session) onPath(local, remote webrtc.ICECandidateType) {
