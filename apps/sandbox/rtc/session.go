@@ -245,7 +245,8 @@ func gatheredWithin(pc *webrtc.PeerConnection, wait time.Duration) <-chan struct
 // a relayed one stays below relayMaxBitrate.
 func (s *session) followEstimate(estimator cc.BandwidthEstimator) {
 	follow := func(bitrate int) {
-		s.link.estimated(bitrate)
+		loss, _ := estimator.GetStats()["averageLoss"].(float64)
+		s.link.estimated(bitrate, loss)
 		s.applyBitrate()
 	}
 	follow(estimator.GetTargetBitrate())
