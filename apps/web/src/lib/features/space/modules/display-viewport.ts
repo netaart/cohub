@@ -69,6 +69,16 @@ export function clampView(
 	};
 }
 
+/** One screen pixel per device pixel, whatever the page's fitted size is. */
+export function actualScale(
+	contentWidth: number,
+	sourceWidth: number,
+	dpr: number,
+): number {
+	if (contentWidth <= 0 || sourceWidth <= 0) return 1;
+	return sourceWidth / (contentWidth * Math.max(1, dpr));
+}
+
 export function isFit(view: DisplayView): boolean {
 	return view.scale <= 1.001;
 }

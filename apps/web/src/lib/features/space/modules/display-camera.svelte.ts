@@ -127,6 +127,23 @@ export function createDisplayCamera(options: CameraOptions) {
 			apply(current ? clampView(FIT_VIEW, current.geometry) : FIT_VIEW, true);
 		},
 
+		/** Shows the screen at `scale`, keeping the middle of the visible area in place. */
+		to(scale: number) {
+			const current = geometry();
+			if (!current) return;
+			const { frame } = current.geometry;
+			apply(
+				zoomAt(
+					view,
+					scale / view.scale,
+					frame.left + frame.width / 2,
+					frame.top + frame.height / 2,
+					current.geometry,
+				),
+				true,
+			);
+		},
+
 		refit() {
 			const current = geometry();
 			if (current) apply(clampView(view, current.geometry));

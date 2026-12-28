@@ -39,6 +39,23 @@ $effect(() => {
 });
 
 $effect(() => {
+	if (!expanded || !("wakeLock" in navigator)) return;
+	let held: { release: () => Promise<void>; released?: boolean } | null = null;
+	let cancelled = false;
+	void navigator.wakeLock
+		.request("screen")
+		.then((lock) => {
+			if (cancelled) void lock.release();
+			else held = lock;
+		})
+		.catch(() => undefined);
+	return () => {
+		cancelled = true;
+		if (held && !held.released) void held.release();
+	};
+});
+
+$effect(() => {
 	if (!box) return;
 	const observer = new IntersectionObserver(([entry]) => {
 		inView = entry?.isIntersecting ?? true;
