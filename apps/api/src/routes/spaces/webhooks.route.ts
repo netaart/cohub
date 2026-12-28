@@ -15,6 +15,7 @@ import {
 import { buildSpaceHookDefinitionFingerprint, resolveWebhookHook } from "@cohub/core/hooks";
 import { buildSpaceHookExecutePayload, buildSpaceHookTaskId } from "@cohub/infra/space-hooks";
 import { db } from "../../db/index.js";
+import { approvalDelivery, approvalSecretPrefix } from "../../lib/feishu-approval-webhook.js";
 import { authzDenied, requireValidId, useAuth } from "../../lib/middleware.js";
 import { hasPermission } from "../../permissions.js";
 import { redisCommandClient } from "../../redis.js";
@@ -53,11 +54,16 @@ async function readJsonBody(c: Context): Promise<unknown> {
  * is the credential. The hook file is the single source of truth — no hook,
  * no endpoint.
  */
-router.post("/:id/webhooks/:name", webhookBodyLimit, async (c) => {
+router.post("/:id/webhooks/:name/:adapter?", webhookBodyLimit, async (c) => {
+  const adapter = c.req.param("adapter");
+  if (adapter && adapter !== "feishu-approval") return c.notFound();
   const spaceId = c.req.param("id");
   const name = c.req.param("name");
   if (!requireValidId(spaceId) || !isSpaceHookName(name)) return c.json({ message: "webhook not found" }, 404);
   if (!(await consumeWebhookQuota(spaceId))) return c.json({ message: "too many webhook requests" }, 429);
+
+  const approval = adapter ? approvalDelivery(name, await readJsonBody(c).catch(() => null)) : null;
+  if (adapter && !approval) return c.json({ message: "webhook not found" }, 404);
 
   const [space] = await db.select({ userUuid: spaces.userUuid }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
   if (!space) return c.json({ message: "webhook not found" }, 404);
@@ -71,17 +77,20 @@ router.post("/:id/webhooks/:name", webhookBodyLimit, async (c) => {
     return c.json(failure.body, failure.status as never);
   }
 
-  const secret = c.req.header(SPACE_HOOK_WEBHOOK_SECRET_HEADER) ?? c.req.query("secret") ?? null;
+  const secret = approval?.secret ?? c.req.header(SPACE_HOOK_WEBHOOK_SECRET_HEADER) ?? c.req.query("secret") ?? null;
   const resolved = resolveWebhookHook(definitions, { name, secret });
   if (resolved.status === "ambiguous") {
     return c.json({ message: "webhook name is ambiguous; rename one of the hook files" }, 409);
   }
   // Same 404 for missing name and bad secret so the unauthenticated URL is not an oracle.
-  if (resolved.status !== "ok") return c.json({ message: "webhook not found" }, 404);
+  if (resolved.status !== "ok" || Boolean(approval) !== Boolean(resolved.hook.secret?.startsWith(approvalSecretPrefix))) {
+    return c.json({ message: "webhook not found" }, 404);
+  }
+  if (approval?.challenge) return c.json({ challenge: approval.challenge });
 
   let body: unknown;
   try {
-    body = await readJsonBody(c);
+    body = approval ? approval.body : await readJsonBody(c);
   } catch {
     return c.json({ message: "webhook body must be JSON" }, 400);
   }
@@ -93,7 +102,7 @@ router.post("/:id/webhooks/:name", webhookBodyLimit, async (c) => {
   }
   const payload: SpaceHookWebhookPayload = { name, body, headers };
   const event = {
-    id: randomUUID(),
+    id: approval?.eventId ?? randomUUID(),
     type: SPACE_HOOK_WEBHOOK_EVENT,
     timestamp: Date.now(),
     spaceId,
@@ -117,6 +126,7 @@ router.post("/:id/webhooks/:name", webhookBodyLimit, async (c) => {
     }),
   });
 
+  if (approval) return c.json({});
   return c.json({ taskRunId, hook: resolved.hook.path, eventId: event.id }, 202);
 });
 

@@ -687,12 +687,15 @@ export function createConnections(options: ConnectionsOptions) {
       return { spaceIds };
     },
 
-    async run(input: { channelSpace?: string; userId: string; id: string; action: string; input: unknown; file?: ConnectorUpload | null; answer?: "result" | "file" }): Promise<unknown> {
+    async run(input: { ownerConfirmed?: boolean; channelSpace?: string; userId: string; id: string; action: string; input: unknown; file?: ConnectorUpload | null; answer?: "result" | "file" }): Promise<unknown> {
       const row = await findOwned(input.userId, input.id);
       const connector = connectorOf(row.connector);
       const action = Object.hasOwn(connector.actions, input.action) ? connector.actions[input.action] : undefined;
       if (!action) {
         throw new ConnectionError(404, CODES.actionNotFound, `${connector.name} has no action "${input.action}". Actions: ${Object.keys(connector.actions).join(", ")}`);
+      }
+      if (action.ownerOnly && (!input.ownerConfirmed || input.channelSpace)) {
+        throw new ConnectionError(403, CODES.accessDenied, "This action requires the connection owner. Review the request and run it from your own CLI with confirmed: true.");
       }
       const parsed = action.input.safeParse(input.input ?? {});
       if (!parsed.success) throw new ConnectionError(400, CODES.inputInvalid, `Invalid input for ${input.action}: ${z.prettifyError(parsed.error)}`);

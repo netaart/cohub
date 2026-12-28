@@ -228,7 +228,7 @@ Examples:
         }
         if (fields && !opts.connection) {
           const enable = target.id === "feishu"
-            ? `paste this into Permissions & Scopes › Batch import, then publish a version:\n  ${JSON.stringify(feishuScopeImport(connectors))}`
+            ? `paste this into Permissions & Scopes › Batch import, then publish a version:\n  ${JSON.stringify(feishuScopeImport(connectors, scopes))}`
             : `these scopes enabled: ${target.scopes.supported.join(" ")}`;
           process.stderr.write(`\n  Your app needs this redirect URL: ${redirectUri}\n  and ${enable}\n`);
         }

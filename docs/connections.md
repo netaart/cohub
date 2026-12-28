@@ -155,6 +155,18 @@ The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `fei
 
 Sending as the user to an external group has only been seen to fail, with 230027, even with both send scopes granted; Feishu does not document it. A bot can, once its app turns on external sharing and joins the group. Use a separate app for that: Feishu documents that an app with external sharing cannot list messages as the user (231204).
 
+### Native approvals
+
+Approvals are opt-in. `feishu` uses the user's v4 endpoints, never an application token. `approval_definitions:read` searches launchable templates and describes controls. `approval_instances:read` lists submitted requests and details (including comments and history); write adds submission, recall, CC and reminders. `approval_tasks:read` lists pending, completed and CC tasks; write adds approval, rejection, transfer, additional approvers and rollback. Decisions also require instance read for a fresh pending-state check. Counts from the provider can be capped; follow `hasMore` and `pageToken`.
+
+Use `get_approval` before submitting. Pass controls as an array with the original control IDs, types and values. Choose one unique `idempotencyKey` per submission and reuse it after an ambiguous failure. Check the request before repeating any other write. Actions marked `ownerOnly` require a user credential and `confirmed: true` in the input; execution tokens and Space channels cannot authorize them. Review the target and parameters yourself before running these from your own CLI or SDK.
+
+Only `feishu_bot` can upload approval files, resubmit returned tasks or subscribe/unsubscribe an application to a template. Use the same app for file codes and forms. These operations require application permissions in the developer console, not personal OAuth consent. Resubmission takes the original applicant's ID and the returned task ID. Do not grant application permissions to untrusted app operators.
+
+**Event delivery:** Feishu sends native `approval_task` and `approval_instance` events by webhook, not the chat listener. Use a dedicated app for webhook mode if your existing bot needs a long connection. Configure a named Space [webhook hook](space-hooks.md) with `on.secret` set to `feishu-approval:` followed by the lowercase hex SHA-256 digest of the app's Verification Token (no trailing newline). Never put the token itself in the hook or URL. Use a distinct token for each destination. Configure the app's unencrypted JSON webhook over HTTPS at `/api/spaces/<spaceId>/webhooks/<hookName>/feishu-approval`, enable both events, publish, then run `subscribe_approval_events` on that app for each approval code. Use `unsubscribe_approval_events` before retiring the hook. Subscription changes apply to the whole app.
+
+The endpoint checks the token before answering the URL challenge or queuing a task. It addresses only that hook; retries share a job ID. The webhook body contains `type` (`approval.task_changed` or `approval.instance_changed`), `appId`, `approvalCode`, `instanceCode`, optional `taskId`, `status` and `operateTime`, not the form, token or actor. Only route an app's subscriptions to a Space authorized to see all of these updates. Encrypted callbacks and third-party approval synchronization are not supported.
+
 ## DingTalk
 
 `dingtalk_bot` is the robot of an internal app the user creates in the DingTalk Developer Console: its Client ID (AppKey, also the robot's `robotCode`) and Client Secret, exchanged for an access token whenever it nears expiry. DingTalk gives no API for the robot's name, so the connection is labelled with the Client ID until its owner names it.

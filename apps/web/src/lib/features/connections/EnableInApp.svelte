@@ -39,7 +39,7 @@ const {
 } = $props();
 
 const importText = $derived(
-	JSON.stringify(feishuScopeImport(connectors), null, 2),
+	JSON.stringify(feishuScopeImport(connectors, scopes), null, 2),
 );
 let opened = $state(false);
 let copied = $state(false);

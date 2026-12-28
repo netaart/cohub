@@ -32,8 +32,12 @@ import { channelsChanged, revokeSpaceChannel } from "../space-channels.js";
 
 const router = new Hono();
 
+function principalOf(c: Context) {
+  return c.get("principal") as RequestPrincipal | null | undefined;
+}
+
 function actor(c: Context, options: { agent: boolean }): string | Response {
-  const principal = c.get("principal") as RequestPrincipal | null | undefined;
+  const principal = principalOf(c);
   if (principal?.type === "user") return principal.user.uuid;
   const execution = principal?.type === "execution" ? principal.execution : null;
   if (options.agent && execution?.actorUserId && mayUseConnections(execution)) return execution.actorUserId;
@@ -194,7 +198,8 @@ router.post("/connections/:id/actions/:action", connectionActionBodyLimit, async
   if (userId instanceof Response) return userId;
   const request = await readConnectionActionRequest(c);
   if (request instanceof Response) return request;
-  return connectionActionResponse(c, () => connections.run({ userId, id: c.req.param("id"), action: c.req.param("action"), ...request }));
+  const ownerConfirmed = principalOf(c)?.type === "user";
+  return connectionActionResponse(c, () => connections.run({ userId, id: c.req.param("id"), action: c.req.param("action"), ...request, ownerConfirmed }));
 });
 
 export const connectionsCallbackRouter = new Hono();

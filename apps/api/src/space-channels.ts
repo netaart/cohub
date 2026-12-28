@@ -44,7 +44,9 @@ export function parseChannelActions(value: unknown): string[] {
 }
 
 function assertActions(connector: string, actions: string[]) {
-  const known = isChannelConnectorId(connector) ? Object.keys(CONNECTORS[connector].actions) : [];
+  const known = isChannelConnectorId(connector)
+    ? Object.entries(CONNECTORS[connector].actions).filter(([, action]) => !action.ownerOnly).map(([name]) => name)
+    : [];
   const unknown = actions.filter((action) => !known.includes(action));
   if (unknown.length > 0) throw new SpaceChannelError(400, CODES.inputInvalid, `${connector} has no action ${unknown.join(", ")}. Actions: ${known.join(", ") || "none"}`);
 }

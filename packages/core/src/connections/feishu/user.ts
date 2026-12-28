@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { capabilityOf, defineAction, scopesOf, type ConnectorActionDefinition, type ConnectorDefinition } from "../connector.js";
 import { appScopes, FEISHU_APP_FIELDS, feishuData, feishuHosts } from "./api.js";
+import { approvalDefinitions, approvalInstances, approvalTasks } from "./approval.js";
 import { baseActions } from "./base.js";
 import { calendarActions } from "./calendar.js";
 import { docsActions } from "./docs.js";
@@ -33,6 +34,9 @@ const CAPABILITY_ACTIONS: Record<string, Record<string, ConnectorActionDefinitio
   calendar: calendarActions,
   tasks: tasksActions,
   minutes: minutesActions,
+  approval_definitions: approvalDefinitions,
+  approval_instances: approvalInstances,
+  approval_tasks: approvalTasks,
 };
 
 const capabilities = Object.entries(CAPABILITY_ACTIONS).map(([id, actions]) => capabilityOf(id, actions));

@@ -220,6 +220,16 @@ cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file
 cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 ```
 
+飞书审批按需授权。查询待办和详情：
+
+```bash
+cohub connections connect feishu --connection <id> --access approval_tasks:read approval_instances:read
+cohub connections run feishu list_approval_tasks --input '{}'
+cohub connections run feishu get_approval_instance --input '{"instanceCode":"..."}'
+```
+
+申请时增加 `approval_definitions:read approval_instances:write`，先用 `search_approvals` 和 `get_approval` 确认模板，再向 `create_approval_instance` 传入控件数组 `form`。同一次提交重试必须沿用原 `idempotencyKey`。处理任务另需 `approval_tasks:write`。标有 `owner only` 的操作须由连接所有者核对后用个人凭证传入 `confirmed: true`，不能委托给 Agent 或渠道。上传附件、重新提交退回的申请、订阅事件使用应用身份，见 `cohub connections actions feishu_bot`。
+
 需要传入文件的动作（`actions` 中标为 `takes --file`）从 `--file <path>` 读取文件；返回文件的动作（标为 `saves to --output`）把文件写到 `--output <path>`：可以是新文件，也可以是目录（以 `/` 结尾或已存在），此时沿用原文件名；不会覆盖已有文件。文件上限 50 MB。飞书 · 我的身份（`feishu`）可以查找联系人，读取和搜索你的单聊与群聊消息、以你的身份发送和回复消息（飞书通常会拒绝发往外部群，请改用飞书客户端或群内的机器人发送），搜索、读取和编辑云文档（Markdown、单个块、评论）、多维表格与电子表格，上传和下载云空间文件，创建和移动知识库页面，管理日程与任务，读取妙记文字记录，并为文档和日历订阅事件；飞书 · 机器人（`feishu_bot`）可以获取、编辑和撤回消息，添加表情回复，列出群成员，发送和下载文件；Discord 机器人（`discord_bot`）可以列出消息和频道，添加表情回复，编辑和删除消息，创建子区，发送和下载文件。完整列表及各连接器的事件以 `cohub connections actions <connector>` 为准。
 
 ## 文件

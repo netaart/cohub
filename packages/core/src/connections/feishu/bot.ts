@@ -1,3 +1,4 @@
+import { approvalFiles, approvalResubmission, approvalSubscriptions } from "./approval.js";
 import type { ConnectionEventType } from "@cohub/protocol";
 import * as z from "zod";
 import {
@@ -107,6 +108,9 @@ const EVENTS = {
 } satisfies Record<ConnectionEventType<"feishu_bot">, ConnectorEventDefinition>;
 
 const actions = {
+  ...approvalFiles,
+  ...approvalResubmission,
+  ...approvalSubscriptions,
   send_message: defineAction({
     description: "Send a message as the bot to a chat it is in, or to a user in its organization. Use text for plain text, or msgType with content for rich text (post) and cards (interactive).",
     effect: "write",
@@ -287,6 +291,9 @@ const pick = <T extends Record<string, unknown>, K extends keyof T>(from: T, ...
   Object.fromEntries(keys.map((key) => [key, from[key]])) as Pick<T, K>;
 
 const CAPABILITIES = {
+  approval_files: { actions: approvalFiles, events: {} },
+  approval_resubmit: { actions: approvalResubmission, events: {} },
+  approval_events: { actions: approvalSubscriptions, events: {} },
   chat: {
     actions: pick(actions, "send_message", "reply_message", "send_file", "upload_file", "get_message", "download_resource", "list_chats", "get_chat"),
     events: pick(EVENTS, "message", "message.deleted", "interaction", "bot.added", "bot.removed", "direct.opened", "document.edited", "base.records_changed", "calendar.changed"),

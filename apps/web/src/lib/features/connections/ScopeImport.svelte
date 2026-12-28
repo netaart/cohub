@@ -7,9 +7,14 @@ import CopyButton from "./CopyButton.svelte";
 const {
 	connectors,
 	locale,
-}: { connectors: readonly Connector[]; locale: Locale } = $props();
+	requested = [],
+}: {
+	connectors: readonly Connector[];
+	locale: Locale;
+	requested?: string[];
+} = $props();
 
-const bundle = $derived(feishuScopeImport(connectors));
+const bundle = $derived(feishuScopeImport(connectors, requested));
 const scopes = $derived([
 	...new Set([...bundle.scopes.user, ...bundle.scopes.tenant]),
 ]);

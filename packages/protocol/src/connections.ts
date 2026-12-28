@@ -68,6 +68,7 @@ export type ConnectorAction = {
   name: string;
   description: string;
   effect: ConnectorActionEffect;
+  ownerOnly?: boolean;
   scopes: string[];
   input: Record<string, unknown>;
   file: ConnectorActionFile | null;
@@ -101,8 +102,9 @@ export function capabilityAccess(capability: CapabilityScopes, granted: readonly
   return has(capability.write) ? "write" : has(capability.read) ? "read" : null;
 }
 
-export function feishuScopeImport(connectors: readonly Pick<Connector, "id" | "scopes">[]) {
-  const supported = (id: ConnectorId) => connectors.find((connector) => connector.id === id)?.scopes.supported ?? [];
+export function feishuScopeImport(connectors: readonly Pick<Connector, "id" | "scopes">[], requested: readonly string[] = []) {
+  const supported = (id: ConnectorId) => connectors.find((connector) => connector.id === id)?.scopes.supported
+    .filter((scope) => !scope.startsWith("approval:") || requested.includes(scope)) ?? [];
   return { scopes: { tenant: supported("feishu_bot"), user: supported("feishu") } };
 }
 

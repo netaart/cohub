@@ -37,7 +37,7 @@ function typeOf(schema: Schema): string {
 }
 
 function marks(action: ConnectorAction): string {
-  return [action.effect, action.file ? FILE_MARKS[action.file] : null].filter(Boolean).join(" · ");
+  return [action.effect, action.ownerOnly ? "owner only" : null, action.file ? FILE_MARKS[action.file] : null].filter(Boolean).join(" · ");
 }
 
 export function formatConnectors(connectors: Connector[]): string[] {

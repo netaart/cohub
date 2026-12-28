@@ -34,15 +34,18 @@ const {
 type Choice = ConnectorAccessLevel | "off";
 
 const stale = $derived(outdated(capabilities, granted));
+const needsDetails = $derived(access.approval_tasks === "write");
 </script>
 
 <ul class="flex flex-col">
 	{#each capabilities as capability (capability.id)}
 		{@const choices = ["off", ...capabilityLevels(capability)] as Choice[]}
 		{@const held = capabilityAccess(capability, granted)}
-		{@const lowest = choices.indexOf(held ?? "off")}
+		{@const required = needsDetails && capability.id === "approval_instances"}
+		{@const selected = access[capability.id] ?? (required ? "read" : null)}
+		{@const lowest = Math.max(choices.indexOf(held ?? "off"), required ? 1 : 0)}
 		{@const name = capabilityName(capability.id, locale)}
-		{@const changed = stale.has(capability.id) || (granted.length > 0 && (access[capability.id] ?? null) !== held)}
+		{@const changed = stale.has(capability.id) || (granted.length > 0 && selected !== held)}
 		<li class="flex min-h-10 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
 			<span class="flex min-w-0 items-center gap-1.5 text-[13px] text-text-primary">
 				<span>{name}</span>
@@ -58,7 +61,7 @@ const stale = $derived(outdated(capabilities, granted));
 							: levelName(choice === "off" ? null : choice, locale),
 						disabled: index < lowest,
 					}))}
-					value={access[capability.id] ?? "off"}
+					value={selected ?? "off"}
 					onchange={(choice) => onchange(capability.id, choice === "off" ? null : choice)}
 				/>
 			</fieldset>

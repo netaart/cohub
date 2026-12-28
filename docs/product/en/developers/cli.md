@@ -220,6 +220,16 @@ cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file
 cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 ```
 
+Feishu approvals are opt-in. To read pending tasks and request details:
+
+```bash
+cohub connections connect feishu --connection <id> --access approval_tasks:read approval_instances:read
+cohub connections run feishu list_approval_tasks --input '{}'
+cohub connections run feishu get_approval_instance --input '{"instanceCode":"..."}'
+```
+
+Add `approval_definitions:read approval_instances:write` to submit requests. Inspect the template with `search_approvals` and `get_approval`, then pass the `form` controls to `create_approval_instance`. Reuse the same `idempotencyKey` for retries. Decisions require `approval_tasks:write`. Review actions marked `owner only` yourself and pass `confirmed: true` with your own credentials; agents and channels cannot perform them. For file uploads, resubmission and event subscriptions, see `cohub connections actions feishu_bot`.
+
 An action that takes a file (`takes --file` in `actions`) reads it from `--file <path>`; one that returns a file (`saves to --output`) writes it to `--output <path>`: a new file, or a directory (ending with `/` or already there) to keep its name; an existing file is never overwritten. Files are capped at 50 MB. Feishu · As you (`feishu`) finds people, reads and searches your one-to-one and group messages and sends or replies as you (Feishu usually refuses external groups; send those from its app or a bot in the group), searches, reads and edits docs (Markdown, single blocks, comments), Bases and sheets, uploads and downloads Drive files, creates and moves wiki pages, manages calendar events and tasks, reads Minutes transcripts, and subscribes documents and calendars to events; Feishu · Bot (`feishu_bot`) gets, edits and recalls messages, reacts, lists chat members, and sends and downloads files; Discord Bot (`discord_bot`) lists messages and channels, reacts, edits and deletes messages, starts threads, and sends and downloads files. `cohub connections actions <connector>` is the full list, with each connector's events.
 
 ## Files

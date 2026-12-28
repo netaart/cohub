@@ -76,7 +76,9 @@ const active = $derived(channel.connection.status === "active");
 const name = $derived(connectorName(channel.connection.connector, locale));
 const repositories = $derived(channel.connection.connector === "github");
 const mention = $derived(mentionKey(channel.connection.connector));
-const actions = $derived(connector?.actions ?? []);
+const actions = $derived(
+	connector?.actions.filter((action) => !action.ownerOnly) ?? [],
+);
 const ownerEditable = $derived(canManage && owner);
 const pending = $derived(
 	opened && draft ? channelPatch(opened, draft, ownerEditable) : null,

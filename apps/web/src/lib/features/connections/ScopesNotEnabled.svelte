@@ -32,5 +32,5 @@ const named = $derived(
 		<CircleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" />
 		<span class="min-w-0 break-words">{m.connections_scopes_not_enabled({ access: named }, { locale })}</span>
 	</p>
-	<ScopeImport {connectors} {locale} />
+	<ScopeImport {connectors} {locale} requested={scopes} />
 </div>

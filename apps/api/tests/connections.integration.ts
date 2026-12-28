@@ -405,6 +405,9 @@ test("a Feishu bot connects from its app's credentials, which stay on the server
   const connection = JSON.parse(text) as { id: string; label: string; settings: Record<string, string> };
   assert.deepEqual([connection.label, connection.settings], ["Cohub Bot", { brand: "feishu", appId: APP_ID }]);
   assert.ok(!(await rowOf(connection.id)).secret.includes(APP_SECRET));
+  const subscribe = `/api/me/connections/${connection.id}/actions/subscribe_approval_events`;
+  assert.equal((await call(await asAgent("user-f"), "POST", subscribe, { input: { approvalCode: "a", confirmed: true } })).status, 403);
+  assert.equal((await call(asUser("user-f"), "POST", subscribe, { input: { approvalCode: "a" } })).status, 400);
 
   const send = (text: string) => call(asUser("user-f"), "POST", `/api/me/connections/${connection.id}/actions/send_message`, { input: { receiveId: "oc_1", text } });
   assert.deepEqual(await (await send("hi")).json(), { result: { messageId: "om_1", chatId: "oc_1", createTime: "1700000000000" } });
@@ -473,6 +476,7 @@ test("a Space runs on a bot only the actions its owner allows, as hooks for its 
   assert.match((await refusal.json() as { message: string }).message, /does not allow send_message. Allowed: none/);
   await assert.rejects(allow("user-t", ["send_message"]), { status: 403 });
   await assert.rejects(allow("user-s", ["delete_everything"]), { status: 400 });
+  await assert.rejects(allow("user-s", ["resubmit_approval_task"]), { status: 400 });
   assert.deepEqual((await allow("user-s", ["send_message"])).actions, ["send_message"]);
 
   const hook = await asAgent("user-s", { spaceId, source: "connection_hook" });

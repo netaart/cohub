@@ -84,7 +84,9 @@ const turnedOff = $derived(
 				capabilityScopes(capability, "write"),
 			),
 		),
-	].filter((scope) => !turnedOn?.includes(scope)),
+	].filter(
+		(scope) => !scope.startsWith("approval:") && !turnedOn?.includes(scope),
+	),
 );
 
 function toggle(scope: string, on: boolean) {

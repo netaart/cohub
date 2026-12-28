@@ -26,6 +26,18 @@ const NAMES: Record<string, (locale: Locale) => string> = {
 	calendar: (locale) => m.connections_capability_calendar({}, { locale }),
 	tasks: (locale) => m.connections_capability_tasks({}, { locale }),
 	minutes: (locale) => m.connections_capability_minutes({}, { locale }),
+	approval_definitions: (locale) =>
+		m.connections_capability_approval_definitions({}, { locale }),
+	approval_instances: (locale) =>
+		m.connections_capability_approval_instances({}, { locale }),
+	approval_tasks: (locale) =>
+		m.connections_capability_approval_tasks({}, { locale }),
+	approval_resubmit: (locale) =>
+		m.connections_capability_approval_resubmit({}, { locale }),
+	approval_files: (locale) =>
+		m.connections_capability_approval_files({}, { locale }),
+	approval_events: (locale) =>
+		m.connections_capability_approval_events({}, { locale }),
 	chat: (locale) => m.connections_capability_chat({}, { locale }),
 	group_messages: (locale) =>
 		m.connections_capability_group_messages({}, { locale }),
@@ -115,8 +127,12 @@ export function accessFor(
 ): Access {
 	const access: Access = {};
 	for (const capability of capabilities) {
-		const theirs = scopes.filter((scope) =>
-			capabilityScopes(capability, "write").includes(scope),
+		const theirs = scopes.filter(
+			(scope) =>
+				!(
+					capability.id === "approval_tasks" &&
+					scope === "approval:instance:read"
+				) && capabilityScopes(capability, "write").includes(scope),
 		);
 		if (theirs.length === 0) continue;
 		access[capability.id] =

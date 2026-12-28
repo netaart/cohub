@@ -68,7 +68,13 @@ let access = $derived(
 	heldAccess(capabilities, connection ? granted : connector.scopes.default),
 );
 let choosing = $state(false);
-const summary = $derived(accessSummary(capabilities, access, locale));
+const summary = $derived(
+	accessSummary(
+		capabilities,
+		heldAccess(capabilities, scopesForAccess(capabilities, access)),
+		locale,
+	),
+);
 
 function fieldLabel(key: string) {
 	if (key === "appId") return m.connections_field_app_id({}, { locale });
@@ -171,7 +177,7 @@ function submit(event: SubmitEvent) {
 				<span class="step">{oauth ? 3 : 2}</span>
 				<div class="min-w-0 flex-1">
 					<p>{m.connections_setup_import({}, { locale })}</p>
-					<div class="mt-1"><ScopeImport {connectors} {locale} /></div>
+					<div class="mt-1"><ScopeImport {connectors} {locale} requested={scopesForAccess(capabilities, access)} /></div>
 				</div>
 			</li>
 			{#if !oauth}

@@ -54,6 +54,7 @@ export function describeConnector(connector: ConnectorDefinition, available: boo
       name,
       description: action.description,
       effect: action.effect,
+      ...(action.ownerOnly && { ownerOnly: true }),
       scopes: [...action.scopes],
       input: z.toJSONSchema(action.input, { io: "input" }) as Record<string, unknown>,
       file: action.file ?? null,

@@ -33,6 +33,7 @@ export type ConnectorActionDefinition<Input extends z.ZodType = z.ZodType> = {
   scopes: readonly string[];
   input: Input;
   file?: ConnectorActionFile;
+  ownerOnly?: boolean;
   heardBy?: ConnectorId;
   run(context: ConnectorContext, input: z.output<Input>, file: ConnectorUpload | null): Promise<unknown>;
 };
