@@ -57,6 +57,7 @@ A channel binds a connection to a Space. Messages open Chats; GitHub events trig
   cohub spaces channels bind feishu_bot --chat oc_1a2b3c
   cohub spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
   cohub spaces channels set discord_bot --config '{"commands":[{"name":"imagine","description":"Generate an image","options":[{"name":"prompt","type":"string","required":true}]}]}'
+  cohub spaces channels set discord_bot --config '{"commands":[{"type":"message","name":"Translate","nameLocalizations":{"fr":"Traduire"},"ephemeral":true}]}'
 
 Hooks see each message as a connection.message event. What the Space's hooks, scheduled
 prompts and agents may do with the bot is the list of connector actions its owner allows:

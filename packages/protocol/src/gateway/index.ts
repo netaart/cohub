@@ -5,7 +5,9 @@ import type { ChannelChatKind, ChannelMessageContext, ChannelSenderRole } from "
 export type {
   ChannelConfig,
   DiscordChannelConfig,
+  DiscordChatCommand,
   DiscordCommand,
+  DiscordMessageCommand,
   DiscordCommandOption,
   DiscordCommandOptionType,
   FeishuChannelConfig,

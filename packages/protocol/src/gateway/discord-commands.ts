@@ -1,9 +1,14 @@
 import * as z from "zod";
 import { CONNECTION_EVENT_DATA_MAX_CHARS } from "../space-hooks.js";
 import { GATEWAY_CHANNEL_COMMAND_SPECS } from "./commands.js";
-import type { ChannelConfig, DiscordChannelConfig, DiscordCommand, DiscordCommandOptionType } from "./types.js";
+import type { ChannelConfig, DiscordChannelConfig, DiscordChatCommand, DiscordCommand, DiscordCommandOptionType } from "./types.js";
 
 export const DISCORD_COMMANDS_MAX = 100;
+const MESSAGE_COMMANDS_MAX = 5;
+const locale = z.enum([
+  "bg", "cs", "da", "de", "el", "en-GB", "en-US", "es-419", "es-ES", "fi", "fr", "hi", "hr", "hu", "id", "it",
+  "ja", "ko", "lt", "nl", "no", "pl", "pt-BR", "ro", "ru", "sv-SE", "th", "tr", "uk", "vi", "zh-CN", "zh-TW",
+]);
 const COMMAND_TEXT_MAX = 4000;
 const STRING_OPTIONS_MAX = CONNECTION_EVENT_DATA_MAX_CHARS - 4000;
 const STRING_OPTION_DEFAULT_MAX = 6000;
@@ -37,8 +42,8 @@ const optionSchema = z.strictObject({
   }
 });
 
-function textLengthOf(command: DiscordCommand) {
-  let length = command.name.length + command.description.length;
+function textLengthOf(command: DiscordChatCommand) {
+  let length = Math.max(command.name.length, ...Object.values(command.nameLocalizations ?? {}).map((value) => value.length)) + command.description.length;
   for (const option of command.options ?? []) {
     length += option.name.length + (option.description ?? option.name).length;
     for (const choice of option.choices ?? []) length += typeof choice === "object" ? choice.name.length + String(choice.value).length : 2 * String(choice).length;
@@ -46,12 +51,22 @@ function textLengthOf(command: DiscordCommand) {
   return length;
 }
 
-const commandSchema = z.strictObject({
+const common = { ephemeral: z.boolean().optional(), adminOnly: z.boolean().optional() };
+const messageName = z.string().trim().min(1).max(32);
+const messageCommand = z.strictObject({
+  ...common,
+  type: z.literal("message"),
+  name: messageName,
+  nameLocalizations: z.partialRecord(locale, messageName).optional(),
+});
+
+const chatCommand = z.strictObject({
+  ...common,
+  type: z.literal("chat").optional(),
   name,
+  nameLocalizations: z.partialRecord(locale, name).optional(),
   description,
   options: z.array(optionSchema).max(25).optional(),
-  ephemeral: z.boolean().optional(),
-  adminOnly: z.boolean().optional(),
 }).superRefine((command, ctx) => {
   const options = command.options ?? [];
   if (new Set(options.map((option) => option.name)).size !== options.length) ctx.addIssue({ code: "custom", message: `/${command.name} repeats an option name` });
@@ -63,16 +78,43 @@ const commandSchema = z.strictObject({
   if (textLengthOf(command) > COMMAND_TEXT_MAX) ctx.addIssue({ code: "custom", message: `/${command.name} has more text than Discord takes (${COMMAND_TEXT_MAX} characters in names, descriptions and choices)` });
 });
 
-export const discordCommandsSchema: z.ZodType<DiscordCommand[]> = z.array(commandSchema).max(DISCORD_COMMANDS_MAX).superRefine((commands, ctx) => {
-  const names = commands.map((command) => command.name);
-  const repeated = names.find((value, index) => names.indexOf(value) !== index);
-  if (repeated) ctx.addIssue({ code: "custom", message: `/${repeated} is declared twice` });
+export function discordCommandKey(command: Pick<DiscordCommand, "type" | "name">) {
+  return `${command.type ?? "chat"}:${command.name}`;
+}
+
+export function discordCommandLimitError(commands: readonly { type?: DiscordCommand["type"] | 1 | 3 }[]) {
+  const messages = commands.filter(({ type }) => type === "message" || type === 3).length;
+  const chats = commands.length - messages;
+  if (messages > MESSAGE_COMMANDS_MAX) return `This bot would register ${messages} message commands; Discord takes at most ${MESSAGE_COMMANDS_MAX}`;
+  if (chats > DISCORD_COMMANDS_MAX) return `This bot would register ${chats} slash commands; Discord takes at most ${DISCORD_COMMANDS_MAX}`;
+}
+
+const commandSchema = z.discriminatedUnion("type", [chatCommand, messageCommand]);
+export const discordCommandsSchema: z.ZodType<DiscordCommand[]> = z.array(commandSchema).superRefine((commands, ctx) => {
+  const error = discordCommandLimitError(commands);
+  if (error) ctx.addIssue({ code: "custom", message: error });
+  const keys = new Set<string>();
+  for (const command of commands) {
+    const key = discordCommandKey(command);
+    if (keys.has(key)) {
+      ctx.addIssue({ code: "custom", message: `${key} is declared twice` });
+      break;
+    }
+    keys.add(key);
+  }
 });
 
 export function discordCommandBody(command: DiscordCommand) {
-  return {
-    type: 1,
+  const localizations = Object.entries(command.nameLocalizations ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const base = {
     name: command.name,
+    ...(localizations.length ? { name_localizations: Object.fromEntries(localizations) } : {}),
+    default_member_permissions: command.adminOnly ? "0" : null,
+  };
+  if (command.type === "message") return { ...base, type: 3 as const };
+  return {
+    ...base,
+    type: 1 as const,
     description: command.description,
     options: (command.options ?? []).map((option) => {
       const length = option.type === "string";
@@ -86,7 +128,6 @@ export function discordCommandBody(command: DiscordCommand) {
         ...(option.max !== undefined ? { [length ? "max_length" : "max_value"]: option.max } : {}),
       };
     }),
-    default_member_permissions: command.adminOnly ? "0" : null,
   };
 }
 
@@ -105,10 +146,10 @@ export const discordCommandsOf = (config: ChannelConfig | null): DiscordCommand[
 export function discordApplicationCommands(channels: readonly { config: ChannelConfig | null }[]): DiscordCommandBody[] {
   const declared = new Map<string, DiscordCommand>();
   for (const channel of channels) {
-    for (const command of discordCommandsOf(channel.config)) if (!declared.has(command.name)) declared.set(command.name, command);
+    for (const command of discordCommandsOf(channel.config)) declared.set(discordCommandKey(command), command);
   }
   const chat = channels.some((channel) => channel.config?.inbound?.chat !== false);
-  const builtins = chat ? BUILTIN_COMMANDS.filter((command) => !declared.has(command.name)) : [];
-  const custom = [...declared.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const builtins = chat ? BUILTIN_COMMANDS.filter((command) => !declared.has(discordCommandKey(command))) : [];
+  const custom = [...declared.values()].sort((a, b) => discordCommandKey(a).localeCompare(discordCommandKey(b)));
   return [...builtins, ...custom].map(discordCommandBody);
 }

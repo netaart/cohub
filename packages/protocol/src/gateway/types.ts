@@ -26,13 +26,26 @@ export type DiscordCommandOption = {
   max?: number;
 };
 
-export type DiscordCommand = {
+type DiscordCommandBase = {
   name: string;
-  description: string;
-  options?: DiscordCommandOption[];
+  nameLocalizations?: Record<string, string>;
   ephemeral?: boolean;
   adminOnly?: boolean;
 };
+
+export type DiscordChatCommand = DiscordCommandBase & {
+  type?: "chat";
+  description: string;
+  options?: DiscordCommandOption[];
+};
+
+export type DiscordMessageCommand = DiscordCommandBase & {
+  type: "message";
+  description?: never;
+  options?: never;
+};
+
+export type DiscordCommand = DiscordChatCommand | DiscordMessageCommand;
 
 export type DiscordChannelConfig = BaseChannelConfig & {
   inbound?: {

@@ -39,6 +39,7 @@ export type ListenerEvent = {
   id: string;
   type: Exclude<ConnectionEventType, "message">;
   scope: string[];
+  admittedChannelId?: string;
   messageId?: string | null;
   actor?: { id: string; name?: string | null; role?: ChannelSenderRole | null } | null;
   data: Record<string, unknown>;

@@ -106,10 +106,11 @@ const postOf = (input: { content?: string; replyTo?: string }) => ({
   ...(input.replyTo ? { message_reference: { message_id: input.replyTo, fail_if_not_exists: false } } : {}),
 });
 
-async function replyCommand(context: ConnectorContext, input: { token: string; content?: string }, upload: ConnectorUpload | null) {
+async function replyCommand(context: ConnectorContext, input: { token: string; content?: string; suppressEmbeds?: boolean }, upload: ConnectorUpload | null) {
   const applicationId = context.settings.applicationId || (await discord<{ id: string }>(context, "/applications/@me")).id;
   const payload = {
     content: input.content ?? "",
+    ...(input.suppressEmbeds !== undefined ? { flags: input.suppressEmbeds ? 4 : 0 } : {}),
     allowed_mentions: ALLOWED_MENTIONS,
     attachments: upload ? [{ id: 0, filename: upload.name }] : [],
   };
@@ -172,7 +173,7 @@ const EVENTS = {
     scopes: [],
   },
   command: {
-    description: "Someone ran one of the slash commands the channel config declares. data has the command name, its options by name (users, roles and channels as { id, name }; attachments as { id, name, contentType, size, url }), the guildId, and the token to answer with: Discord shows the bot thinking until reply_command or reply_command_file answers, within 15 minutes. actor.role is the person's role in the server. Discord event INTERACTION_CREATE.",
+    description: "Someone ran a declared Discord command. data has type (chat or message), name, locale (the invoker's language), guildId and token. Chat commands have options by name (users, roles and channels as { id, name }; attachments as { id, name, contentType, size, url }). Message commands have targetMessage { id, channelId, url, content, author, embeds, truncated? }. actor is the invoker, not necessarily the author. Answer with reply_command or reply_command_file within 15 minutes. Discord event INTERACTION_CREATE.",
     scopes: [],
   },
   "bot.added": {
@@ -269,7 +270,7 @@ export const discordBotConnector: ConnectorDefinition = {
       description: "Answer a command event with text, replacing the bot's thinking indicator, or the earlier answer when run again. Mentions work as in send_message.",
       effect: "write",
       scopes: [],
-      input: z.object({ token: commandToken, content: z.string().min(1).max(2000) }),
+      input: z.object({ token: commandToken, content: z.string().min(1).max(2000), suppressEmbeds: z.boolean().optional().describe("Hide link previews in the reply") }),
       async run(context, input) {
         return replyCommand(context, input, null);
       },

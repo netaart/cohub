@@ -135,7 +135,8 @@ export function createListenerContext(id: string, task: GatewayListenerTask, cre
       if (connector === "github") void touchChannelInbound(id).catch(() => undefined);
       rememberReceived(id, event.type);
       const channel = routeListenerChannel(await channels(), event.scope);
-      if (channel) await enqueueSpaceHookFromEvent(connectionEvent({ id, connector }, channel.spaceId, event), reliable);
+      if (!channel || (event.admittedChannelId && event.admittedChannelId !== channel.id)) return;
+      await enqueueSpaceHookFromEvent(connectionEvent({ id, connector }, channel.spaceId, event), reliable);
     },
     refused(reason) {
       if (refused) return;

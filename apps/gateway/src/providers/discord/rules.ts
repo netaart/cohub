@@ -1,4 +1,4 @@
-import type { ChannelSenderRole } from "@cohub/protocol";
+import { CONNECTION_EVENT_DATA_MAX_CHARS, type ChannelSenderRole } from "@cohub/protocol";
 import { GatewayIntentBits, Partials, PermissionFlagsBits, type PermissionsBitField } from "discord.js";
 import type { ListenerEvent } from "../base.js";
 
@@ -57,6 +57,43 @@ export function reactionEvent(
     actor: { id: facts.user.id, name: facts.user.username ?? null },
     data: { emoji: { name: facts.emoji.name, id: facts.emoji.id } },
   };
+}
+
+type MessageTarget = {
+  id: string;
+  channelId: string;
+  url: string;
+  content: string;
+  author: { id: string; username: string; bot: boolean };
+  embeds: readonly { title: string | null; description: string | null }[];
+};
+
+export function messageCommandData(base: { name: string; locale: string; guildId: string | null; token: string }, message: MessageTarget) {
+  const { id, channelId, url, content, author } = message;
+  const targetMessage = {
+    id, channelId, url, content,
+    author: { id: author.id, username: author.username, bot: author.bot },
+    embeds: message.embeds.map(({ title, description }) => ({ title, description })),
+    truncated: undefined as true | undefined,
+  };
+  const data = { ...base, type: "message", targetMessage };
+  const fits = () => JSON.stringify(data).length <= CONNECTION_EVENT_DATA_MAX_CHARS;
+  if (fits()) return data;
+  targetMessage.truncated = true;
+  while (targetMessage.embeds.length) {
+    targetMessage.embeds.pop();
+    if (fits()) return data;
+  }
+  const chars = Array.from(content);
+  let low = 0, high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    targetMessage.content = chars.slice(0, mid).join("");
+    if (fits()) low = mid;
+    else high = mid - 1;
+  }
+  targetMessage.content = chars.slice(0, low).join("");
+  return data;
 }
 
 type CommandOption = {
