@@ -4,6 +4,22 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.144 — 2026-12-28
+
+- **Direct machine displays**: the viewer now sends its connectivity checks first, so more networks—including phones behind strict NAT—connect straight to the machine instead of falling back to the relay.
+- **Picture quality choice**: pick how the machine spends a slow link—prefer clarity, prefer smoothness, or default—and the encoder caps its bitrate instead of letting the picture turn into a mosaic.
+- **Better web viewer controls**: full-screen toolbar that hides itself when idle, wheel scrolling that no longer piles up into lag, pinch/⌘-wheel zoom with an original-size option, a shortcuts reference for browser-reserved keys, and orientation lock plus screen wake lock on phones.
+- **Clipboard and pointer mirroring**: copy on the machine shows up in the viewer's clipboard panel and can be sent back to the machine; on macOS and Windows the pointer is reported and drawn by the viewer instead of being baked into the video.
+- **Actionable provider errors**: Feishu connection action failures now return `connection_provider_rejected` (400) instead of a generic 502, with an `upstream` object carrying Feishu's `code`, `message`, and `logId`; the CLI prints the log ID (or Cloudflare ray ID) so failures can be traced, and the API logs the upstream code and log ID without echoing request content.
+- **Dialog focus fix for embedded Apps**: dialogs and the media lightbox opened from an App iframe no longer loop on focus, since focusing now runs untracked so synchronous iframe focus listeners don't register as reactive dependencies.
+- **Connection SDK surface**: `ConnectionUpstreamError` is exported from the SDK and transport error parsing now handles `+json` content types and falls back to a body's `title` when no `message` is present.
+
+### Bug Fixes
+
+- A Feishu message `content` supplied as a string must now be a JSON object, rejecting malformed payloads before they reach Feishu.
+- Provider permission and rate-limit errors now propagate the upstream Feishu failure details instead of discarding them.
+- Machine displays on Android below 14 keep a usable stream quality default.
+
 ## v2.143 — 2026-12-25
 
 - **Live machine screen**: open a machine and watch its screen live in the Space screen component — stills through the relay first, then WebRTC video with direct connections where networks allow, falling back to the relay when video is lost. Linux Wayland desktops are now supported too (niri, Sway, Hyprland via wlr-screencopy; GNOME via xdg-desktop-portal), and unreachable screens report why.
