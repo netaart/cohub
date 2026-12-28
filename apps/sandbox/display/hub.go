@@ -28,7 +28,7 @@ const (
 	subscriberBuffer = 8
 	liveGrace        = 2 * time.Second
 
-	DefaultBitrate = 800_000
+	DefaultBitrate = 2_000_000
 	MinBitrate     = 150_000
 	MaxBitrate     = 16_000_000
 	DefaultFPS     = 30
