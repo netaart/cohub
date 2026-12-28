@@ -245,7 +245,8 @@ export function resolvePersistedAssistantContent(handle: SessionHandle, message:
     return rawContent;
   }
   if (handle.streamState.content.length > 0) {
-    return mergeFinalAssistantContentWithStreamOrder(rawContent, handle.streamState.content);
+    const api = typeof message.api === "string" ? message.api : undefined;
+    return mergeFinalAssistantContentWithStreamOrder(rawContent, handle.streamState.content, api);
   }
   return rawContent;
 }

@@ -213,9 +213,13 @@ function toLlmToolResultMessage(message: AgentMessage): AgentMessage {
 
 function toChatAssistantMessage(message: AgentMessage, previous: unknown): { message: Record<string, unknown>; merge: boolean } | null {
   const record = message as unknown as Record<string, unknown>;
-  const text = Array.isArray(record.content)
-    ? record.content.filter((block) => Boolean(block && typeof block === "object" && (block as Record<string, unknown>).type === "text" && String((block as Record<string, unknown>).text ?? "").trim()))
-    : [];
+  const content = Array.isArray(record.content) ? record.content : [];
+  // Chat only sees visible text, including when switching from a signed Agent turn.
+  const visible = content.filter((block) => block?.type === "text" && typeof block.text === "string");
+  const gemini = record.api === "google-generative-ai" || record.api === "google-vertex";
+  const text = (gemini && visible.some((block) => block.textSignature || block.thoughtSignature)
+    ? [{ type: "text", text: visible.map((block) => block.text).join("") }]
+    : visible).filter((block) => block.text.trim());
   if (text.length === 0) return null;
   const stopReason = record.stopReason === "toolUse" ? "stop" : record.stopReason;
   const prior = previous && typeof previous === "object" ? previous as Record<string, unknown> : null;

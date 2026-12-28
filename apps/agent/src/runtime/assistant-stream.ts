@@ -9,7 +9,7 @@ import { createRequestMetric, persistRequestMetric } from "../metrics.js";
 import { logger } from "../logger.js";
 import { sendOutput } from "../redis.js";
 import type { SessionManager } from "./local-session-manager.js";
-import type { CohubModelRegistry } from "./model-registry.js";
+import type { CohubModel, CohubModelRegistry } from "./model-registry.js";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
 import { recordLlmUsage, startLlmRoundSpan, getAgentTracer } from "@cohub/infra/tracing/agent";
 import { getCurrentToolExecutionContext } from "../tool-context.js";
@@ -19,6 +19,7 @@ import { prepareAgentImagesForModel } from "./image-to-text.js";
 import { isContextOverflowFailure } from "./provider-errors.js";
 import { observeContextOverflow } from "./token-calibration.js";
 import { applyLlmRequestSizeGuard } from "./llm-messages.js";
+import { createGeminiParts } from "./gemini-parts.js";
 
 export type ToolLike = AgentTool;
 
@@ -159,10 +160,32 @@ function toRequestContext(ctx: TranscriptContext, runtime: StreamRuntime): Conte
   };
 }
 
+// Only the request copy is changed. pi-messages forwards its context without Pi's model filter.
+function keepForModel(message: Context["messages"][number], model: CohubModel) {
+  if (message.role !== "assistant" || (message.api !== "google-generative-ai" && message.api !== "google-vertex")) return true;
+  if (!message.content.some((part) => part.type === "thinking" || (part.type === "text" ? part.textSignature : part.thoughtSignature))) return true;
+  const { meta } = message as AssistantMessage & { meta?: { credential?: string } };
+  if (message.api === model.api && message.provider === model.provider && message.model === model.id
+    && model.credential && meta?.credential === model.credential) return true;
+  const visible: AssistantMessage["content"] = [];
+  for (const part of message.content) {
+    const last = visible.at(-1);
+    if (part.type === "toolCall") {
+      delete part.thoughtSignature;
+      visible.push(part);
+    } else if (part.type === "text" && part.text) {
+      if (last?.type === "text") last.text += part.text;
+      else visible.push({ type: "text", text: part.text });
+    }
+  }
+  message.content = visible;
+  return visible.length > 0;
+}
+
 export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (message: AssistantMessage) => boolean): StreamFn {
   const tracer = getAgentTracer();
 
-  return async (model: Model<Api>, transcript: TranscriptContext, options?: SimpleStreamOptions) => {
+  return async (model: CohubModel, transcript: TranscriptContext, options?: SimpleStreamOptions) => {
     const toolCtx = getCurrentToolExecutionContext();
     if (options?.signal?.aborted || toolCtx?.abortSignal?.aborted) return abortedAssistantStream(model);
     const runtime = getRuntime();
@@ -206,9 +229,10 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           logger.warn("[ImageToText] context preparation failed; continuing with original images", error);
           return { context: ctx, calls: [] };
         });
+        const messages = structuredClone(prepared.context.messages).filter((message) => keepForModel(message, model));
         const requestContext: Context = {
           ...prepared.context,
-          messages: applyLlmRequestSizeGuard(structuredClone(prepared.context.messages)) as Context["messages"],
+          messages: applyLlmRequestSizeGuard(messages) as Context["messages"],
         };
         const streamHeaders = mergeHeaders(
           runtime.modelRegistry.getHeaders(model.provider, model.id),
@@ -235,8 +259,11 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
         const chatTurn = runtime.chatTurn;
         const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
+        const gemini = !chatTurn && (model.api === "google-generative-ai" || model.api === "google-vertex")
+          ? createGeminiParts(requestContext.messages, options) : undefined;
         const requestOptions = {
           ...options,
+          ...gemini?.hooks,
           ...runtime.sampling,
           ...(chatTurn ? {
             onPayload: promptCachePayloadHook({ turnBlocks }, undefined, options?.onPayload),
@@ -281,7 +308,8 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           receipt.omitted = shouldOmit(message);
           if (receipt.firstTokenMs != null) receipt.outputDurationMs = Math.max(0, receipt.durationMs - receipt.firstTokenMs);
           const record = message as unknown as Record<string, unknown>;
-          record.meta = { ...((record.meta as Record<string, unknown>) ?? {}), llmTiming: receipt };
+          record.meta = { ...((record.meta as Record<string, unknown>) ?? {}), llmTiming: receipt,
+            ...(gemini && status === "completed" ? { credential: model.credential } : {}) };
           await persistRequestMetric(toolCtx?.turnId, receipt);
         };
         let stream: ReturnType<typeof streamSimpleWithModels>;
@@ -305,6 +333,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
               llmRound.markFirstToken();
             }
             if (event.type === "done") {
+              gemini?.finish(event.message);
               attachImageToTextCalls(event.message, prepared.calls);
               recordLlmUsage(llmRound.span, {
                 inputTokens: event.message.usage?.input,
