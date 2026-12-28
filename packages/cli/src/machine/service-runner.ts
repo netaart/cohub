@@ -6,9 +6,10 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { endpointConfigPath } from "../auth.js";
 import { ensureSandboxdBinary, isDownloadedSandboxd } from "../commands/sandboxd-binary.js";
+import { loginShellEnv } from "../host/login-env.js";
 import { packagePath } from "../package-paths.js";
 import { startMachineHarnesses } from "./harnesses.js";
-import { currentApiUrl, machineConfigPath, machineLogPath, readMachineConfig, runningMachinePid } from "./local.js";
+import { currentApiUrl, machineConfigPath, machineLogPath, machineProcessEnv, readMachineConfig, runningMachinePid } from "./local.js";
 import { readService, serviceDefinition, serviceTarget } from "./service-platform.js";
 
 export const serviceProfile = () => basename(machineConfigPath(), ".json");
@@ -74,10 +75,10 @@ function selectProfile(profile: string) {
   if (machineConfigPath() !== path) throw new Error("Machine endpoint changed; reinstall the service");
 }
 
-function startChild(binary: string) {
+function startChild(binary: string, env: NodeJS.ProcessEnv, inheritedEnv: boolean) {
   const log = openSync(machineLogPath(), constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
-    const child = spawn(binary, ["--machine", "--config", machineConfigPath()], { stdio: ["ignore", log, log], windowsHide: true });
+    const child = spawn(binary, ["--machine", "--config", machineConfigPath()], { env, stdio: ["ignore", log, log], windowsHide: true });
     const exited = new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code, signal) => resolve(signal === "SIGTERM" || signal === "SIGINT" ? 0 : code));
@@ -89,7 +90,7 @@ function startChild(binary: string) {
         child.kill();
         throw err;
       }
-      startMachineHarnesses(child.pid);
+      startMachineHarnesses(child.pid, env, inheritedEnv);
     }
     return { child, exited };
   } finally {
@@ -134,10 +135,15 @@ export async function superviseMachine(profile: string, key: string, binary: str
   try {
     // An updated CLI brings its own sandboxd; offline, the installed one still serves.
     const current = isDownloadedSandboxd(binary) ? await ensureSandboxdBinary().catch(() => binary) : binary;
+    if (!allowed()) return;
+    // Login services start with a minimal environment; resolve the user shell environment once for sandboxd and its tools.
+    const resolved = await loginShellEnv(process.env, { signal: controller.signal }).catch(() => null);
+    if (!allowed()) return;
+    const env = machineProcessEnv(resolved ?? process.env);
     let backoff = 1000;
     while (allowed() && !runningMachinePid()) {
       const started = Date.now();
-      const { child, exited } = startChild(current);
+      const { child, exited } = startChild(current, env, resolved !== null);
       active = child;
       const code = await exited;
       active = undefined;

@@ -19,6 +19,7 @@ import {
   formatMachineLog,
   machineConfigPath,
   machineLogPath,
+  machineProcessEnv,
   OUTDATED_SANDBOXD_LOG,
   readMachineConfig,
   runningMachinePid,
@@ -202,8 +203,9 @@ function machineExited(code: number | null, log: string[]): never {
 }
 
 async function runInForeground(sandboxd: string, config: MachineConfig): Promise<number> {
-  const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { stdio: ["ignore", "pipe", "pipe"] });
-  if (child.pid) startMachineHarnesses(child.pid);
+  const env = machineProcessEnv();
+  const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { env, stdio: ["ignore", "pipe", "pipe"] });
+  if (child.pid) startMachineHarnesses(child.pid, env);
   let outdated = false;
   createInterface({ input: child.stdout }).on("line", (line) => {
     const text = formatMachineLog(line);

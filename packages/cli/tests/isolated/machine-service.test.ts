@@ -67,6 +67,7 @@ const fs = require('fs');
 const root = process.env.HOME;
 const code = fs.readFileSync(root + '/code', 'utf8');
 fs.appendFileSync(root + '/starts', JSON.stringify([Date.now(), ...process.argv.slice(2)]) + '\\n');
+if (fs.existsSync(root + '/capture-env')) fs.writeFileSync(root + '/captured-env.json', JSON.stringify(process.env));
 if (code === 'stay') { console.log('{"level":"INFO","msg":"relay tunnel connected"}'); setInterval(() => {}, 60000); }
 else process.exit(Number(code));
 `, { mode: 0o700 });
@@ -83,12 +84,12 @@ else process.exit(Number(code));
   mkdirSync(dirname(config), { recursive: true });
   const pair = (credential = "chm_private") => writeFileSync(config, JSON.stringify({ apiUrl: env.COHUB_BASE_URL, machineId: "m-1", name: "studio", credential, roots: [home] }));
   const install = () => cli("service", "install", "--yes");
-  function launch(code: string) {
+  function launch(code: string, extraEnv: NodeJS.ProcessEnv = {}) {
     writeFileSync(join(home, "code"), code);
     const line = readFileSync(path, "utf8").split("\n").find((line) => line.startsWith("ExecStart="))!;
     const command = [...line.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
     assert.deepEqual(command.slice(2, 5), ["machine", "service", "run"]);
-    const child = spawn(process.execPath, [...args, ...command.slice(3)], { env: { ...env, ENV: "prod", COHUB_BASE_URL: "" }, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(process.execPath, [...args, ...command.slice(3)], { env: { ...env, ENV: "prod", COHUB_BASE_URL: "", ...extraEnv }, stdio: ["ignore", "ignore", "pipe"] });
     t.after(() => { if (child.exitCode === null) child.kill(); });
     let stderr = "";
     child.stderr.on("data", (chunk) => { stderr += chunk; });
@@ -213,4 +214,49 @@ test("a changed pairing stops a live service and is never adopted on next login"
   await done;
   await f.launch("0");
   assert.equal(f.starts().length, 1);
+});
+
+test("service passes the user login shell environment and CLI PATH to sandboxd", linux, async (t) => {
+  const f = fixture(t);
+  f.pair();
+  f.install();
+  const shell = join(f.home, "user-shell");
+  const userBin = join(f.home, "user-bin");
+  writeFileSync(
+    shell,
+    `#!/bin/sh
+export USER_TOOL_TOKEN="from-login-shell"
+export PATH="${userBin}:/usr/bin"
+export DISPLAY=":0"
+export COHUB_BASE_URL="https://wrong.invalid"
+shift 3
+exec /bin/sh -c "$1"
+`,
+    { mode: 0o700 },
+  );
+  writeFileSync(join(f.home, "capture-env"), "");
+  await f.launch("0", { SHELL: shell, DISPLAY: ":99" });
+  const captured = JSON.parse(readFileSync(join(f.home, "captured-env.json"), "utf8")) as Record<string, string>;
+  assert.equal(captured.USER_TOOL_TOKEN, "from-login-shell");
+  assert.equal(captured.DISPLAY, ":99");
+  assert.equal(captured.COHUB_BASE_URL, "https://machine.invalid");
+  assert.equal(captured.ENV, "dev");
+  const parts = captured.PATH.split(":");
+  assert.equal(parts[0], userBin);
+  const cliDir = parts.find((dir) => dir.startsWith(join(f.home, ".cache", "cohub", "cli")));
+  assert.ok(cliDir && existsSync(join(cliDir, "cohub")), "cohub wrapper should be on PATH");
+});
+
+test("service falls back to the service environment with CLI PATH when login shell probing fails", linux, async (t) => {
+  const f = fixture(t);
+  f.pair();
+  f.install();
+  writeFileSync(join(f.home, "capture-env"), "");
+  await f.launch("0", { SHELL: join(f.home, "missing-shell"), DISPLAY: ":99" });
+  const captured = JSON.parse(readFileSync(join(f.home, "captured-env.json"), "utf8")) as Record<string, string>;
+  assert.equal(captured.DISPLAY, ":99");
+  assert.equal(captured.COHUB_BASE_URL, "https://machine.invalid");
+  assert.equal(captured.ENV, "dev");
+  const cliDir = captured.PATH.split(":").find((dir) => dir.startsWith(join(f.home, ".cache", "cohub", "cli")));
+  assert.ok(cliDir && existsSync(join(cliDir, "cohub")));
 });
