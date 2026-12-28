@@ -1,4 +1,5 @@
-import { publicMetadata, validNamespace } from "./user-metadata.route.js";
+import { isMetadataNamespace } from "@cohub/protocol/public-identifiers";
+import { publicMetadata } from "./user-metadata.route.js";
 import { Hono } from "hono";
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { accessPolicies, spaces, userProfiles, apps } from "@cohub/db";
@@ -72,7 +73,7 @@ router.get("/by-username/:username", async (c) => {
   if (!username) return c.json({ message: "user not found" }, 404);
 
   const namespace = c.req.query("metadata");
-  if (namespace !== undefined && !validNamespace(namespace)) return c.json({ message: "Invalid metadata namespace" }, 400);
+  if (namespace !== undefined && !isMetadataNamespace(namespace)) return c.json({ message: "Invalid metadata namespace" }, 400);
   const owner = await resolveOwnerByUsername(username);
   if (!owner) return c.json({ message: "user not found" }, 404);
   const profile = {

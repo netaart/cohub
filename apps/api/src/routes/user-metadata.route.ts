@@ -1,34 +1,36 @@
 import { userMetadata, userProfiles } from "@cohub/db";
+import { isMetadataNamespace } from "@cohub/protocol/public-identifiers";
 import { and, eq, isNull, ne, sum } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import * as z from "zod";
 import { db } from "../db/index.js";
 import { useAccountPrincipal } from "../lib/middleware.js";
 import { ensureCurrentUserProfile } from "../user-profiles.js";
 
 const MAX_NAMESPACE_BYTES = 16 * 1024;
 const MAX_USER_BYTES = 64 * 1024;
+const MAX_DEPTH = 5;
 type Fields = Record<string, unknown>;
-type Patch = { public?: Fields; private?: Fields };
 
-export function validNamespace(value: string) {
-  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value) && value !== "constructor" && value !== "prototype";
-}
+const isJsonbText = (text: string) => !text.includes("\0") && !/\p{Surrogate}/u.test(text);
 
-function validValue(value: unknown, depth = 0): boolean {
-  if (typeof value === "string") return !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value);
+function canStore(value: unknown, depth = 0): boolean {
+  if (typeof value === "string") return isJsonbText(value);
   if (typeof value === "number") return Number.isFinite(value);
-  if (!value || typeof value !== "object") return true;
-  return depth < 5 && Object.entries(value).every(([key, item]) =>
-    !["__proto__", "constructor", "prototype"].includes(key) && validValue(key) && validValue(item, depth + 1));
+  if (value === null || typeof value !== "object") return true;
+  if (depth >= MAX_DEPTH) return false;
+
+  for (const [key, item] of Object.entries(value)) {
+    if (["__proto__", "constructor", "prototype"].includes(key)) return false;
+    if (!isJsonbText(key) || !canStore(item, depth + 1)) return false;
+  }
+  return true;
 }
 
-function validPatch(value: unknown): value is Patch {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entries = Object.entries(value);
-  return entries.length > 0 && entries.every(([key, fields]) =>
-    (key === "public" || key === "private") && fields && typeof fields === "object" && !Array.isArray(fields) && validValue(fields));
-}
+const fields = z.custom<Fields>(z.util.isObject).refine(canStore).optional();
+const patchSchema = z.strictObject({ public: fields, private: fields })
+  .refine((patch) => Object.keys(patch).length > 0);
 
 function merge(fields: Fields, patch?: Fields) {
   const result = { ...fields };
@@ -53,30 +55,40 @@ export async function publicMetadata(userUuid: string, namespace: string) {
 const columns = { public: userMetadata.publicData, private: userMetadata.privateData };
 const router = new Hono();
 
-router.get("/:namespace", async (c) => {
+function metadataTarget(c: Context) {
   const user = useAccountPrincipal(c);
   if (user instanceof Response) return user;
   const namespace = c.req.param("namespace");
-  if (!validNamespace(namespace)) return c.json({ message: "Invalid metadata namespace" }, 400);
-  const [row] = await db.select(columns).from(userMetadata)
-    .innerJoin(userProfiles, activeOwner).where(match(user.uuid, namespace));
+  if (!isMetadataNamespace(namespace)) return c.json({ message: "Invalid metadata namespace" }, 400);
   c.header("Cache-Control", "private, no-store");
+  return { user, namespace };
+}
+
+router.get("/:namespace", async (c) => {
+  const target = metadataTarget(c);
+  if (target instanceof Response) return target;
+  const [row] = await db.select(columns).from(userMetadata)
+    .innerJoin(userProfiles, activeOwner).where(match(target.user.uuid, target.namespace));
   return c.json(row ?? { public: {}, private: {} });
 });
 
-router.patch("/:namespace", bodyLimit({ maxSize: MAX_USER_BYTES, onError: (c) => c.json({ message: "Metadata patch too large" }, 413) }), async (c) => {
-  const user = useAccountPrincipal(c);
-  if (user instanceof Response) return user;
-  const namespace = c.req.param("namespace");
-  if (!validNamespace(namespace)) return c.json({ message: "Invalid metadata namespace" }, 400);
-  const patch = await c.req.json<unknown>().catch(() => null);
-  if (!validPatch(patch)) return c.json({ message: "Invalid metadata patch" }, 400);
+const patchBodyLimit = bodyLimit({
+  maxSize: MAX_USER_BYTES,
+  onError: (c) => c.json({ message: "Metadata patch too large" }, 413),
+});
+
+router.patch("/:namespace", patchBodyLimit, async (c) => {
+  const target = metadataTarget(c);
+  if (target instanceof Response) return target;
+  const { user, namespace } = target;
+  const parsed = patchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ message: "Invalid metadata patch" }, 400);
+  const patch = parsed.data;
   const userUuid = user.uuid;
   const active = and(eq(userProfiles.userUuid, userUuid), isNull(userProfiles.deactivatedAt));
   const [existing] = await db.select({ id: userProfiles.userUuid }).from(userProfiles).where(active);
   if (!existing) await ensureCurrentUserProfile(user);
 
-  c.header("Cache-Control", "private, no-store");
   return db.transaction(async (tx) => {
     // Serialize first writes, cross-namespace quota checks and account deactivation.
     const [profile] = await tx.select({ id: userProfiles.userUuid }).from(userProfiles).where(active).for("update");

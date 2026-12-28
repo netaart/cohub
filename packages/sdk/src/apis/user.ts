@@ -1,4 +1,5 @@
 import { LIKED_LABEL_NAME, LIKED_LABEL_SYSTEM_KEY, PINNED_LABEL_NAME, PINNED_LABEL_SYSTEM_KEY, type LikeResourceType } from "@cohub/protocol";
+import { isMetadataNamespace } from "@cohub/protocol/public-identifiers";
 import { HttpError, type HttpTransport, type Fetch } from "../transport.js";
 import type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
 import type { LabelAssignmentRecord, UserAppListItem, UserCronJobListItem, UserListOptions, UserListPage, LabelListItem, LabelResourceType, MeResponse, SessionArchiveFilter, SessionRecord, SpaceRecord, UserActivityQuery, UserActivityResponse, UserProfile, UserRulesResponse, UserSessionListItem, UserSessionsResponse, UserSessionSourceKey } from "../types.js";
@@ -17,7 +18,7 @@ function userListQuery(options: UserListOptions<string>) {
 const usageDate = (value: string | Date) => value instanceof Date ? value.toISOString() : value;
 
 function metadataPath(namespace: string) {
-  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(namespace)) throw new Error("Invalid metadata namespace");
+  if (!isMetadataNamespace(namespace)) throw new Error("Invalid metadata namespace");
   return `/api/me/metadata/${namespace}`;
 }
 

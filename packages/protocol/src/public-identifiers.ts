@@ -86,6 +86,11 @@ export function parseSpaceSlug(value: string | null | undefined): string | null 
   return SPACE_SLUG_PATTERN.test(normalized) ? normalized : null;
 }
 
+export function isMetadataNamespace(value: unknown): value is string {
+  if (typeof value !== "string" || value === "constructor" || value === "prototype") return false;
+  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
+}
+
 export function isReservedPublicIdentifier(
   kind: ReservedPublicIdentifierKind,
   value: string,
