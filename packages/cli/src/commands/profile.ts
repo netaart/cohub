@@ -12,19 +12,60 @@ type ProfileUpdateOptions = {
 export function registerProfile(program: Command): void {
   const profileCmd = program.command("profile").description("Manage your profile");
 
+  const metadata = profileCmd.command("metadata").description("Manage namespaced account metadata");
+  metadata.command("get <namespace>")
+    .description("Read your public and private fields as JSON")
+    .option("--json", "Output as JSON")
+    .action(async (namespace: string) => {
+      try {
+        outJson(await createClient().user.getMetadata(namespace));
+      } catch (e) {
+        handleHttp(e);
+      }
+    });
+
+  metadata.command("set <namespace>")
+    .description("Patch fields, using null to delete a field")
+    .option("--public <json>", "Public fields as a JSON object")
+    .option("--private <json>", "Personal fields as a JSON object")
+    .option("--json", "Output the updated namespace as JSON")
+    .action(async (namespace: string, opts: { public?: string; private?: string; json?: boolean }) => {
+      if (opts.public === undefined && opts.private === undefined) return error("Pass --public or --private.");
+      const parse = (text?: string) => {
+        if (text === undefined) return undefined;
+        let value: unknown;
+        try {
+          value = JSON.parse(text);
+        } catch {
+          return error("Invalid JSON.");
+        }
+        if (!value || typeof value !== "object" || Array.isArray(value)) return error("Expected a JSON object.");
+        return value as Record<string, unknown>;
+      };
+      try {
+        const result = await createClient().user.updateMetadata({ namespace, public: parse(opts.public), private: parse(opts.private) });
+        if (jsonRequested(opts)) return outJson(result);
+        ok("Metadata updated");
+      } catch (e) {
+        handleHttp(e);
+      }
+    });
+
   profileCmd
     .command("get <username>")
     .description("Show a public user profile")
+    .option("--metadata <namespace>", "Include public fields from this namespace")
     .option("--json", "Output as JSON")
-    .action(async (username: string, opts: { json?: boolean }) => {
+    .action(async (username: string, opts: { metadata?: string; json?: boolean }) => {
       const client = createClient();
       try {
-        const result = await client.users.getByUsername(username);
+        const result = await client.users.getByUsername(username, { metadata: opts.metadata });
         if (jsonRequested(opts)) return outJson(result);
         const handle = result.profile.username ? `@${result.profile.username}` : result.profile.userUuid;
         console.log(`\n  ${result.profile.displayName} (${handle})`);
         console.log(`  Spaces: ${result.spaces.length}`);
         console.log(`  Apps:   ${result.apps.length}\n`);
+        if (result.profile.publicMetadata) console.log(JSON.stringify(result.profile.publicMetadata, null, 2));
         if (result.spaces.length > 0) {
           console.log("  Spaces:");
           for (const space of result.spaces) {

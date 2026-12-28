@@ -2,6 +2,7 @@ import { LIKED_LABEL_NAME, LIKED_LABEL_SYSTEM_KEY, PINNED_LABEL_NAME, PINNED_LAB
 import { HttpError, type HttpTransport, type Fetch } from "../transport.js";
 import type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
 import type { LabelAssignmentRecord, UserAppListItem, UserCronJobListItem, UserListOptions, UserListPage, LabelListItem, LabelResourceType, MeResponse, SessionArchiveFilter, SessionRecord, SpaceRecord, UserActivityQuery, UserActivityResponse, UserProfile, UserRulesResponse, UserSessionListItem, UserSessionsResponse, UserSessionSourceKey } from "../types.js";
+import type { UserMetadata, UserMetadataUpdate } from "../types.js";
 import type { SessionInitiator } from "@cohub/protocol/model";
 
 function userListQuery(options: UserListOptions<string>) {
@@ -14,6 +15,11 @@ function userListQuery(options: UserListOptions<string>) {
 }
 
 const usageDate = (value: string | Date) => value instanceof Date ? value.toISOString() : value;
+
+function metadataPath(namespace: string) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(namespace)) throw new Error("Invalid metadata namespace");
+  return `/api/me/metadata/${namespace}`;
+}
 
 export class UserApi {
   readonly labels: UserLabelsApi;
@@ -44,6 +50,21 @@ export class UserApi {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
+    });
+  }
+
+  getMetadata(namespace: string) {
+    return this.transport.request<UserMetadata>(metadataPath(namespace));
+  }
+
+  updateMetadata({ namespace, public: visible, private: personal }: UserMetadataUpdate) {
+    return this.transport.request<UserMetadata>(metadataPath(namespace), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ public: visible, private: personal }, (_, value) => {
+        if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("Metadata numbers must be finite");
+        return value;
+      }),
     });
   }
 

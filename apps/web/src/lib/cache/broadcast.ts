@@ -11,6 +11,7 @@ export type CacheBroadcastStore =
 	| "label_items"
 	| "resource_labels"
 	| "user_profiles"
+	| "user_metadata"
 	| "palette_overview"
 	| "viewer_likes";
 

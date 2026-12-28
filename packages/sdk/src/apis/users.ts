@@ -19,9 +19,10 @@ export class UsersApi {
     });
   }
 
-  getByUsername(username: string) {
+  getByUsername(username: string, options?: { metadata?: string }) {
+    const query = options?.metadata === undefined ? "" : `?metadata=${encodeURIComponent(options.metadata)}`;
     return this.transport.request<PublicUserPageResponse>(
-      `/api/users/by-username/${encodeURIComponent(username)}`,
+      `/api/users/by-username/${encodeURIComponent(username)}${query}`,
     );
   }
 }

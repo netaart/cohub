@@ -112,6 +112,18 @@ export const userProfiles = v2.table(
   }),
 );
 
+export const userMetadata = v2.table(
+  "user_metadata",
+  {
+    userUuid: varchar("user_uuid", { length: 255 }).notNull().references(() => userProfiles.userUuid, { onDelete: "cascade" }),
+    namespace: varchar("namespace", { length: 64 }).notNull(),
+    publicData: jsonb("public_data").$type<Record<string, unknown>>().notNull(),
+    privateData: jsonb("private_data").$type<Record<string, unknown>>().notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+  },
+  (table) => [primaryKey({ name: "v2_pk_user_metadata", columns: [table.userUuid, table.namespace] })],
+);
+
 export type SlugHistoryEntityType = "username" | "space";
 
 /**

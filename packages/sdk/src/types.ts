@@ -136,6 +136,13 @@ export type ApiError = {
   message: string;
 };
 
+export type UserMetadata = {
+  public: Record<string, unknown>;
+  private: Record<string, unknown>;
+};
+
+export type UserMetadataUpdate = Partial<UserMetadata> & { namespace: string };
+
 export type UserProfile = {
   userUuid: string;
   logtoUserId?: string;
@@ -188,7 +195,7 @@ export type PublicUserAppItem = {
 export type PublicSlugRedirect = { redirectTo?: string };
 
 export type PublicUserPageResponse = PublicSlugRedirect & {
-  profile: PublicUserProfile;
+  profile: PublicUserProfile & { publicMetadata?: Record<string, UserMetadata["public"]> };
   spaces: PublicUserSpaceItem[];
   apps: PublicUserAppItem[];
 };

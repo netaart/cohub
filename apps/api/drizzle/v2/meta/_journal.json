@@ -771,6 +771,13 @@
       "when": 1798440057172,
       "tag": "0109_session_hook_states",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798444907098,
+      "tag": "0110_user_metadata",
+      "breakpoints": true
     }
   ]
 }

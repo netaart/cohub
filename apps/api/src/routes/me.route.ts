@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import metadataRouter from "./user-metadata.route.js";
 import { Hono } from "hono";
 import { and, desc, eq, gte, isNull, lt, sql, type SQL } from "drizzle-orm";
 import * as schema from "@cohub/db";
@@ -50,6 +51,7 @@ const USER_RULES_FILE_NAME = "AGENTS.md";
 const USER_RULES_SANDBOX_PATH = "/configs/user/AGENTS.md";
 
 const router = new Hono();
+router.route("/metadata", metadataRouter);
 
 function getUserRulesPath(userId: string) {
   return join(config.platformConfigRoot, "users", userId, USER_RULES_FILE_NAME);
