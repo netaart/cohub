@@ -56,11 +56,11 @@ async function stop(worker: Worker) {
 }
 
 /** Runs a local Runtime's Harnesses for each Space sandboxd `pid` serves, until it stops. */
-export async function runMachineHarnesses(pid: number, start = launch) {
+export async function runMachineHarnesses(pid: number, start = launch, inheritedEnv = false) {
   const config = readMachineConfig();
   if (!config) return;
-  // A service starts without the PATH and keys the user's Harnesses need.
-  const env = await loginShellEnv().catch(() => null) ?? { ...process.env };
+  // A service starts without the PATH and keys the user's Harnesses need; callers that already prepared env opt out of probing again.
+  const env = inheritedEnv ? { ...process.env } : ((await loginShellEnv().catch(() => null)) ?? { ...process.env });
   delete env.COHUB_EXECUTION_TOKEN;
   const workers = new Map<string, Worker>();
   let stopping = false;
@@ -151,7 +151,7 @@ const cliCommand = () => import.meta.url.endsWith(".ts") ? ["--import", "tsx", p
 export function startMachineHarnesses(pid: number, env: NodeJS.ProcessEnv = process.env) {
   const output = openSync(machineLogPath(), "a", 0o600);
   try {
-    const child = spawn(process.execPath, [...cliCommand(), "machine", "harnesses", String(pid)], {
+    const child = spawn(process.execPath, [...cliCommand(), "machine", "harnesses", "--inherited-env", String(pid)], {
       detached: true, env, stdio: ["ignore", output, output], windowsHide: true,
     });
     child.once("error", () => undefined);
@@ -162,9 +162,12 @@ export function startMachineHarnesses(pid: number, env: NodeJS.ProcessEnv = proc
 }
 
 export function registerMachineHarnesses(machine: Command) {
-  machine.command("harnesses <pid>", { hidden: true }).action(async (value: string) => {
-    const pid = Number(value);
-    if (Number.isSafeInteger(pid) && pid > 0) await runMachineHarnesses(pid);
-    process.exit(0);
-  });
+  machine
+    .command("harnesses <pid>", { hidden: true })
+    .option("--inherited-env")
+    .action(async (value: string, options: { inheritedEnv?: boolean }) => {
+      const pid = Number(value);
+      if (Number.isSafeInteger(pid) && pid > 0) await runMachineHarnesses(pid, launch, Boolean(options.inheritedEnv));
+      process.exit(0);
+    });
 }

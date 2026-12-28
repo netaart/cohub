@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { loginShellEnv } from "../src/host/login-env.js";
+import { appendCliToPath } from "../src/runtime/cli-path.js";
 
 const unix = { skip: process.platform === "win32" };
 
@@ -15,6 +16,8 @@ test("loginShellEnv captures user env, preserves service-owned vars, and strips 
     shell,
     `#!/bin/sh
 echo "welcome banner"
+read _unused_stdin || true
+export HOME="${dir}/wrong-home"
 export USER_CUSTOM_TOKEN="from-shell"
 export PATH="${dir}/user-bin:/usr/bin"
 export COHUB_BASE_URL="https://shell.invalid"
@@ -39,6 +42,8 @@ exec /bin/sh -c "$1"
     DISPLAY: ":99",
   });
   assert.ok(env);
+  assert.equal(env.HOME, dir);
+  assert.equal(env.SHELL, shell);
   assert.equal(env.USER_CUSTOM_TOKEN, "from-shell");
   assert.equal(env.COHUB_BASE_URL, "https://service.invalid");
   assert.equal(env.COHUB_INJECTED, undefined);
@@ -52,11 +57,60 @@ exec /bin/sh -c "$1"
   assert.deepEqual(env.PATH?.split(delimiter), [`${dir}/user-bin`, "/usr/bin", `${dir}/service-bin`]);
 });
 
-test("loginShellEnv works with /bin/sh even when $_ holds the probe command", unix, async (t) => {
+test("loginShellEnv works with /bin/sh and never executes POSIX $ENV", unix, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "login-env-sh-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = await loginShellEnv({ HOME: dir, SHELL: "/bin/sh", PATH: `${dir}/bin:/usr/bin`, ENV: "dev" });
+  const canary = join(dir, "canary");
+  const canaryScript = join(dir, "env-script");
+  writeFileSync(canaryScript, `touch "${canary}"\nexit 1\n`, { mode: 0o700 });
+  const env = await loginShellEnv({
+    HOME: dir,
+    SHELL: "/bin/sh",
+    PATH: `${dir}/bin:/usr/bin`,
+    ENV: canaryScript,
+    COHUB_SECRET_TEST: "hidden-from-probe",
+  });
   assert.ok(env);
-  assert.equal(env.ENV, "dev");
+  assert.equal(existsSync(canary), false, "POSIX $ENV script must not be sourced by probe shell");
+  assert.equal(env.ENV, canaryScript);
+  assert.equal(env.COHUB_SECRET_TEST, "hidden-from-probe");
   assert.ok(env.PATH?.split(delimiter).includes(`${dir}/bin`));
+});
+
+test("loginShellEnv enforces timeout even if probe ignores SIGTERM or spawns a descendant", unix, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "login-env-timeout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const shell = join(dir, "stuck-shell");
+  writeFileSync(shell, "#!/bin/sh\ntrap '' TERM\nsleep 30 &\nsleep 30\n", { mode: 0o700 });
+  const started = Date.now();
+  const env = await loginShellEnv({ HOME: dir, SHELL: shell, PATH: "/usr/bin:/bin" }, { timeoutMs: 200 });
+  assert.equal(env, null);
+  assert.ok(Date.now() - started < 3_000);
+});
+
+test("loginShellEnv cancels promptly when AbortSignal aborts", unix, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "login-env-abort-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const shell = join(dir, "slow-shell");
+  writeFileSync(shell, "#!/bin/sh\nsleep 30\n", { mode: 0o700 });
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 100);
+  const started = Date.now();
+  const env = await loginShellEnv({ HOME: dir, SHELL: shell, PATH: "/usr/bin:/bin" }, { signal: controller.signal, timeoutMs: 10_000 });
+  assert.equal(env, null);
+  assert.ok(Date.now() - started < 3_000);
+});
+
+test("loginShellEnv returns a shallow copy on win32 and appendCliToPath preserves Windows Path casing", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-path-win-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base: NodeJS.ProcessEnv = { USERPROFILE: dir, PATH: undefined, Path: "C:\\Windows\\System32" };
+  return loginShellEnv(base, "win32").then((env) => {
+    assert.ok(env);
+    assert.notEqual(env, base);
+    const cliDir = appendCliToPath(env, "C:\\node\\node.exe", "C:\\cohub\\bin\\cohub.js", "win32");
+    assert.equal(env.PATH, undefined);
+    assert.equal(env.Path, `C:\\Windows\\System32;${cliDir}`);
+    assert.equal(existsSync(join(cliDir, "cohub.cmd")), true);
+  });
 });

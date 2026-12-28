@@ -135,8 +135,11 @@ export async function superviseMachine(profile: string, key: string, binary: str
   try {
     // An updated CLI brings its own sandboxd; offline, the installed one still serves.
     const current = isDownloadedSandboxd(binary) ? await ensureSandboxdBinary().catch(() => binary) : binary;
+    if (!allowed()) return;
     // Login services start with a minimal environment; resolve the user shell environment once for sandboxd and its tools.
-    const env = machineProcessEnv((await loginShellEnv(process.env).catch(() => null)) ?? process.env);
+    const resolved = await loginShellEnv(process.env, { signal: controller.signal }).catch(() => null);
+    if (!allowed()) return;
+    const env = machineProcessEnv(resolved ?? process.env);
     let backoff = 1000;
     while (allowed() && !runningMachinePid()) {
       const started = Date.now();

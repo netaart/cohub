@@ -246,3 +246,17 @@ exec /bin/sh -c "$1"
   const cliDir = parts.find((dir) => dir.startsWith(join(f.home, ".cache", "cohub", "cli")));
   assert.ok(cliDir && existsSync(join(cliDir, "cohub")), "cohub wrapper should be on PATH");
 });
+
+test("service falls back to the service environment with CLI PATH when login shell probing fails", linux, async (t) => {
+  const f = fixture(t);
+  f.pair();
+  f.install();
+  writeFileSync(join(f.home, "capture-env"), "");
+  await f.launch("0", { SHELL: join(f.home, "missing-shell"), DISPLAY: ":99" });
+  const captured = JSON.parse(readFileSync(join(f.home, "captured-env.json"), "utf8")) as Record<string, string>;
+  assert.equal(captured.DISPLAY, ":99");
+  assert.equal(captured.COHUB_BASE_URL, "https://machine.invalid");
+  assert.equal(captured.ENV, "dev");
+  const cliDir = captured.PATH.split(":").find((dir) => dir.startsWith(join(f.home, ".cache", "cohub", "cli")));
+  assert.ok(cliDir && existsSync(join(cliDir, "cohub")));
+});
