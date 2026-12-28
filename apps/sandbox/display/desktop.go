@@ -114,6 +114,7 @@ func (d *desktop) publish() bool {
 		info.Windows = false
 	}
 	info.Changes = info.Capture
+	info.Quality = info.Stream
 	d.mu.Lock()
 	changed := !info.equal(d.info)
 	resized := d.info.Width != info.Width || d.info.Height != info.Height
@@ -193,6 +194,9 @@ func (d *desktop) handle(ctx context.Context, method string, raw json.RawMessage
 		}
 		if stream != nil && params.FPS > 0 {
 			stream.encoder.setFPS(max(1, min(MaxFPS, params.FPS)))
+		}
+		if stream != nil && params.MaxSize > 0 {
+			stream.encoder.setMaxSize(params.MaxSize)
 		}
 		return nil, nil
 	case "stream.keyframe":

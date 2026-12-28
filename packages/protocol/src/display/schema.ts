@@ -22,6 +22,9 @@ export const DISPLAY_KEY_ACTIONS = ["down", "up", "press"] as const;
 export const DISPLAY_BUTTONS = ["primary", "secondary", "middle"] as const;
 export const DISPLAY_KINDS = ["screen", "agent"] as const;
 export type DisplayKind = (typeof DISPLAY_KINDS)[number];
+/** What gives way when the link is slow: sharp keeps the resolution, smooth the frame rate. */
+export const DISPLAY_QUALITIES = ["auto", "sharp", "smooth"] as const;
+export type DisplayQuality = (typeof DISPLAY_QUALITIES)[number];
 
 const knownNames = <T extends string>(names: readonly T[], max: number) =>
   z
@@ -98,6 +101,7 @@ export const displayInfoSchema = z.object({
   recording: displayRecordingSchema.optional(),
   record: z.boolean().optional(),
   windows: z.boolean().optional(),
+  quality: z.boolean().optional(),
 });
 export type DisplayInfo = z.infer<typeof displayInfoSchema>;
 
@@ -315,6 +319,7 @@ export type DisplayViewerMessage =
   | { type: "keyframe" }
   | { type: "pause" }
   | { type: "resume" }
+  | { type: "quality"; quality: DisplayQuality }
   | { type: "cursor"; x?: number; y?: number };
 
 export const DISPLAY_WINDOWS_MAX = 200;

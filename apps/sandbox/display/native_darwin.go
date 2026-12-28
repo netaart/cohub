@@ -206,6 +206,7 @@ type screenEncoder struct {
 	captured uint64  // frames captured; buffers are pooled, so addresses repeat
 	encoded  uint64  // the capture last sent to the encoder
 	sentAt   time.Time
+	changed  time.Time // when the screen last did
 	pending  *time.Timer
 	forceKey bool
 }
@@ -411,22 +412,14 @@ func (e *screenEncoder) onFrame(sample uintptr, kind int) {
 	}
 	e.latest = image
 	e.captured++
+	e.changed = time.Now()
 	e.encodeLatestLocked()
 }
 
 func (e *screenEncoder) encodeLatestLocked() {
 	interval := time.Second / time.Duration(e.fps.Load())
 	if wait := interval - time.Since(e.sentAt); wait > 0 && !e.forceKey {
-		if e.pending == nil {
-			e.pending = time.AfterFunc(wait, func() {
-				e.encodeMu.Lock()
-				defer e.encodeMu.Unlock()
-				e.pending = nil
-				if e.captured != e.encoded {
-					e.encodeLatestLocked()
-				}
-			})
-		}
+		e.encodeLaterLocked(wait)
 		return
 	}
 	var props uintptr
@@ -440,6 +433,23 @@ func (e *screenEncoder) encodeLatestLocked() {
 		return
 	}
 	e.encoded, e.sentAt = e.captured, time.Now()
+	e.encodeLaterLocked(interval)
+}
+
+// encodeLaterLocked sends a frame that is due by then, or again one that has
+// yet to settle.
+func (e *screenEncoder) encodeLaterLocked(wait time.Duration) {
+	if e.pending != nil {
+		return
+	}
+	e.pending = time.AfterFunc(wait, func() {
+		e.encodeMu.Lock()
+		defer e.encodeMu.Unlock()
+		e.pending = nil
+		if e.captured != e.encoded || time.Since(e.changed) < settleSeconds*time.Second {
+			e.encodeLatestLocked()
+		}
+	})
 }
 
 func (e *screenEncoder) requestKeyframe() {

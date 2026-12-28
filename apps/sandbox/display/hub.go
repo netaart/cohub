@@ -28,7 +28,7 @@ const (
 	subscriberBuffer = 8
 	liveGrace        = 2 * time.Second
 
-	DefaultBitrate = 2_000_000
+	DefaultBitrate = 800_000
 	MinBitrate     = 150_000
 	MaxBitrate     = 16_000_000
 	DefaultFPS     = 30
@@ -673,7 +673,9 @@ type stream struct {
 	err     error
 
 	bitrate      int
-	fps          int
+	picture      picture
+	quality      Quality
+	loweredAt    time.Time // when the picture last got worse
 	updateSentAt time.Time
 	updateTimer  *time.Timer
 	keyAskedAt   time.Time
@@ -690,6 +692,8 @@ type Subscriber struct {
 	needKey   bool
 	bitrate   int
 	fps       int
+	quality   Quality
+	chosenAt  time.Time
 	closed    atomic.Bool
 	passive   bool
 	keyWanted time.Time
@@ -747,13 +751,15 @@ func (h *Hub) subscribe(ctx context.Context, display string, viewer Viewer, pass
 	current := h.streams[display]
 	if current == nil {
 		h.nextStream++
-		current = &stream{id: h.nextStream, display: display, conn: h.conn, subs: map[*Subscriber]struct{}{}, ready: make(chan struct{}), bitrate: DefaultBitrate, fps: DefaultFPS}
+		current = &stream{id: h.nextStream, display: display, conn: h.conn, subs: map[*Subscriber]struct{}{}, ready: make(chan struct{}), bitrate: DefaultBitrate, picture: picture{DefaultMaxSize, DefaultFPS}, updateSentAt: time.Now()}
 		if passive {
-			current.bitrate, current.fps = recordBitrate, recordFPS
+			current.bitrate, current.picture = recordBitrate, recordPicture
 		}
 		h.streams[display] = current
 		h.byID[current.id] = current
-		go h.start(current)
+		go h.start(current, StreamStart{
+			Stream: current.id, Display: display, Codec: "h264", Bitrate: current.bitrate, FPS: current.picture.fps, MaxSize: current.picture.edge,
+		})
 	}
 	if current.lingerTimer != nil {
 		current.lingerTimer.Stop()
@@ -782,12 +788,10 @@ func (h *Hub) subscribe(ctx context.Context, display string, viewer Viewer, pass
 	return sub, nil
 }
 
-func (h *Hub) start(current *stream) {
+func (h *Hub) start(current *stream, params StreamStart) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	err := current.conn.call(ctx, "stream.start", StreamStart{
-		Stream: current.id, Display: current.display, Codec: "h264", Bitrate: current.bitrate, FPS: current.fps, MaxSize: DefaultMaxSize,
-	}, nil, startTimeout)
+	err := current.conn.call(ctx, "stream.start", params, nil, startTimeout)
 	if err != nil {
 		h.logger.Warn("display stream failed to start", slog.String("display", current.display), slog.String("error", err.Error()))
 		current.err = err
@@ -855,6 +859,14 @@ func (s *Subscriber) SetFPS(fps int) {
 	})
 }
 
+// SetQuality chooses for everyone who watches, until someone chooses anew.
+func (s *Subscriber) SetQuality(quality Quality, chosenAt time.Time) {
+	s.set(func() bool {
+		s.quality, s.chosenAt = quality, chosenAt
+		return true
+	})
+}
+
 func (s *Subscriber) set(apply func() bool) {
 	h := s.hub
 	h.mu.Lock()
@@ -887,14 +899,22 @@ func (s *Subscriber) Resync() {
 	h.requestKeyframe(s.stream, true)
 }
 
-func (current *stream) targetsLocked() (bitrate, fps int) {
+type streamTargets struct {
+	bitrate int
+	picture picture
+	quality Quality
+}
+
+func (h *Hub) targetsLocked(current *stream) streamTargets {
 	watched := false
 	for sub := range current.subs {
 		watched = watched || !sub.passive
 	}
 	if !watched {
-		return recordBitrate, recordFPS
+		return streamTargets{bitrate: recordBitrate, picture: recordPicture}
 	}
+	var bitrate, fps int
+	quality, chosenAt := QualityAuto, time.Time{}
 	for sub := range current.subs {
 		if sub.passive {
 			continue
@@ -909,18 +929,38 @@ func (current *stream) targetsLocked() (bitrate, fps int) {
 		if fps == 0 || wanted < fps {
 			fps = wanted
 		}
+		if sub.chosenAt.After(chosenAt) {
+			quality, chosenAt = sub.quality, sub.chosenAt
+		}
 	}
 	if bitrate == 0 {
 		bitrate = current.bitrate
 	}
-	return max(MinBitrate, min(MaxBitrate, bitrate)), max(1, min(MaxFPS, fps))
+	targets := streamTargets{bitrate: max(MinBitrate, min(MaxBitrate, bitrate)), quality: quality}
+	fps = max(1, min(MaxFPS, fps))
+	switch info, _ := h.displayLocked(current.display); {
+	case !info.Quality:
+		targets.picture = picture{DefaultMaxSize, fps}
+	case quality != current.quality:
+		targets.picture = quality.fit(targets.bitrate, fps, info.Width, info.Height)
+	default:
+		targets.picture = quality.next(current.picture, targets.bitrate, fps, info.Width, info.Height)
+		if targets.picture.better(current.picture) && time.Since(current.loweredAt) < pictureHold {
+			targets.picture = current.picture
+		}
+	}
+	return targets
+}
+
+func (current *stream) holds(targets streamTargets) bool {
+	return targets == streamTargets{current.bitrate, current.picture, current.quality}
 }
 
 func (h *Hub) scheduleUpdateLocked(current *stream) {
 	if len(current.subs) == 0 || current.updateTimer != nil {
 		return
 	}
-	if bitrate, fps := current.targetsLocked(); bitrate == current.bitrate && fps == current.fps {
+	if current.holds(h.targetsLocked(current)) {
 		return
 	}
 	wait := updateInterval - time.Since(current.updateSentAt)
@@ -931,16 +971,27 @@ func (h *Hub) scheduleUpdateLocked(current *stream) {
 			h.mu.Unlock()
 			return
 		}
-		bitrate, fps := current.targetsLocked()
-		if bitrate == current.bitrate && fps == current.fps {
+		targets := h.targetsLocked(current)
+		if current.holds(targets) {
 			h.mu.Unlock()
 			return
 		}
-		update := StreamControl{Stream: current.id, Bitrate: bitrate}
-		if fps != current.fps {
-			update.FPS = fps
+		update := StreamControl{Stream: current.id, Bitrate: targets.bitrate}
+		if targets.picture.fps != current.picture.fps {
+			update.FPS = targets.picture.fps
 		}
-		current.bitrate, current.fps, current.updateSentAt = bitrate, fps, time.Now()
+		if targets.picture.edge != current.picture.edge {
+			update.MaxSize = targets.picture.edge
+		}
+		if current.picture.better(targets.picture) {
+			current.loweredAt = time.Now()
+			time.AfterFunc(pictureHold, func() {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				h.scheduleUpdateLocked(current)
+			})
+		}
+		current.bitrate, current.picture, current.quality, current.updateSentAt = targets.bitrate, targets.picture, targets.quality, time.Now()
 		h.mu.Unlock()
 		_ = current.conn.notify("stream.update", update)
 	})

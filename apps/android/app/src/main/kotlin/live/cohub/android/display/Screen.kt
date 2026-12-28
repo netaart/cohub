@@ -28,6 +28,13 @@ data class Capture(val mimeType: String, val base64: String, val width: Int, val
 
 data class ScreenSize(val width: Int, val height: Int, val densityDpi: Int)
 
+data class StreamTarget(val bitrate: Int = 2_000_000, val fps: Int = MAX_FPS, val maxSize: Int = MAX_EDGE) {
+    companion object {
+        const val MAX_FPS = 30
+        const val MAX_EDGE = 1920
+    }
+}
+
 interface StreamSink {
     fun sample(data: ByteArray, length: Int, ptsUs: Long, key: Boolean)
     fun ended(error: DisplayError?)
@@ -43,7 +50,7 @@ internal class Screen(
 ) {
     private val captures = Mutex()
     private val lock = Any()
-    private val sinks = mutableMapOf<StreamSink, Int>()
+    private val sinks = mutableMapOf<StreamSink, StreamTarget>()
     private var encoder: ScreenEncoder? = null
     private var stream: IBinder? = null
     private var watch: IBinder? = null
@@ -80,46 +87,65 @@ internal class Screen(
         }
     }
 
-    fun subscribe(sink: StreamSink, bitrate: Int) {
-        synchronized(lock) {
-            if (released) throw DisplayError(DisplayError.UNAVAILABLE, "the screen is gone")
-            sinks[sink] = bitrate
-            val current = try {
-                encoder ?: startEncoder()
-            } catch (error: Exception) {
-                Log.w(TAG, "Encoder could not start", error)
-                sinks.remove(sink)
-                throw DisplayError(DisplayError.FAILED, "the video encoder could not start: ${error.message}")
+    fun subscribe(sink: StreamSink, target: StreamTarget) {
+        try {
+            synchronized(lock) {
+                if (released) throw DisplayError(DisplayError.UNAVAILABLE, "the screen is gone")
+                sinks[sink] = target
+                try {
+                    followTargets()
+                } catch (error: Exception) {
+                    sinks.remove(sink)
+                    throw error
+                }
+                encoder?.requestKeyFrame()
             }
-            current.setBitrate(targetBitrate())
-            current.requestKeyFrame()
+        } catch (error: DisplayError) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "Encoder could not start", error)
+            failEncoder()
+            throw DisplayError(DisplayError.FAILED, "the video encoder could not start: ${error.message}")
         }
     }
 
-    fun unsubscribe(sink: StreamSink) {
-        synchronized(lock) {
-            if (sinks.remove(sink) == null) return
-            if (sinks.isEmpty()) stopEncoder() else encoder?.setBitrate(targetBitrate())
-        }
+    fun unsubscribe(sink: StreamSink) = retarget { sinks.remove(sink) != null }
+
+    fun update(sink: StreamSink, change: (StreamTarget) -> StreamTarget) = retarget {
+        val target = sinks[sink] ?: return@retarget false
+        sinks[sink] = change(target)
+        true
     }
 
-    fun setBitrate(sink: StreamSink, bps: Int) {
-        synchronized(lock) {
-            if (sink !in sinks) return
-            sinks[sink] = bps
-            encoder?.setBitrate(targetBitrate())
+    private fun retarget(change: () -> Boolean) {
+        val failed = synchronized(lock) {
+            if (!change()) return
+            if (sinks.isEmpty()) stopEncoder()
+            encoder != null && runCatching { followTargets() }.onFailure { Log.w(TAG, "Encoder could not start", it) }.isFailure
         }
+        if (failed) failEncoder()
     }
 
     fun requestKeyFrame() {
         synchronized(lock) { encoder?.requestKeyFrame() }
     }
 
-    private fun targetBitrate(): Int = sinks.values.minOrNull()?.coerceIn(MIN_BITRATE, MAX_BITRATE) ?: DEFAULT_BITRATE
+    /** Follows the viewer that needs the least. An encoder keeps its size and frame rate, so new ones start it anew. */
+    private fun followTargets() {
+        val bitrate = sinks.values.minOf { it.bitrate }.coerceIn(MIN_BITRATE, MAX_BITRATE)
+        val fps = sinks.values.minOf { it.fps }.coerceIn(1, StreamTarget.MAX_FPS)
+        val (width, height) = fit(size.width, size.height, sinks.values.minOf { it.maxSize }.coerceIn(1, StreamTarget.MAX_EDGE), align = 16)
+        val current = encoder
+        if (current != null && current.width == width && current.height == height && current.fps == fps) {
+            current.setBitrate(bitrate)
+            return
+        }
+        stopEncoder()
+        startEncoder(width, height, bitrate, fps)
+    }
 
-    private fun startEncoder(): ScreenEncoder {
-        val (width, height) = fit(size.width, size.height, MAX_STREAM_EDGE, align = 16)
-        val created = ScreenEncoder(width, height, targetBitrate(), FPS, ::fanOut) { error ->
+    private fun startEncoder(width: Int, height: Int, bitrate: Int, fps: Int) {
+        val created = ScreenEncoder(width, height, bitrate, fps, ::fanOut) { error ->
             Log.w(TAG, "Encoder failed", error)
             failEncoder()
         }
@@ -131,7 +157,6 @@ internal class Screen(
         }
         encoder = created
         stream = token
-        return created
     }
 
     private fun stopEncoder() {
@@ -197,18 +222,15 @@ internal class Screen(
     }
 
     fun resize(next: ScreenSize) {
-        val restart = synchronized(lock) {
-            if (released || next == size) return
+        retarget {
+            if (released || next == size) return@retarget false
             size = next
             watch?.let {
                 unmirror(it)
                 watch = runCatching { changes.size(next).let { (width, height) -> mirror(changes.surface, width, height, background = true) } }.getOrNull()
             }
-            if (encoder == null) return@synchronized false
-            stopEncoder()
-            runCatching { startEncoder() }.isFailure
+            true
         }
-        if (restart) failEncoder()
     }
 
     fun release() {
@@ -228,11 +250,8 @@ internal class Screen(
     }
 
     companion object {
-        const val FPS = 30
-        const val DEFAULT_BITRATE = 2_000_000
         const val MIN_BITRATE = 150_000
         const val MAX_BITRATE = 8_000_000
-        const val MAX_STREAM_EDGE = 1920
         private const val CAPTURE_TIMEOUT_MS = 2_000L
 
         fun fit(width: Int, height: Int, limit: Int, align: Int = 2): Pair<Int, Int> {

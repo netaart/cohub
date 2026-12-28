@@ -2,6 +2,7 @@ import {
   DISPLAY_PING_INTERVAL_MS,
   type DisplayControlMessage,
   type DisplayInputEvent,
+  type DisplayQuality,
   type RtcIceServer,
 } from "@cohub/protocol";
 import { DISPLAY_LIVE_PROTOCOL, DISPLAY_LIVE_TOKEN } from "@cohub/protocol/relay";
@@ -163,6 +164,7 @@ export class RelayedDisplayConnection extends DisplayLinkState implements Displa
       }, { signal: this.abort.signal });
       if (this.currentState === "closed") return video.close();
       this.video = video;
+      video.setQuality(this.quality);
       video.on("state", (state) => {
         if (state === "connected") {
           this.videoSince = performance.now();
@@ -266,6 +268,11 @@ export class RelayedDisplayConnection extends DisplayLinkState implements Displa
 
   requestKeyframe() {
     this.video?.requestKeyframe();
+  }
+
+  setQuality(quality: DisplayQuality) {
+    this.quality = quality;
+    this.video?.setQuality(quality);
   }
 
   /** The longest edge the picture is shown at, in device pixels: stills are no larger. */

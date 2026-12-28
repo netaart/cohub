@@ -1,7 +1,9 @@
 <script lang="ts">
-import type {
-	DisplayInputEvent,
-	DisplayModifierKey,
+import {
+	DISPLAY_QUALITIES,
+	type DisplayInputEvent,
+	type DisplayModifierKey,
+	type DisplayQuality,
 } from "@cohub/protocol/display";
 import type { SpacePresenceUser } from "@neta-art/cohub";
 import {
@@ -15,11 +17,13 @@ import {
 	MousePointer2,
 	RefreshCw,
 	Shrink,
+	SlidersHorizontal,
 	Square,
 } from "lucide-svelte";
 import { onDestroy, type Snippet, untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import { identityColor } from "#lib/avatar-identity.ts";
+import { contextMenu } from "#lib/context-menu/context-menu.svelte.ts";
 import { holdHostKeys } from "#lib/host-tabs.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { claimKeyboard } from "#lib/keyboard.ts";
@@ -44,6 +48,7 @@ import {
 	toDisplayPoint,
 	wheelFraction,
 } from "./display-input.ts";
+import { readDisplayQuality, writeDisplayQuality } from "./display-quality.ts";
 import {
 	createDisplayTouch,
 	type DisplayTouchIntent,
@@ -137,6 +142,7 @@ let keyboard = $state<DisplayKeyboard | null>(null);
 let keyboardOpen = $state(false);
 let touchMode = $state<DisplayTouchMode>(readDisplayTouchMode());
 const pointerMode = $derived<DisplayTouchMode>(desktop ? touchMode : "touch");
+let quality = $state<DisplayQuality>(readDisplayQuality());
 let pageVisible = $state(
 	typeof document === "undefined" || document.visibilityState === "visible",
 );
@@ -268,6 +274,10 @@ $effect(() =>
 		view.frameShown();
 	}),
 );
+
+$effect(() => {
+	view.connection?.setQuality(quality);
+});
 
 $effect(() => {
 	view.connection?.setSize?.(
@@ -847,6 +857,31 @@ function setTouchMode(mode: DisplayTouchMode) {
 	writeDisplayTouchMode(mode);
 }
 
+const qualityLabels: Record<DisplayQuality, () => string> = {
+	auto: () => m.display_quality_auto({}, { locale }),
+	sharp: () => m.display_quality_sharp({}, { locale }),
+	smooth: () => m.display_quality_smooth({}, { locale }),
+};
+
+function chooseQuality(target: HTMLElement) {
+	contextMenu.toggle({
+		target,
+		sheet: false,
+		source: () => ({
+			title: m.display_quality({}, { locale }),
+			items: DISPLAY_QUALITIES.map((option) => ({
+				id: option,
+				label: qualityLabels[option](),
+				checked: quality === option,
+				run: () => {
+					quality = option;
+					writeDisplayQuality(option);
+				},
+			})),
+		}),
+	});
+}
+
 async function toggleFullscreen() {
 	if (fullscreen) {
 		await document.exitFullscreen().catch(() => undefined);
@@ -1013,6 +1048,14 @@ const controls = $derived.by((): PreviewHeaderAction[] => {
 			...system("recents"),
 		},
 		...actions,
+		{
+			id: "quality",
+			label: m.display_quality({}, { locale }),
+			icon: SlidersHorizontal,
+			hidden: phase.kind !== "live" || !display?.quality,
+			run: (event, anchor) =>
+				chooseQuality(anchor ?? (event.currentTarget as HTMLElement)),
+		},
 		{
 			id: "fullscreen",
 			label: fullscreen
