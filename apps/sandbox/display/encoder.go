@@ -99,11 +99,11 @@ func (f *ffmpeg) encodeArgs(source []string, filter string, fps, bitrate, maxSiz
 	if f.codec == "h264_videotoolbox" {
 		args = append(args, "-realtime", "1", "-allow_sw", "1", "-profile:v", "baseline", "-b:v", rate)
 	} else {
-		preset := "veryfast"
+		preset := "superfast"
 		if fps > DefaultFPS {
 			preset = "ultrafast"
 		}
-		args = append(args, "-preset", preset, "-tune", "zerolatency", "-profile:v", "baseline", "-crf", "23", "-qmin", "18")
+		args = append(args, "-preset", preset, "-tune", "zerolatency", "-threads", "1", "-profile:v", "baseline", "-crf", "23", "-qmin", "18")
 	}
 	return append(args,
 		"-g", strconv.Itoa(fps*keyframeSeconds*5), "-bf", "0",

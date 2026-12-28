@@ -130,12 +130,17 @@ func newAPI(logger *slog.Logger) (*webrtc.API, <-chan cc.BandwidthEstimator, err
 
 	registry := &interceptor.Registry{}
 	congestion, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-		return gcc.NewSendSideBWE(
+		pacer := newBucketPacer(initialEstimate)
+		bwe, err := gcc.NewSendSideBWE(
 			gcc.SendSideBWEInitialBitrate(initialEstimate),
 			gcc.SendSideBWEMinBitrate(display.MinBitrate),
 			gcc.SendSideBWEMaxBitrate(display.MaxBitrate),
-			gcc.SendSideBWEPacer(gcc.NewLeakyBucketPacer(initialEstimate*3/2)),
+			gcc.SendSideBWEPacer(pacer),
 		)
+		if err != nil {
+			return nil, err
+		}
+		return &pacedEstimator{BandwidthEstimator: bwe, pacer: pacer}, nil
 	})
 	if err != nil {
 		return nil, nil, err
