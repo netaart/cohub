@@ -22,6 +22,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: web-deploy-${{ (startsWith(github.ref, 'refs/tags/') || inputs.environment == 'prod') && 'prod' || 'dev' }}
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -106,6 +111,25 @@ jobs:
       - name: Build
         run: pnpm build
         working-directory: apps/web
+
+      # Archive only this build, before adding files from previous deployments.
+      - name: Archive immutable assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-immutable-${{ steps.env.outputs.env }}
+          path: |
+            apps/web/.svelte-kit/cloudflare/assets/_app/immutable
+            !apps/web/.svelte-kit/cloudflare/assets/_app/immutable/**/*.map
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: ${{ steps.env.outputs.env == 'prod' && 14 || 1 }}
+          overwrite: true
+
+      - name: Retain previous immutable assets
+        working-directory: apps/web
+        run: bash scripts/retain-immutable-assets.sh ${{ steps.env.outputs.env }}
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Deploy to Cloudflare
         run: pnpm run deploy --config ${{ steps.env.outputs.config }}

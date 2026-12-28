@@ -84,7 +84,16 @@ pnpm -C apps/web build && pnpm -C apps/web deploy:prod
 | 触发方式 | 部署环境 |
 |---------|---------|
 | push 到 `main` 分支 | dev（自动） |
+| 推送 `vX.Y.Z` 标签 | prod（自动） |
 | 手动触发 | 可选 dev 或 prod |
+
+### 跨版本静态资源
+
+旧标签页和离线 App Shell 可能在发版后首次加载预览模块。[Cloudflare 只查当前 Worker 版本的资源清单](https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/)，因此 CI 先归档本次构建的 `assets/_app/immutable/`，再把同环境近期成功部署的该目录合并到 Wrangler 的发布目录。只补缺失文件，不覆盖新构建；`sw.js`、`app-shell`、`version.json` 和预缓存清单不参与合并。
+
+- prod 最多保留过去 14 天的 14 个构建，dev 最多保留过去 1 天的 3 个构建。归档不包含合并进来的历史文件，过期后不会继续传递。
+- 首次启用时没有历史归档，保护从下一次 CI 部署开始。直接运行 `wrangler deploy` 或回滚到旧 Worker 版本会绕过合并；回退代码时优先通过 CI 重新部署。
+- 验证：发版前记录一个未缓存的 `/_app/immutable/chunks/*.js` 地址，发版后确认旧地址仍返回 `200` 和 JavaScript，`/_app/version.json` 已更新。保留旧标签页，首次打开 HTML 预览应无需刷新。
 
 ## Deploy inputs
 
