@@ -57,6 +57,7 @@ export type SpaceHookDefinition = {
   secret?: string;
   action: SpaceHookAction;
   run?: string;
+  onChange?: string;
   prompt?: SpaceHookPromptDefinition;
   uses?: SpaceHookUsesDefinition;
   /** JSON input passed on stdin to the `uses` App Action. */

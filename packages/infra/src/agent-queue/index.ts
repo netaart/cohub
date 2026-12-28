@@ -17,6 +17,7 @@ export const AGENT_PROMPT_HOOK_JOB_NAME = "prompt_hook" as const;
 export type AgentPromptHookJobData = {
   spaceId: string;
   sessionId: string;
+  draft?: boolean;
   ownerUserId: string;
   taskRunId: string;
   hookPath: string;

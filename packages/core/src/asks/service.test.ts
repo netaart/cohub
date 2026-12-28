@@ -55,6 +55,9 @@ const asks = createAskService({
       return { turnId: await newTurn(input.sessionId, "queued", { askId: input.askId, clientMessageId: input.clientMessageId, source: input.source }) } as never;
     },
   }),
+  changeHook: async ({ answers, base }) => ({ ...base, state: `Picks: ${Object.keys(answers).length}`, questions: {
+    go: { ...question.go, criteria: { stop: "Stop", less: "Generate fewer" } },
+  } }),
   enqueueContinue: async () => undefined,
   wakeSession: async ({ sessionId }) => woken.push(sessionId),
   claimToolCall: async () => callRunning,
@@ -66,6 +69,27 @@ const question = { go: { type: "choice" as const, instructions: "Generate all 10
 const go = { go: { type: "choice" as const, choice: "go" } };
 const agentAsk = (sessionId: string, turnId: string) =>
   asks.create({ spaceId, sessionId, userId: owner, turnId, toolCallId: "call-3", requestSource: null, initiator: "agent", title: "Cost", questions: question });
+
+test("drafts are private, do not settle a gate and are revalidated on submit", async () => {
+  const sessionId = await newSession();
+  const ask = await asks.create({
+    spaceId, sessionId, userId: owner, turnId: null, toolCallId: null, requestSource: null, initiator: "automation",
+    questions: question, defaults: go,
+    gate: { path: "cost", scope: "space", data: { original: 10 }, digest: "abc", quoteUsd: 1, change: { revision: "rev", input: "private" } },
+  });
+  assert.equal(ask.canChange, true);
+  assert.deepEqual(ask.defaults, go);
+  assert.equal((await asks.get(sessionId, ask.id, "other")).canChange, undefined);
+  await assert.rejects(asks.change(sessionId, ask.id, "other", go), { code: "ask_not_answerer" });
+  assert.equal((await asks.change(sessionId, ask.id, owner, {})).state, "Picks: 0");
+  assert.deepEqual(await asks.get(sessionId, ask.id, owner), ask);
+  await assert.rejects(asks.answer(sessionId, ask.id, owner, go), { code: "invalid_answer" });
+  const final = await asks.answer(sessionId, ask.id, owner, { go: { type: "choice", choice: "less" } });
+  assert.equal(final.state, "Picks: 1");
+  assert.equal(final.canChange, undefined);
+  assert.deepEqual((await findGenerationPermits(db, { sessionId, digest: "abc" })).get("cost")?.ask.data, { original: 10 });
+  await assert.rejects(asks.change(sessionId, ask.id, owner, {}), { code: "ask_answered" });
+});
 
 test("a question from a tool call is answered once and wakes its suspended Turn", async () => {
   const sessionId = await newSession();
@@ -152,12 +176,15 @@ test("a refusal spends the older answers too, so a retry asks again", async () =
     `INSERT INTO v2.session_asks (space_id, session_id, initiator, requested_by, answerer_id, questions, status, answers, answered_by, answered_at, consumed_at, subject_digest, trigger, continuation)
      VALUES ($1, $2, 'automation', $3, $3, $4, 'answered', $5, $3, now() - make_interval(mins => $6), $7, 'digest', '{"event":"generation.submit","path":"cost.ts","scope":"space"}', 'none') RETURNING id`,
     [spaceId, sessionId, owner, JSON.stringify(question), JSON.stringify(go), minutesAgo, consumed ? new Date() : null]);
+  const earlier = (await answer(false, 15)).rows[0]?.id as string;
+  await client.query("UPDATE v2.session_asks SET subject_digest = 'before' WHERE id = $1", [earlier]);
   await answer(false, 10);
   const refused = (await answer(false, 5)).rows[0]?.id as string;
-  await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-2" });
+  await spendRefusedPermits(db, { sessionId, askIds: [earlier, refused], by: "task-2" });
+  assert.equal((await findGenerationPermits(db, { sessionId, digest: "before" })).size, 0);
   assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).size, 0);
   const later = (await answer(false, 1)).rows[0]?.id;
-  await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-3" });
+  await spendRefusedPermits(db, { sessionId, askIds: [refused], by: "task-3" });
   assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).get("cost.ts")?.ask.id, later, "an answer given after the refusal stands");
 });
 

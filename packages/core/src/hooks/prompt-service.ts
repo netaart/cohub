@@ -62,6 +62,7 @@ export type PromptHooksServiceDependencies = {
   runSpaceHook(input: {
     spaceId: string;
     sessionId: string;
+    draft?: boolean;
     ownerUserId: string;
     taskRunId: string;
     definition: SpaceHookDefinition;

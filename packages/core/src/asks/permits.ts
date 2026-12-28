@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lte, sql, TransactionRollbackError } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, lte, sql, TransactionRollbackError } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionAsks } from "@cohub/db";
@@ -42,12 +42,16 @@ export async function releaseGenerationPermits(db: Pick<Database, "update">, inp
     .where(and(inArray(sessionAsks.id, input.askIds), eq(sessionAsks.consumedBy, input.by)));
 }
 
-export async function spendRefusedPermits(db: Pick<Database, "select" | "update">, input: { sessionId: string; digest: string; path: string; askId: string; by: string }) {
+export async function spendRefusedPermits(db: Pick<Database, "select" | "update">, input: { sessionId: string; askIds: string[]; by: string }) {
+  if (!input.askIds.length) return;
   const refused = alias(sessionAsks, "refused");
   await db.update(sessionAsks).set({ consumedAt: new Date(), consumedBy: input.by, updatedAt: new Date() })
     .where(and(
-      eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, input.digest), eq(sessionAsks.status, "answered"), isNull(sessionAsks.consumedAt),
-      sql`${sessionAsks.trigger}->>'path' = ${input.path}`,
-      lte(sessionAsks.answeredAt, db.select({ answeredAt: refused.answeredAt }).from(refused).where(eq(refused.id, input.askId))),
+      eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.status, "answered"), isNull(sessionAsks.consumedAt),
+      exists(db.select({ id: refused.id }).from(refused).where(and(
+        inArray(refused.id, input.askIds), eq(refused.sessionId, sessionAsks.sessionId),
+        eq(refused.subjectDigest, sessionAsks.subjectDigest), lte(sessionAsks.answeredAt, refused.answeredAt),
+        sql`${refused.trigger}->>'path' = ${sessionAsks.trigger}->>'path'`,
+      ))),
     ));
 }

@@ -105,15 +105,22 @@ export async function createGenerationSessionExecution(input: {
     if (error instanceof GenerationValidationError) throw new GenerationSessionExecutionError(400, "invalid_generation_input", error.message);
     throw error;
   }
-  const usageType = resolveGenerationUsageType(declaration.category);
-  const provider = declaration.adapter?.type ?? null;
-  const taskRunIds = Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
-  const [firstTaskId] = taskRunIds as [string, ...string[]];
-  const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
-  const { permit, commitState } = await gateGeneration({
-    userId: input.userId, spaceId: input.spaceId, sessionId, model: input.model, provider, usageType,
-    parameters: parameters ?? {}, content: input.content, count: taskRunIds.length, estimate, requestSource: input.requestSource ?? null, caller: null, openSession,
+  const base = {
+    model: input.model, content: input.content, meta: input.meta, count: input.count ?? 1,
+    usageType: resolveGenerationUsageType(declaration.category), provider: declaration.adapter?.type ?? null,
+    estimate: createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta }),
+  };
+  const { permit, commitState, effective } = await gateGeneration({
+    ...base, userId: input.userId, spaceId: input.spaceId, sessionId, parameters: parameters ?? {},
+    requestSource: input.requestSource ?? null, caller: null, openSession,
   });
+  if (effective) {
+    input = { ...input, model: effective.model, content: effective.content, meta: effective.meta };
+    parameters = effective.parameters;
+  }
+  const { usageType, provider, estimate, count } = effective ?? base;
+  const taskRunIds = Array.from({ length: count }, () => crypto.randomUUID());
+  const [firstTaskId] = taskRunIds as [string, ...string[]];
   let admissions: GenerationAdmission[];
   try {
     admissions = await admitGenerations({ taskRunIds, userId: input.userId, spaceId: input.spaceId, sessionId: requestedSessionId, appId: input.appId ?? null, model: input.model, provider, usageType, parameters, estimate });

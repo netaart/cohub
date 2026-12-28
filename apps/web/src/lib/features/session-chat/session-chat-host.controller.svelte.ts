@@ -200,6 +200,7 @@ import { turnRecordToIndexItem } from "#lib/turn-nav-preview.ts";
 import type { LocalUploadEntry } from "#lib/upload-entries.ts";
 import { describeUploadError } from "#lib/upload-errors.ts";
 import type { WorkspaceFileLinkTarget } from "#lib/workspace-file-links.ts";
+import { askDraft } from "./ask-drafts.svelte.ts";
 import {
 	shouldClearActiveSessionForNewDraft,
 	shouldClearResolvedNewSessionOnRoute,
@@ -3426,9 +3427,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	async function dispatchGeneration(
 		request: GenerationDispatch,
 		target: GenerationTarget,
+		clientMessageId = crypto.randomUUID(),
 	) {
 		const { sessionId } = target;
-		const clientMessageId = crypto.randomUUID();
 		const optimistic = sessionId
 			? insertOptimisticGenerationTurn(sessionId, request, clientMessageId)
 			: null;
@@ -3507,6 +3508,20 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			if (ask) {
 				if (generationDraft?.sessionId === ask.sessionId)
 					generationDraft = null;
+				if (ask.canAnswer && ask.continuation.kind === "none") {
+					askDraft(ask).afterAnswer = () => {
+						if (disposed || spaceId !== target.spaceId) return;
+						void dispatchGeneration(
+							request,
+							{
+								...target,
+								sessionId: ask.sessionId,
+								fromNewSessionRoute: false,
+							},
+							clientMessageId,
+						);
+					};
+				}
 				announceAsk(ask);
 				if (
 					(ask.sessionId !== sessionId || target.fromNewSessionRoute) &&

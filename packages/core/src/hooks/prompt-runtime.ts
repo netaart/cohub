@@ -8,6 +8,7 @@ import { createPlatformHooksLoader, runPlatformHookProcess } from "./platform.js
 import { createPromptHooksService, type PromptHooksServiceDependencies, type PromptHookTaskRecord } from "./prompt-service.js";
 import { loadHookMemory } from "./memory.js";
 import { loadHookPreferences, type HookConfigFiles } from "./preferences.js";
+import { createHookChangeRunner } from "./change.js";
 import { createGenerationHooksService } from "./generation.js";
 import type { SpaceHookRunResult, SpaceHookTaskResult } from "./types.js";
 
@@ -91,6 +92,8 @@ function serviceHookDependencies(input: ServiceHooksInput): PromptHooksServiceDe
     logger: input.logger,
   };
 }
+
+export const createServiceHookChange = (input: ServiceHooksInput) => createHookChangeRunner(serviceHookDependencies(input));
 
 export const createServicePromptHooks = (input: ServiceHooksInput) => createPromptHooksService(serviceHookDependencies(input));
 

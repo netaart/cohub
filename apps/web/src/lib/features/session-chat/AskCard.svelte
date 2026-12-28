@@ -26,9 +26,19 @@ const draft = $derived(askDraft(ask));
 let busy = $state<"answer" | "cancel" | "retry" | null>(null);
 let error = $state("");
 
-const entries = $derived(Object.entries(ask.questions));
+const view = $derived((ask.canChange && draft.update) || ask);
+const entries = $derived(Object.entries(view.questions));
+let changing = $state(false);
+let failed = $state(false);
+let revision = $state(0);
 const single = $derived(entries.length === 1);
-const titled = $derived(Boolean(ask.title) || !single);
+const titled = $derived(
+	Boolean(ask.title) ||
+		!single ||
+		entries[0]?.[1].instructions !==
+			Object.values(ask.questions)[0]?.instructions,
+);
+const context = $derived(failed ? undefined : view.state);
 const stalled = $derived(isAskStalled(ask));
 const heldText = $derived(
 	(ask.held?.content ?? [])
@@ -46,7 +56,12 @@ const multiple = (question: AskQuestion) =>
 const instant = $derived.by(() => {
 	const [key, question] = entries[0] ?? [];
 	return (
-		single && !!question && !multiple(question) && !draft.writing[key ?? ""]
+		!ask.canChange &&
+		!ask.defaults &&
+		single &&
+		!!question &&
+		!multiple(question) &&
+		!draft.writing[key ?? ""]
 	);
 });
 const answered = $derived(
@@ -108,6 +123,57 @@ function answerFor(key: string, question: AskQuestion): AskAnswer | null {
 	return { type: "score", score: pick as number, ...note };
 }
 
+function answers() {
+	const result: Record<string, AskAnswer> = {};
+	for (const [key, question] of entries) {
+		const answer = answerFor(key, question);
+		if (answer) result[key] = answer;
+	}
+	return result;
+}
+
+const draftKey = $derived(ask.canChange ? JSON.stringify(answers()) : "");
+let initialDraft = true;
+const seenDrafts = new Set<string>();
+$effect(() => {
+	if (!ask.canChange || !ask.canAnswer) return;
+	const key = draftKey;
+	const attempt = revision;
+	if (initialDraft && key === "{}" && !attempt) return;
+	initialDraft = false;
+	const controller = new AbortController();
+	const { signal } = controller;
+	changing = true;
+	failed = false;
+	const timer = setTimeout(async () => {
+		if (seenDrafts.has(key) || seenDrafts.size >= 10) {
+			changing = false;
+			failed = true;
+			return;
+		}
+		const sent: Record<string, AskAnswer> = JSON.parse(key);
+		try {
+			const session = sdk.space(ask.spaceId).session(ask.sessionId);
+			const result = await session.changeAsk(ask.id, sent, { signal });
+			if (signal.aborted || draftKey !== key) return;
+			draft.apply(result, sent);
+			if (draftKey === key) seenDrafts.clear();
+			else seenDrafts.add(key);
+		} catch (cause) {
+			if (signal.aborted) return;
+			if (settledElsewhere(cause)) settle();
+			else failed = true;
+		} finally {
+			if (!signal.aborted) changing = false;
+		}
+	}, 400);
+	return () => {
+		clearTimeout(timer);
+		controller.abort();
+		changing = false;
+	};
+});
+
 const settledElsewhere = (cause: unknown) =>
 	cause instanceof HttpError && (cause.status === 409 || cause.status === 410);
 
@@ -117,7 +183,7 @@ function settle() {
 }
 
 async function run(kind: "answer" | "cancel" | "retry") {
-	if (busy) return;
+	if (busy || (kind === "answer" && (changing || failed))) return;
 	busy = kind;
 	error = "";
 	const session = sdk.space(ask.spaceId).session(ask.sessionId);
@@ -128,12 +194,9 @@ async function run(kind: "answer" | "cancel" | "retry") {
 		} else if (kind === "retry") {
 			await session.answerAsk(ask.id, ask.answers ?? {});
 		} else {
-			const answers: Record<string, AskAnswer> = {};
-			for (const [key, question] of entries) {
-				const answer = answerFor(key, question);
-				if (answer) answers[key] = answer;
-			}
-			await session.answerAsk(ask.id, answers);
+			const resume = draft.afterAnswer;
+			const settled = await session.answerAsk(ask.id, answers());
+			if (settled.status === "answered") resume?.();
 		}
 		settle();
 	} catch (cause) {
@@ -145,6 +208,7 @@ async function run(kind: "answer" | "cancel" | "retry") {
 }
 
 function pick(key: string, question: AskQuestion, value: Pick) {
+	seenDrafts.clear();
 	if (multiple(question)) {
 		const current = draft.picks[key];
 		const choices = Array.isArray(current) ? current : [];
@@ -152,9 +216,10 @@ function pick(key: string, question: AskQuestion, value: Pick) {
 			? choices.filter((choice) => choice !== value)
 			: [...choices, value as string];
 		if (next.length) draft.picks[key] = next;
-		else delete draft.picks[key];
+		else draft.clearPick(key);
 		return;
 	}
+	if (!instant && picked(key, value)) return draft.clearPick(key);
 	draft.picks[key] = value;
 	if (instant) void run("answer");
 }
@@ -219,11 +284,21 @@ const dismissLabel = $derived(
 		{#if heldText}
 			<p class="text-[12px] text-text-tertiary">{m.ask_held({}, { locale })}</p>
 		{/if}
-		{#if typeof ask.state === "string"}
-			<p class="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[13px] text-text-secondary">{ask.state}</p>
-		{:else if Array.isArray(ask.state)}
-			<div class="flex max-h-48 flex-wrap gap-2 overflow-auto">
-				{#each ask.state as item, index (index)}
+		{#if ask.canChange}
+			<div class="flex items-center gap-2 text-[12px] text-text-secondary" role="status">
+				{#if failed}
+					{m.ask_change_failed({}, { locale })}
+					<button type="button" class="secondary-key min-h-8 px-2" onclick={() => { seenDrafts.clear(); revision++; }}>{m.ask_retry({}, { locale })}</button>
+				{:else}
+					{m.ask_change_notice({}, { locale })}{@render spinner(changing)}
+				{/if}
+			</div>
+		{/if}
+		{#if typeof context === "string"}
+			<p aria-live="polite" aria-busy={changing} class:opacity-50={changing} class="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[13px] text-text-secondary">{context}</p>
+		{:else if Array.isArray(context)}
+			<div class:opacity-50={changing} class="flex max-h-48 flex-wrap gap-2 overflow-auto">
+				{#each context as item, index (index)}
 					{@const url = imageUrl(item)}
 					{#if url}
 						<a href={url} target="_blank" rel="noreferrer"><img src={url} alt="" class="h-20 rounded-md object-cover" loading="lazy" /></a>
@@ -232,9 +307,9 @@ const dismissLabel = $derived(
 					{/if}
 				{/each}
 			</div>
-		{:else if ask.state}
-			<dl class="grid max-h-40 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 overflow-auto text-[12px]">
-				{#each Object.entries(ask.state) as [key, value] (key)}
+		{:else if context}
+			<dl class:opacity-50={changing} class="grid max-h-40 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 overflow-auto text-[12px]">
+				{#each Object.entries(context) as [key, value] (key)}
 					<dt class="text-text-tertiary">{key}</dt>
 					<dd class="min-w-0 break-words text-text-secondary">{display(value)}</dd>
 				{/each}
@@ -274,6 +349,7 @@ const dismissLabel = $derived(
 							disabled={busy !== null}
 							autofocus
 							placeholder={key in draft.picks ? m.ask_note_placeholder({}, { locale }) : m.ask_other_placeholder({}, { locale })}
+							oninput={() => seenDrafts.clear()}
 							bind:value={draft.texts[key]}
 						></textarea>
 					{/if}
@@ -286,7 +362,7 @@ const dismissLabel = $derived(
 			<p class="text-[12px] text-text-tertiary" role="status">{m.ask_waiting({}, { locale })}</p>
 		{:else if !instant}
 			<div class="flex flex-wrap items-center gap-2">
-				<button type="button" class="primary-key min-h-9 px-3" disabled={!complete || busy !== null} aria-busy={busy === "answer"} onclick={() => void run("answer")}>{@render spinner(busy === "answer")}{m.ask_submit({}, { locale })}</button>
+				<button type="button" class="primary-key min-h-9 px-3" disabled={!complete || changing || failed || busy !== null} aria-busy={busy === "answer"} onclick={() => void run("answer")}>{@render spinner(busy === "answer")}{m.ask_submit({}, { locale })}</button>
 				<button type="button" class="secondary-key ms-auto min-h-9 px-3 text-text-secondary" disabled={busy !== null} aria-busy={busy === "cancel"} onclick={() => void run("cancel")}>{dismissLabel}</button>
 			</div>
 		{/if}

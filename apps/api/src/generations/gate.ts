@@ -1,15 +1,20 @@
+import { resolveGenerationUsageType } from "@cohub/billing";
 import { createHash } from "node:crypto";
 import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits, spendRefusedPermits } from "@cohub/core/asks";
 import type { PromptEnv } from "@cohub/core/sessions";
 import type { Ask } from "@cohub/protocol";
-import type { GenerationContentBlock } from "@cohub/protocol/generation";
+import { assertGenerationRequestAllowedByPolicy, type GenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
 import type { RequestSource } from "@cohub/protocol/provenance";
 import { createLogger } from "@cohub/infra/logging";
 import { askService } from "../asks.js";
 import { db } from "../db/index.js";
 import { generationReserveUsd, quoteGeneration } from "../generation-billing.js";
 import { generationHooks } from "../prompt-hooks.js";
-import type { GenerationEstimate } from "./estimate.js";
+import { createGenerationEstimate, type GenerationEstimate } from "./estimate.js";
+import { loadGenerationDeclaration } from "./declarations.js";
+import { resolveGenerationRequestParameters } from "./schema.js";
+import { resolveOutputReferences } from "./output-references.js";
+import { applyGenerationChanges, hookContent } from "./changes.js";
 import { readTurnSpend } from "./turn-spend.js";
 
 export class GenerationGateError extends Error {
@@ -24,6 +29,7 @@ export type GenerationGateInput = {
   spaceId: string;
   sessionId: string | null;
   model: string;
+  meta?: Record<string, unknown>;
   provider: string | null;
   usageType: string;
   parameters: Record<string, unknown>;
@@ -31,7 +37,7 @@ export type GenerationGateInput = {
   count: number;
   estimate: GenerationEstimate;
   requestSource: RequestSource | null;
-  caller: { turnId: string; toolCallId: string | null; reachable: boolean; env: PromptEnv } | null;
+  caller: { turnId: string; toolCallId: string | null; reachable: boolean; env: PromptEnv; policy?: GenerationPolicy | null } | null;
   openSession?: () => Promise<void>;
 };
 
@@ -39,13 +45,21 @@ const logger = createLogger({ serviceName: "cohub-api" });
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-const hookContent = (content: GenerationContentBlock[]) => content.map((block) => block.type !== "text" && block.source.type === "base64"
-  ? { ...block, source: { type: "base64", mediaType: block.source.mediaType, sha256: sha256(block.source.data) } }
-  : block);
+async function revise(input: GenerationGateInput, patch: unknown) {
+  const next = applyGenerationChanges(input, patch);
+  const declaration = await loadGenerationDeclaration(input.userId, next.model);
+  if (!declaration) throw new Error("Model unavailable");
+  if (next.content !== input.content) next.content = await resolveOutputReferences(input.userId, next.content);
+  const parameters = resolveGenerationRequestParameters(declaration, next) ?? {};
+  assertGenerationRequestAllowedByPolicy({ policy: input.caller?.policy ?? null, model: next.model, parameters });
+  const estimate = createGenerationEstimate({ declaration, content: next.content, parameters, meta: next.meta });
+  return { ...next, parameters, estimate, declaration, provider: declaration.adapter?.type ?? null, usageType: resolveGenerationUsageType(declaration.category) };
+}
 
 export type GenerationPermit = { askIds: string[]; by: string } | null;
 
 export type GenerationPass = {
+  effective?: Awaited<ReturnType<typeof revise>>;
   permit: GenerationPermit;
   commitState?: () => Promise<void>;
   /** The quote for all runs; null when no hook looked at the request or it has no price. */
@@ -63,17 +77,34 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
   if (!input.sessionId) return { permit: null, quoteUsd: null };
   const sessionId = input.sessionId;
   let digest = "";
+  let original = "";
+  const pass: GenerationPass = { permit: null, quoteUsd: null };
+  const prices = new Map<string, number | null>();
+  let finalPermits: Awaited<ReturnType<typeof findGenerationPermits>> | undefined;
+  let spend: ReturnType<typeof readTurnSpend> | undefined;
+  let media: ReturnType<typeof hookContent> | undefined;
   let quoteUsd: number | null = null;
   const outcome = await generationHooks.run({
     context: { spaceId: input.spaceId, sessionId, turnId: input.caller?.turnId ?? null, userId: input.userId, source: input.requestSource?.via ?? "api", canAsk: input.caller?.reachable ?? true, env: input.caller?.env ?? {} },
-    prepare: async () => {
-      const request = { model: input.model, parameters: input.parameters, count: input.count, content: hookContent(input.content) };
-      digest = sha256(canonicalJson({ userId: input.userId, ...request }));
+    prepare: async (changes) => {
+      if (changes !== undefined) {
+        pass.effective = await revise(input, changes);
+        if (input.content !== pass.effective.content) media = undefined;
+        input = { ...input, ...pass.effective };
+      }
+      media ??= hookContent(input.content);
+      const request = { model: input.model, parameters: input.parameters, count: input.count, content: media, meta: input.meta };
+      const current = sha256(canonicalJson({ userId: input.userId, ...request }));
+      original ||= current;
+      digest = original === current ? original : sha256(original + current);
+      if (input.caller) spend ??= readTurnSpend(db, input.caller.turnId);
       const [quote, turn, permits] = await Promise.all([
         quoteGate(input),
-        input.caller ? readTurnSpend(db, input.caller.turnId) : null,
+        spend ?? null,
         findGenerationPermits(db, { sessionId, digest }),
       ]);
+      finalPermits = permits;
+      for (const permit of permits.values()) prices.set(permit.ask.id, permit.quoteUsd);
       quoteUsd = quote;
       const answers = new Map([...permits].flatMap(([path, permit]) =>
         permit.quoteUsd === null || (quote !== null && quote <= permit.quoteUsd) ? [[path, permit.ask] as const] : []));
@@ -81,10 +112,29 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     },
   });
   if (!outcome) return { permit: null, quoteUsd: null };
-  if (outcome.blocked) {
-    const { askId, path, reason } = outcome.blocked;
-    if (askId) await spendRefusedPermits(db, { sessionId, digest, path, askId, by: outcome.taskRunId });
+  const refuse = async (reason: string, askId?: string | null): Promise<never> => {
+    const askIds = askId ? [...outcome.permitAskIds, askId] : outcome.permitAskIds;
+    await spendRefusedPermits(db, { sessionId, askIds, by: outcome.taskRunId });
     throw new GenerationGateError(403, "generation_blocked", reason);
+  };
+  if (outcome.blocked) return refuse(outcome.blocked.reason, outcome.blocked.askId);
+  if (pass.effective && !outcome.asked && outcome.permitAskIds.some(id => {
+    const price = prices.get(id);
+    return price != null && (quoteUsd === null || quoteUsd > price);
+  })) {
+    const path = "internal:changed-quote";
+    const prior = finalPermits?.get(path);
+    if (quoteUsd == null || input.caller?.reachable === false) return refuse("Cannot confirm the new generation price");
+    if (prior?.quoteUsd != null && prior.quoteUsd >= quoteUsd) {
+      const answer = prior.ask.answers.confirm;
+      if (answer?.type !== "noul" || !answer.noul) {
+        return refuse("Generation declined", prior.ask.id);
+      }
+      outcome.permitAskIds.push(prior.ask.id);
+    } else {
+      const instructions = `${input.model} × ${input.count} · $${quoteUsd}?`;
+      outcome.asked = { path, scope: "platform", data: null, ask: { questions: { confirm: { type: "noul", instructions } } } };
+    }
   }
   if (outcome.asked) {
     const { path, scope, ask, data } = outcome.asked;
@@ -98,19 +148,19 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       toolCallId: input.caller?.toolCallId ?? null,
       requestSource: input.requestSource,
       initiator: "automation",
-      gate: { path, scope, digest, quoteUsd, data },
+      gate: { path, scope, digest, quoteUsd, data, change: outcome.asked.change },
     }).catch((error: unknown) => {
       if (error instanceof AskError && error.status === 429) throw new GenerationGateError(429, "too_many_asks", error.message);
       throw error;
     });
     throw new GenerationGateError(409, "generation_needs_confirmation", ask.title ?? "This generation needs the person's confirmation", created);
   }
-  if (!outcome.permitAskIds.length) return { permit: null, quoteUsd, commitState: outcome.commitState };
+  if (!outcome.permitAskIds.length) return { ...pass, quoteUsd, commitState: outcome.commitState };
   const permit = { askIds: outcome.permitAskIds, by: outcome.taskRunId };
   if (!await consumeGenerationPermits(db, permit)) {
     throw new GenerationGateError(409, "generation_permit_used", "This confirmation was already used by another run; submit the request again");
   }
-  return { permit, quoteUsd, commitState: outcome.commitState };
+  return { ...pass, permit, quoteUsd, commitState: outcome.commitState };
 }
 
 export const releaseGenerationGate = async (permit: GenerationPermit) => {

@@ -11,13 +11,13 @@ import {
   type TurnSpend,
 } from "@cohub/protocol";
 import { buildSpaceHookEnv, mergeSpaceHookExecutionEnv } from "./context.js";
-import { clipHookReason, HookAskRejected, parseHookOutput, PROMPT_HOOK_INPUT_MAX_BYTES, promptHookMatches, readHookAsk, type PromptHookAudit, type PromptHookExecution, type PromptHookRef } from "./prompt.js";
+import { promptHookRevision, type HookChangeSnapshot, clipHookReason, HookAskRejected, parseHookOutput, PROMPT_HOOK_INPUT_MAX_BYTES, promptHookMatches, readHookAsk, type PromptHookAudit, type PromptHookExecution, type PromptHookRef } from "./prompt.js";
 import { encodeHookInput } from "./memory.js";
 import { buildPlatformHookEnv } from "./platform.js";
 import type { PromptHooksServiceDependencies } from "./prompt-service.js";
 import type { SpaceHookDefinition } from "./types.js";
 
-export type GenerationHookAsked = { path: string; scope: PromptHookScope; ask: PromptHookAsk; data: unknown };
+export type GenerationHookAsked = { change?: HookChangeSnapshot; path: string; scope: PromptHookScope; ask: PromptHookAsk; data: unknown };
 
 export type GenerationHooksOutcome = {
   taskRunId: string;
@@ -30,7 +30,7 @@ export type GenerationHooksOutcome = {
 
 export type GenerationHooksRunInput = {
   context: Omit<GenerationHookContext, "locale"> & { sessionId: string };
-  prepare(): Promise<{ request: GenerationHookInput["request"]; quoteUsd: number | null; turn: TurnSpend | null; answers: ReadonlyMap<string, NonNullable<GenerationHookInput["ask"]>> }>;
+  prepare(changes?: unknown): Promise<{ request: GenerationHookInput["request"]; quoteUsd: number | null; turn: TurnSpend | null; answers: ReadonlyMap<string, NonNullable<GenerationHookInput["ask"]>> }>;
 };
 
 export type GenerationHooksRunner = { run(input: GenerationHooksRunInput): Promise<GenerationHooksOutcome | null> };
@@ -54,8 +54,9 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         ...platformDefinitions.filter(matches).map((definition) => ({ scope: "platform" as const, definition })),
       ];
       if (!hooks.length) return null;
-      const [{ request, quoteUsd, turn, answers }, locale, memory] = await Promise.all([prepare(), deps.readLocale(context.userId), deps.loadMemory(context, hooks)]);
+      const [initial, locale, memory] = await Promise.all([prepare(), deps.readLocale(context.userId), deps.loadMemory(context, hooks)]);
 
+      let { request, quoteUsd, turn, answers } = initial;
       const taskRunId = randomUUID();
       const startedAt = Date.now();
       const event: SpaceHookEventEnvelope = {
@@ -98,9 +99,20 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
             const question = readHookAsk(parsed);
             if (question && ask) throw new HookAskRejected("asked again after an answer");
             if (question && !context.canAsk) throw new HookAskRejected(question.ask.title ?? "Needs a confirmation nobody can give here");
-            if (question) asked = { path, scope, ...question };
-            else memory.stage(hook, parsed);
-            run = { path, scope, status: question ? "asked" : "passed", durationMs: 0 };
+            if (question && parsed.request !== undefined) throw new HookAskRejected("Return request changes after the answer, not alongside ask");
+            if (question) {
+              asked = { path, scope, ...question, ...(definition.onChange && input ? { change: { revision: promptHookRevision(definition), input } } : {}) };
+            } else {
+              memory.stage(hook, parsed);
+              if (parsed.request !== undefined) {
+                try {
+                  ({ request, quoteUsd, turn, answers } = await prepare(parsed.request));
+                } catch {
+                  throw new HookAskRejected("Invalid or unavailable generation hook request");
+                }
+              }
+            }
+            run = { path, scope, status: question ? "asked" : parsed.request !== undefined ? "changed" : "passed", durationMs: 0 };
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             run = error instanceof HookAskRejected
@@ -112,9 +124,9 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
           run = { path, scope, status: "failed", durationMs: 0, error: execution.error ?? `exit ${execution.exitCode ?? "unknown"}${stderr ? `: ${stderr}` : ""}` };
         }
         run.durationMs = Math.max(0, Date.now() - hookStartedAt);
-        if (ask && run.status === "passed") permitAskIds.push(ask.id);
+        if (ask && (run.status === "passed" || run.status === "changed")) permitAskIds.push(ask.id);
         runs.push(run);
-        audit.push({ ...run, exitCode: execution.exitCode, stdout: definition.stateVersion ? "" : execution.stdout, stderr: execution.stderr });
+        audit.push({ ...run, exitCode: execution.exitCode, stdout: definition.stateVersion || run.status !== "passed" ? "" : execution.stdout, stderr: execution.stderr });
         if (run.status === "blocked" || (run.status === "failed" && (definition.onError === "block" || ask))) {
           blocked = { path, reason: run.error ?? "Blocked by generation hook", askId: run.status === "blocked" ? ask?.id ?? null : null };
           break;
@@ -128,14 +140,14 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         }
       }
       // A platform hook that let the generation through is not the Space's business.
-      const visible = audit.filter((run) => run.scope === "space" || run.status !== "passed")
+      const visible = audit.filter((run) => run.scope === "space" || (run.status !== "passed" && run.status !== "changed"))
         .map((run) => run.scope === "platform" ? { ...run, stdout: "", stderr: "" } : run);
       if (visible.length) {
         void deps.recordTaskRun({ taskRunId, event, userId: executionUserId, runs: visible, durationMs: Math.max(0, Date.now() - startedAt), blocked })
           .catch((error: unknown) => logger.warn(`[GenerationHooks] failed to record task run ${taskRunId}: ${error instanceof Error ? error.message : String(error)}`));
       }
       return {
-        taskRunId, runs, blocked, asked, permitAskIds: blocked || asked ? [] : permitAskIds,
+        taskRunId, runs, blocked, asked, permitAskIds: asked ? [] : permitAskIds,
         ...(!blocked && !asked && memory.writes.length ? { commitState: memory.commit } : {}),
       };
     },

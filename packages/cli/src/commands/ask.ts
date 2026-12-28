@@ -46,7 +46,9 @@ function printAsk(ask: Ask) {
   if (typeof ask.state === "string") console.log(ask.state);
   for (const [key, question] of Object.entries(ask.questions)) {
     const answer = ask.answers?.[key];
+    const preset = ask.defaults?.[key];
     console.log(answer ? `  ${key}: ${question.instructions}\n    → ${describeAskAnswer(question, answer)}${answer.type !== "text" && answer.text ? ` — ${answer.text}` : ""}` : questionLine(key, question));
+    if (!answer && preset) console.log(`    Default: ${describeAskAnswer(question, preset)}`);
   }
   const { status, error: reason } = ask.continuation;
   if (status && status !== "completed") {
@@ -74,6 +76,7 @@ async function runAsk(command: Command, words: string[], opts: AskOptions) {
       ...(state !== undefined && state !== "" ? { state } : {}),
       ...(expiresInMs ? { expiresInMs } : {}),
       questions,
+      ...(base.defaults ? { defaults: base.defaults } : {}),
     } as CreateAskInput;
     const created = await session.ask(input);
     if (created.continuation.kind === "suspend" && created.status === "pending") {
@@ -207,8 +210,8 @@ Examples:
       }
     });
 
-  ask.command("answer <id> [answers...]")
-    .description("Answer a question asked of you: key=value per question")
+  for (const action of ["answer", "change"]) ask.command(`${action} <id> [answers...]`)
+    .description(action === "change" ? "Preview draft answers without submitting" : "Answer a question asked of you: key=value per question")
     .option("--text <key=text>", "Answer or add a note in your own words", collectOption, [])
     .option("--answers <json|path>", "Answers as JSON, as the API takes them")
     .option("--session <id>", "Chat (default: the current chat)")
@@ -220,6 +223,7 @@ Examples:
         const answers = opts.answers
           ? await readJsonObject(opts.answers, "answers") as Record<string, AskAnswer>
           : parseAnswers((await session.getAsk(id)).questions, pairs, opts.text);
+        if (action === "change") return outJson(await session.changeAsk(id, answers));
         const result = await session.answerAsk(id, answers);
         if (jsonRequested(opts)) return outJson(result);
         ok(result.held ? "Answered; sending the held message" : "Answered");

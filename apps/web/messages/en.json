@@ -479,6 +479,8 @@
 	"ask_other": "Other…",
 	"ask_other_placeholder": "Answer in your own words",
 	"ask_note_placeholder": "Add a note (optional)",
+	"ask_change_notice": "Changes are sent to the hook before you submit.",
+	"ask_change_failed": "Could not update the question.",
 	"ask_submit": "Send answer",
 	"ask_dismiss": "Dismiss",
 	"ask_dont_send": "Don't send",

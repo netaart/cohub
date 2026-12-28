@@ -4,7 +4,7 @@ import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
 import type { SpacePublicEndpoints } from "@cohub/protocol/ports";
 import type { SandboxSetupInfo } from "@cohub/protocol/sandbox";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, isAskSettled, SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type AnswerAskInput, type Ask, type AskAnswer, type ConnectionActionFile, type ConnectionActionResponse, type CreateAskInput, type SessionHookSettings } from "@cohub/protocol";
+import { ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, isAskSettled, SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type AnswerAskInput, type Ask, type AskAnswer, type AskQuestionSet, type ConnectionActionFile, type ConnectionActionResponse, type CreateAskInput, type SessionHookSettings } from "@cohub/protocol";
 import { connectionActionInit, downloadConnectionAction, type ConnectionActionOptions } from "./connection-action.js";
 import type {
   PublicFileCreateUploadInput,
@@ -1146,6 +1146,15 @@ export class SessionClient {
       const { ask } = await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}${waitMs ? `?waitMs=${waitMs}` : ""}`, { signal: options.signal });
       if (!options.wait || isAskSettled(ask) || Date.now() >= deadline) return ask;
     }
+  }
+
+  async changeAsk(askId: string, answers: Record<string, AskAnswer>, options: { signal?: AbortSignal } = {}): Promise<AskQuestionSet> {
+    return this.transport.request<AskQuestionSet>(`${this.asksPath(askId)}/change`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answers }),
+      signal: options.signal,
+    });
   }
 
   async answerAsk(askId: string, answers: Record<string, AskAnswer>): Promise<Ask> {

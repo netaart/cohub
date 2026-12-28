@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Job } from "bullmq";
-import { PROMPT_HOOK_EXECUTION_SOURCE } from "@cohub/protocol";
+import { ASK_CHANGE_EXECUTION_SOURCE, PROMPT_HOOK_EXECUTION_SOURCE } from "@cohub/protocol";
 import { hookAttributionId } from "@cohub/protocol/model-usage";
 import { getAgentTracer, wrapToolCall } from "@cohub/infra/tracing/agent";
 import { createAgentExecutionToken } from "./execution-grants.js";
@@ -44,7 +44,7 @@ export async function processPromptHookJob(job: Job<AgentPromptHookJobData>): Pr
         spaceId: data.spaceId,
         sessionId: data.sessionId,
         turnId: null,
-        source: PROMPT_HOOK_EXECUTION_SOURCE,
+        source: data.draft ? ASK_CHANGE_EXECUTION_SOURCE : PROMPT_HOOK_EXECUTION_SOURCE,
         attribution: { kind: "hook", id: hookAttributionId(data.spaceId, data.hookPath) },
       }),
       loadSpaceEnvSnapshot(data.spaceId),

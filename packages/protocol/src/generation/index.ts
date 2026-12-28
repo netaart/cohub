@@ -43,6 +43,8 @@ export type CreateGenerationTaskRequest = {
 export type CreateGenerationTaskResponse = {
   taskRunId: string;
   taskRunIds?: string[];
+  /** Count after hooks, before any partial queue failures. */
+  effectiveCount?: number;
   taskType: typeof GENERATION_TASK_TYPE;
   status: "pending";
   billing?: BillingPayload | null;

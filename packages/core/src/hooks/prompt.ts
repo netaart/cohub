@@ -46,7 +46,10 @@ export type PromptHookAudit = PromptHookRun & {
   stderr: string;
 };
 
+export type HookChangeSnapshot = { revision: string; input: string };
+
 export type PromptHookAsked = {
+  change?: HookChangeSnapshot;
   path: string;
   scope: PromptHookScope;
   ask: PromptHookAsk;
@@ -278,6 +281,7 @@ export async function runPromptHookChain(input: {
           if (!input.canAsk) throw new HookAskRejected(ask.ask.title ?? "Needs a confirmation nobody can give here");
           const asking = [...completed, path];
           asked = {
+            ...(hook.definition.onChange && payload ? { change: { revision: promptHookRevision(hook.definition), input: payload } } : {}),
             path, scope: hook.scope, ask: ask.ask, data: ask.data, request, completed: [...completed],
             revisions: Object.fromEntries(asking.map((hookPath) => [hookPath, revisions.get(hookPath) ?? ""])),
           };
@@ -301,7 +305,7 @@ export async function runPromptHookChain(input: {
     }
     run.durationMs = Math.max(0, now() - hookStartedAt);
     runs.push(run);
-    audit.push({ ...run, exitCode: execution.exitCode, stdout: hook.definition.stateVersion ? "" : execution.stdout, stderr: execution.stderr });
+    audit.push({ ...run, exitCode: execution.exitCode, stdout: hook.definition.stateVersion || (run.status !== "passed" && run.status !== "changed") ? "" : execution.stdout, stderr: execution.stderr });
 
     // A hook that asked decides on its answer; failing then must not let the prompt through.
     if (run.status === "blocked" || (run.status === "failed" && (onError === "block" || answered))) {

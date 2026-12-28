@@ -229,8 +229,11 @@ function parsePromptHookOptions(
   document: Record<string, unknown>,
   path: string,
   scope: { promptHook: boolean; platform: boolean },
-): Pick<SpaceHookDefinition, "onError" | "passEnv" | "stateVersion" | "preferences"> {
-  const { stateVersion, preferences } = document;
+): Pick<SpaceHookDefinition, "onError" | "passEnv" | "stateVersion" | "preferences" | "onChange"> {
+  const { stateVersion, preferences, onChange } = document;
+  if (onChange !== undefined && (!scope.promptHook || typeof onChange !== "string" || !onChange.trim() || onChange.length > MAX_RUN_LENGTH)) {
+    throw new Error(`onChange requires a command on a synchronous hook in ${path}`);
+  }
   if (stateVersion !== undefined && (!scope.promptHook || typeof stateVersion !== "number" || !Number.isInteger(stateVersion) || stateVersion < 1 || stateVersion > 2147483647)) {
     throw new Error(`stateVersion requires a positive integer on a synchronous hook in ${path}`);
   }
@@ -246,6 +249,7 @@ function parsePromptHookOptions(
     throw new Error(`passEnv must be a list of environment variable names in ${path}`);
   }
   return {
+    ...(onChange ? { onChange: onChange.trim() } : {}),
     ...(stateVersion !== undefined ? { stateVersion } : {}),
     ...(preferences !== undefined ? { preferences } : {}),
     ...(scope.promptHook ? { onError: onError === "block" ? "block" : "continue" } : {}),

@@ -31,6 +31,8 @@ import {
   type HoldPromptInput,
   type SubmitSessionPromptInput,
 } from "../sessions/prompt.js";
+import type { AskChange } from "../hooks/change.js";
+import type { HookChangeSnapshot } from "../hooks/prompt.js";
 import type { SessionServices } from "../sessions/service.js";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
@@ -59,6 +61,7 @@ const isOpen = (row: Pick<AskRow, "status" | "expiresAt">, now: number) =>
 const isStalled = (row: AskRow) => (STALLED as readonly (string | null)[]).includes(row.continuationStatus);
 const notExpired = () => or(isNull(sessionAsks.expiresAt), gt(sessionAsks.expiresAt, sql`now()`));
 const open = () => and(eq(sessionAsks.status, "pending"), notExpired());
+const settledResume = sql`(${sessionAsks.heldResume} - 'change') - 'defaults'`;
 const needsPerson = () => or(open(), inArray(sessionAsks.continuationStatus, [...STALLED]));
 
 const canonical = (value: unknown): unknown => {
@@ -88,6 +91,8 @@ export function toAsk(row: AskRow, viewerId: string | null, now = Date.now()): A
     subject: row.subject ? { kind: row.subject.kind } : null,
     ...(row.state != null ? { state: row.state } : {}),
     questions: row.questions,
+    ...(answerer && status === "pending" && row.heldResume?.defaults ? { defaults: row.heldResume.defaults as AskQuestionSet["defaults"] } : {}),
+    ...(answerer && status === "pending" && row.heldResume?.change ? { canChange: true } : {}),
     held: row.heldKind ? { kind: row.heldKind, ...(heldContent ? { content: heldContent } : {}) } : null,
     status,
     cancelReason: row.cancelReason,
@@ -130,13 +135,14 @@ export async function readAskSummaries(db: Database, sessionIds: readonly string
 
 export async function cancelTurnAsks(db: Pick<Database, "update">, input: { turnId: string; reason: Exclude<AskCancelReason, "dismissed">; by: string | null }) {
   return db.update(sessionAsks)
-    .set({ status: "cancelled", cancelReason: input.reason, cancelledBy: input.by, updatedAt: new Date() })
+    .set({ heldResume: settledResume, status: "cancelled", cancelReason: input.reason, cancelledBy: input.by, updatedAt: new Date() })
     .where(and(eq(sessionAsks.turnId, input.turnId), inArray(sessionAsks.continuation, [...TURN_BOUND]), eq(sessionAsks.status, "pending")))
     .returning({ id: sessionAsks.id, spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
 }
 
 export type AskServiceDependencies = {
   db: Database;
+  changeHook?(input: AskChange): Promise<AskQuestionSet>;
   services: () => Pick<SessionServices, "submitPrompt">;
   permissions: PermissionStore;
   enqueueContinue(askId: string): Promise<unknown>;
@@ -161,7 +167,7 @@ export type CreateAskInput = AskQuestionSet & {
   expiresInMs?: number | null;
   /** A local Harness waits in place for the person who sent its Turn. */
   live?: { answererId: string };
-  gate?: { path: string; scope: StoredTrigger["scope"]; digest: string; quoteUsd: number | null; data: unknown };
+  gate?: { change?: HookChangeSnapshot; path: string; scope: StoredTrigger["scope"]; digest: string; quoteUsd: number | null; data: unknown };
 };
 
 export function createAskService(deps: AskServiceDependencies) {
@@ -261,8 +267,8 @@ export function createAskService(deps: AskServiceDependencies) {
           trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: input.gate.scope } satisfies StoredTrigger,
           subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
           subjectDigest: input.gate.digest,
-          heldResume: { data: input.gate.data },
         } : {}),
+        heldResume: input.gate || input.defaults ? { data: input.gate?.data, change: input.gate?.change, defaults: input.defaults } : null,
         continuation: live ? "live" : suspends ? "suspend" : "none",
         expiresAt: expiresInMs ? new Date(Date.now() + expiresInMs) : null,
       }).onConflictDoNothing().returning();
@@ -301,7 +307,7 @@ export function createAskService(deps: AskServiceDependencies) {
       continuation: "resume",
       heldKind: "prompt",
       heldPayload: input as unknown as Record<string, unknown>,
-      heldResume: resume as unknown as Record<string, unknown>,
+      heldResume: { ...resume, defaults: asked.ask.defaults, change: asked.change },
     }).onConflictDoNothing().returning();
     if (!row) {
       const [raced] = await latestFor(true);
@@ -343,6 +349,26 @@ export function createAskService(deps: AskServiceDependencies) {
     return new AskError("This question expired", 410, "ask_expired", ask);
   }
 
+  async function evaluate(row: AskRow, answers: Record<string, AskAnswer>): Promise<AskQuestionSet> {
+    const snapshot = row.heldResume?.change as HookChangeSnapshot | undefined;
+    if (!snapshot || !row.trigger || !deps.changeHook) throw new AskError("No draft handler for this question", 422, "ask_not_interactive");
+    try {
+      const base = { questions: row.questions, state: row.state ?? undefined, defaults: row.heldResume?.defaults as AskQuestionSet["defaults"] };
+      return await deps.changeHook({ snapshot, trigger: row.trigger, base, id: row.id, answers, data: row.heldResume?.data });
+    } catch (error) {
+      if (error instanceof AskError) throw error;
+      logger.warn("[Asks] draft update failed", { askId: row.id, trigger: row.trigger, error: error instanceof Error ? error.name : "unknown" });
+      throw new AskError("Could not refresh this question", 422, "ask_change_failed");
+    }
+  }
+
+  async function change(sessionId: string, askId: string, viewerId: string, answers: Record<string, AskAnswer>) {
+    const row = await read(sessionId, askId);
+    if (row.answererId !== viewerId) throw new AskError("Only the person asked can change answers", 403, "ask_not_answerer");
+    if (!isOpen(row, Date.now())) throw settledError(row, viewerId);
+    return evaluate(row, answers);
+  }
+
   async function answer(sessionId: string, askId: string, viewerId: string, answers: Record<string, AskAnswer>): Promise<Ask> {
     const row = await read(sessionId, askId);
     if (row.answererId !== viewerId) throw new AskError("Only the person asked can answer", 403, "ask_not_answerer");
@@ -350,11 +376,14 @@ export function createAskService(deps: AskServiceDependencies) {
       return toAsk(isStalled(row) ? await retry(row) : row, viewerId);
     }
     if (!isOpen(row, Date.now())) throw settledError(row, viewerId);
-    const invalid = askAnswersError(row.questions, answers);
+    const final = row.heldResume?.change ? await evaluate(row, answers) : null;
+    const invalid = askAnswersError(final?.questions ?? row.questions, answers);
     if (invalid) throw new AskError(invalid, 422, "invalid_answer");
     const at = new Date();
     const [updated] = await deps.db.update(sessionAsks).set({
       status: "answered",
+      ...(final ? { questions: final.questions, state: final.state ?? null } : {}),
+      heldResume: settledResume,
       answers,
       answeredBy: viewerId,
       answeredAt: at,
@@ -394,7 +423,7 @@ export function createAskService(deps: AskServiceDependencies) {
       return toAsk(dropped ?? await read(sessionId, askId), viewerId);
     }
     if (!isOpen(row, Date.now())) throw settledError(row, viewerId);
-    const [updated] = await deps.db.update(sessionAsks).set({ status: "cancelled", cancelReason: "dismissed", cancelledBy: viewerId, updatedAt: new Date() })
+    const [updated] = await deps.db.update(sessionAsks).set({ heldResume: settledResume, status: "cancelled", cancelReason: "dismissed", cancelledBy: viewerId, updatedAt: new Date() })
       .where(and(eq(sessionAsks.id, row.id), eq(sessionAsks.status, "pending"))).returning();
     if (!updated) throw settledError(await read(sessionId, askId), viewerId);
     await settled(updated);
@@ -457,7 +486,7 @@ export function createAskService(deps: AskServiceDependencies) {
     const now = new Date();
     const batch = (where: SQL | undefined) => inArray(sessionAsks.id, deps.db.select({ id: sessionAsks.id }).from(sessionAsks).where(where).limit(SWEEP_BATCH));
     const overdue = and(eq(sessionAsks.status, "pending"), lte(sessionAsks.expiresAt, now));
-    const expired = await deps.db.update(sessionAsks).set({ status: "expired", updatedAt: now })
+    const expired = await deps.db.update(sessionAsks).set({ heldResume: settledResume, status: "expired", updatedAt: now })
       .where(and(overdue, batch(overdue)))
       .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId, continuation: sessionAsks.continuation });
     for (const row of new Map(expired.map((row) => [row.sessionId, row])).values()) changed(row);
@@ -471,7 +500,7 @@ export function createAskService(deps: AskServiceDependencies) {
 
     const orphan = and(eq(sessionAsks.status, "pending"), inArray(sessionAsks.continuation, [...TURN_BOUND]), exists(deps.db.select({ id: sessionTurns.id }).from(sessionTurns)
       .where(and(eq(sessionTurns.id, sessionAsks.turnId), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES])))));
-    const orphaned = await deps.db.update(sessionAsks).set({ status: "cancelled", cancelReason: "stopped", cancelledBy: null, updatedAt: now })
+    const orphaned = await deps.db.update(sessionAsks).set({ heldResume: settledResume, status: "cancelled", cancelReason: "stopped", cancelledBy: null, updatedAt: now })
       .where(and(orphan, batch(orphan)))
       .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
     for (const session of new Map(orphaned.map((row) => [row.sessionId, row])).values()) changed(session);
@@ -494,7 +523,7 @@ export function createAskService(deps: AskServiceDependencies) {
     return { expired: expired.length, woken: stranded.length, orphaned: orphaned.length, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
   }
 
-  return { create, hold, list, get, answer, dismiss, proceed, sweep };
+  return { create, hold, list, get, change, answer, dismiss, proceed, sweep };
 }
 
 export type AskService = ReturnType<typeof createAskService>;

@@ -641,6 +641,60 @@ Deploy the agent before the API and worker: older agents reject the new
 `prompt_hook` job, and prompts in Spaces with prompt hooks would fall back to
 `onError`.
 
+## Draft feedback with `onChange`
+
+Both `session.prompt.submit` and `generation.submit` can declare a second command next to `run`.
+Nothing runs on selection changes unless the hook that **asked** declared `onChange`.
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: generation.submit
+run: node .cohub/hooks/count.mjs
+onChange: node .cohub/hooks/price.mjs
+```
+
+For example, `count.mjs` lets the person pick a count, then returns a request change. It treats
+free text and notes as a reason to stop, not permission to spend:
+
+```js
+import { readFileSync } from 'node:fs';
+const { request, ask } = JSON.parse(readFileSync(0, 'utf8'));
+const counts = [...new Set([1, 2, 4, request.count])];
+if (!ask) {
+  console.log(JSON.stringify({ ask: {
+    questions: { count: { type: 'choice', instructions: 'How many images?',
+      criteria: Object.fromEntries(counts.map(n => [n, String(n)])) } },
+    defaults: { count: { type: 'choice', choice: String(request.count) } }
+  } }));
+} else {
+  const pick = ask.answers.count;
+  if (pick?.type !== 'choice' || pick.text || !counts.includes(Number(pick.choice))) process.exit(2);
+  console.log(JSON.stringify({ request: { count: Number(pick.choice) } }));
+}
+```
+
+`price.mjs` uses the SDK in the Space. The estimate is a display hint, not authorization:
+
+```js
+import { readFileSync } from 'node:fs';
+import { CohubClient, generationEstimateRequest } from '@neta-art/cohub';
+const input = JSON.parse(readFileSync(0, 'utf8'));
+const pick = input.ask.answers.count;
+if (pick?.type !== 'choice') process.exit(0);
+const client = new CohubClient();
+try {
+  const request = generationEstimateRequest(input);
+  const { amountUsd } = await client.generations.estimate({ ...request, count: Number(pick.choice) });
+  console.log(JSON.stringify({ state: amountUsd == null ? 'Estimate unavailable' : `Estimated: $${amountUsd}` }));
+} finally { client.dispose(); }
+```
+
+- Input is the original hook input plus `ask: { id, answers, data }`. Answers are a **partial, untrusted draft**; there is no `answeredBy`. The original input and defaults are private to the pending interaction and removed on settlement.
+- Print only `{ state?, questions?, defaults? }`. `state` replaces the display context (not Hook State). Question keys replace or add questions against the original set on each call. Supply defaults for changed questions if needed. Keep the output stable for a given selection. The UI preserves valid picks.
+- Drafts never resume a Turn, consume a permit, commit Hook State or run the rest of the chain. The server calls the handler again on submission to validate the final questions. A failed handler or changed hook definition prevents submission; the person can retry or dismiss.
+- Keep the command fast and side-effect free. Timeout is capped at five seconds. The Space command's draft execution token only permits multimodal model listing and cost estimation in its own Space, subject to normal permissions. This does **not** isolate filesystem writes, external services or other credentials in the Sandbox. Platform commands still run without an execution token.
+
 ## Generation gates
 
 `generation.submit` runs before a generation in a chat is admitted, whether it comes from
@@ -685,9 +739,12 @@ null when one of them had no quote. Generations submitted at the same moment may
 | The script | Effect |
 | --- | --- |
 | exits 0, prints nothing | the generation is admitted |
+| exits 0, prints `{ "request": { … } }` | apply and validate the changes, reprice, then pass the effective request to the next hook |
 | exits 0, prints `{ "ask": { … } }` | refused with 409 `generation_needs_confirmation` and the Ask, until the person answers |
 | exits 2 | refused with 403 `generation_blocked`; stderr is the reason |
 | fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
+
+`request` may change `model`, `count`, `parameters`, `meta` and `content`, never identity or billing context. For the same model, `parameters` and `meta` merge by top-level key (`null` removes a key); switching models starts fresh for both. `content` replaces the list; echo an inline source's `sha256` and `mediaType` unchanged to reuse it once per input occurrence. Invalid changes block. Return `ask` or `request`, not both. Place policy checks after transformations. A higher final quote than an earlier confirmation requires a separate confirmation; an unavailable replacement for a known quote blocks execution.
 
 [Chat state and file preferences](#chat-state-and-file-preferences) work as for prompt hooks.
 `ask` and `data` take the same shape as a prompt hook's. When the same person submits the same

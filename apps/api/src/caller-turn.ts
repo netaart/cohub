@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { and, eq } from "drizzle-orm";
 import { sessionTurns } from "@cohub/db";
 import { readRuntimeRecovery, type PromptEnv } from "@cohub/core/sessions";
+import { normalizeGenerationPolicy } from "@cohub/protocol/generation";
 import { isOutsideSource } from "@cohub/protocol";
 import { db } from "./db/index.js";
 import { getExecutionPrincipal } from "./lib/middleware.js";
@@ -39,6 +40,7 @@ export async function readCallerTurn(c: Context, sessionId?: string) {
     turnId: execution.turnId,
     toolCallId: turn.status === "running" && source?.turnId === execution.turnId ? source.toolCallId ?? null : null,
     reachable: reachable(meta),
+    policy: normalizeGenerationPolicy(meta.generationPolicy),
     env: record(meta.env) as PromptEnv,
   };
 }

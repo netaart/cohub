@@ -8,6 +8,16 @@ their own words (`{ type: "text", text }`) or add a note (`text`) to a pick; ans
 probabilities. Types and limits live in
 `packages/protocol/src/ask.ts`, the service in `packages/core/src/asks/service.ts`.
 
+`defaults` optionally maps question keys to initial answers in the same format as `answers`. They
+are validated but never submitted automatically. Ask cards with defaults or a change handler require
+an explicit submit, including a single choice. Use `cohub ask --input` to provide defaults.
+
+A pending Ask with `canChange: true` supports [draft feedback](space-hooks.md#draft-feedback-with-onchange).
+Call `session.changeAsk(id, partialAnswers, { signal })` or `cohub ask change <id> count=2` to get the
+updated question set **without** answering. Only the person asked can do this. Send the complete
+current draft, not a delta. The Web client debounces changes, ignores superseded responses and
+keeps edits local to the current client. Use `--answers` for options introduced by a prior update.
+
 An Ask is a persisted request for a person's input. Nothing waits in memory for it: when an agent's
 tool call asks, the Turn is suspended at that call and costs nothing until the Ask settles. It
 belongs to a Session and, when an agent asks, to the asking Turn and tool call. Asks are kept in
@@ -173,9 +183,10 @@ Under `/api/spaces/:id/sessions/:sessionId/asks`:
 
 | Route | Body / query | Notes |
 | --- | --- | --- |
-| `POST /` | `{ title?, state?, questions, expiresInMs? }` | 201 `{ ask }`; body at most 128 KB (413 `ask_too_large`) |
+| `POST /` | `{ title?, state?, questions, defaults?, expiresInMs? }` | 201 `{ ask }`; body at most 128 KB (413 `ask_too_large`) |
 | `GET /` | `?status=all` | What waits on a person (open, or a stalled continuation), oldest first; `all` returns the latest 50 of any status |
 | `GET /:askId` | `?waitMs=` (≤ 25000) | `{ ask }` |
+| `POST /:askId/change` | `{ answers }` | Partial draft → `{ state?, questions, defaults? }`; never settles the Ask |
 | `POST /:askId/answer` | `{ answers }` | Every question answered once; `invalid_answer` (400 or 422) otherwise. Repeating it returns the first answer and retries a stalled continuation |
 | `POST /:askId/cancel` | | Dismisses an open Ask, or drops a stalled continuation; repeating is a no-op |
 

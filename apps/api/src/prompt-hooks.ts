@@ -1,4 +1,4 @@
-import { createServiceGenerationHooks, createServicePromptHooks, loadHookPreferences, resolveHookPreferences } from "@cohub/core/hooks";
+import { createServiceHookChange, createServiceGenerationHooks, createServicePromptHooks, loadHookPreferences, resolveHookPreferences } from "@cohub/core/hooks";
 import { sessionHookStates } from "@cohub/db";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { createAgentPromptHookRunner } from "@cohub/infra/agent-queue";
@@ -35,6 +35,7 @@ const hookDependencies = {
   logger: createLogger({ serviceName: "cohub-api" }),
 };
 
+export const changeHook = createServiceHookChange(hookDependencies);
 export const promptHooks = createServicePromptHooks(hookDependencies);
 export const generationHooks = createServiceGenerationHooks(hookDependencies);
 

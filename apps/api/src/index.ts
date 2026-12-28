@@ -15,6 +15,7 @@ import { httpInstrumentationMiddleware } from "@hono/otel";
 import { applyTraceResponseHeaders, getActiveTraceIdentifiers, getOrCreateRequestId, runWithRequestTraceContext, serviceNameFromEnv, setRequestContextAttributes } from "@cohub/infra/tracing";
 import { verifyUserAccessToken } from "@cohub/identity";
 
+import { ASK_CHANGE_EXECUTION_SOURCE } from "@cohub/protocol";
 import { getTokenFromRequest, type AuthUserProfile, consumeExecutionAuthFromToken, type ExecutionAuthPrincipal } from "./auth.js";
 import { describeUserAccessTokenFailure } from "./auth-failure.js";
 import { authenticateMachineRuntime, machineRuntimeMayCall, type MachineRuntimePrincipal } from "./machine-runtime.js";
@@ -138,6 +139,12 @@ app.use(async (c, next) => {
       return accountDeactivated(c, "execution");
     }
     if (executionAuth) {
+      if (executionAuth.source === ASK_CHANGE_EXECUTION_SOURCE &&
+          !(c.req.method === "POST" && c.req.path === "/api/generations/estimate") &&
+          !(c.req.method === "GET" && c.req.path === "/api/models" && c.req.query("modelType") === "multimodal" &&
+            (c.req.query("spaceId") ?? executionAuth.spaceId) === executionAuth.spaceId)) {
+        return c.json({ code: "draft_read_only", message: "Draft handlers can only read models and estimate costs" }, 403);
+      }
       c.set("executionAuth", executionAuth);
       c.set("principal", { type: "execution", execution: executionAuth });
       recordAuthTrace(trace.getActiveSpan(), {

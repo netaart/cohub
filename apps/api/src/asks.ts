@@ -1,4 +1,5 @@
-import { claimAskCall, createAskService } from "@cohub/core/asks";
+import { AskError, claimAskCall, createAskService } from "@cohub/core/asks";
+import { changeHook } from "./prompt-hooks.js";
 import { publishSessionAwaitingInput } from "./awaiting-input.js";
 import { enqueueAgentTurnJob } from "./agent-turn-queue.js";
 import { createBatchDrizzlePermissionStore } from "@cohub/core/permissions";
@@ -18,6 +19,13 @@ const queue = createBullmqQueue<AskContinueJobData | NotificationSendJobData>(CO
 
 export const askService = createAskService({
   db,
+  async changeHook(input) {
+    const key = `ask:change:${input.id}:${Math.floor(Date.now() / 2000)}`;
+    const result = await redisCommandClient.multi().incr(key).expire(key, 4).exec();
+    const count = result?.[0]?.[1];
+    if (typeof count !== "number" || count > 8) throw new AskError("Too many draft updates", 429, "too_many_changes");
+    return changeHook(input);
+  },
   services: () => getSessionDomainServices(),
   permissions: createBatchDrizzlePermissionStore(db, isSpaceSuspended),
   enqueueContinue: (askId) => queue.add(ASK_SYSTEM_JOBS.continue, { askId, trace: injectTrace() }, {

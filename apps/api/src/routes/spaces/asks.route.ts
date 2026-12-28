@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AskError } from "@cohub/core/asks";
-import { ASK_POLL_MAX_MS, askAnswersSchema, createAskSchema } from "@cohub/protocol";
+import { ASK_MAX_QUESTIONS, ASK_POLL_MAX_MS, askAnswersSchema, createAskSchema } from "@cohub/protocol";
 import { askService } from "../../asks.js";
 import { readCallerTurn, readLocalCallerTurn } from "../../caller-turn.js";
 import { getAppSessionPrincipal, getExecutionPrincipal, getPreviewSessionPrincipal, requireValidId } from "../../lib/middleware.js";
@@ -74,7 +74,7 @@ router.get("/:id/sessions/:sessionId/asks/:askId", async (c) => {
   }
 });
 
-router.post("/:id/sessions/:sessionId/asks/:askId/answer", limit, async (c) => {
+for (const action of ["answer", "change"] as const) router.post(`/:id/sessions/:sessionId/asks/:askId/${action}`, limit, async (c) => {
   const scope = await sessionScope(c, "session.view");
   if (scope instanceof Response) return scope;
   // An agent, hook or App acting for someone must not answer in their name.
@@ -85,7 +85,9 @@ router.post("/:id/sessions/:sessionId/asks/:askId/answer", limit, async (c) => {
   if (!requireValidId(askId)) return c.json({ code: "ask_not_found", message: "Ask not found" }, 404);
   const parsed = askAnswersSchema.safeParse(record(await c.req.json().catch(() => null)).answers);
   if (!parsed.success) return c.json({ code: "invalid_answer", message: parsed.error.issues[0]?.message ?? "Invalid answers" }, 400);
+  if (Object.keys(parsed.data).length > ASK_MAX_QUESTIONS) return c.json({ code: "invalid_answer", message: "Too many answers" }, 400);
   try {
+    if (action === "change") return c.json(await askService.change(scope.sessionId, askId, scope.user.uuid, parsed.data));
     return c.json({ ask: await askService.answer(scope.sessionId, askId, scope.user.uuid, parsed.data) });
   } catch (error) {
     return askErrorResponse(c, error);

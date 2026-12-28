@@ -553,8 +553,9 @@ Examples:
           }
         }
 
-        if (count > 1) {
-          return await waitForGenerations(client, created, count, opts);
+        const effectiveCount = created.effectiveCount ?? count;
+        if (effectiveCount > 1) {
+          return await waitForGenerations(client, created, effectiveCount, opts);
         }
 
         if (opts.async) {

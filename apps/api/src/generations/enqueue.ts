@@ -71,20 +71,27 @@ export async function enqueueGeneration(input: EnqueueGenerationInput & { taskRu
 
 export async function enqueueGenerations(input: EnqueueGenerationInput & { count?: number; taskRunIds?: string[] }): Promise<{
   taskRunIds: string[];
+  effectiveCount: number;
   billing: BillingAccessDecision;
   holds: GenerationReserveHold[];
 }> {
   input = { ...input, content: await resolveOutputReferences(input.userId, input.content) };
-  const { declaration, parameters } = await validateGenerationRequest(input);
-  const usageType = resolveGenerationUsageType(declaration.category);
-  const context = { userId: input.userId, spaceId: input.spaceId, model: input.model };
-
-  const requestedIds = input.taskRunIds ?? Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
-  const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
+  const initial = await validateGenerationRequest(input);
+  const count = input.taskRunIds?.length ?? input.count ?? 1;
+  const base = {
+    ...initial, model: input.model, content: input.content, meta: input.meta, count,
+    usageType: resolveGenerationUsageType(initial.declaration.category), provider: initial.declaration.adapter?.type ?? null,
+    estimate: createGenerationEstimate({ ...initial, content: input.content, meta: input.meta }),
+  };
   const pass = input.gate ? await gateGeneration({
-    userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, model: input.model, provider: declaration.adapter?.type ?? null,
-    usageType, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, estimate, requestSource: input.requestSource ?? null, caller: input.gate.caller,
+    ...base, parameters: initial.parameters ?? {}, userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null,
+    requestSource: input.requestSource ?? null, caller: input.gate.caller,
   }) : null;
+  const effective = pass?.effective ?? base;
+  const { declaration, parameters, usageType, estimate } = effective;
+  input = { ...input, model: effective.model, content: effective.content, meta: effective.meta };
+  const context = { userId: input.userId, spaceId: input.spaceId, model: input.model };
+  const requestedIds = Array.from({ length: effective.count }, (_, i) => input.taskRunIds?.[i] ?? crypto.randomUUID());
   let admissions: GenerationAdmission[];
   try {
     admissions = await admitGenerations({
@@ -147,6 +154,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
   }
   await pass?.commitState?.();
   return {
+    effectiveCount: effective.count,
     taskRunIds: tasks.map((task) => task.taskRunId),
     billing: (admissions[0] as GenerationAdmission).decision,
     holds: tasks.flatMap((task) => (task.hold ? [task.hold] : [])),

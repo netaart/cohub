@@ -4,7 +4,8 @@ import { resolveGenerationUsageType } from "@cohub/billing";
 import { GENERATION_TASK_TYPE, type CreateGenerationTaskResponse, type EstimateGenerationResponse } from "@cohub/protocol/generation";
 import { createLogger } from "@cohub/infra/logging";
 import { GenerationValidationError } from "@neta-art/generation";
-import { useAuth, authzDenied, getAppSessionAppId } from "../lib/middleware.js";
+import { ASK_CHANGE_EXECUTION_SOURCE } from "@cohub/protocol";
+import { useAuth, authzDenied, getAppSessionAppId, getExecutionPrincipal } from "../lib/middleware.js";
 import { billingBlockedResponse } from "../lib/billing-blocked.js";
 import { hasPermission } from "../permissions.js";
 import { enqueueGenerations, GenerationRequestError } from "../generations/enqueue.js";
@@ -76,7 +77,7 @@ router.post("/", async (c) => {
   const turnId = requestedTurnId ?? await runtimeTurnId(sessionId, source);
 
   try {
-    const { taskRunIds, billing, holds } = await enqueueGenerations({
+    const { taskRunIds, effectiveCount, billing, holds } = await enqueueGenerations({
       userId: user.uuid,
       spaceId: request.spaceId,
       sessionId,
@@ -95,6 +96,7 @@ router.post("/", async (c) => {
     return c.json({
       taskRunId: taskRunIds[0] as string,
       taskRunIds,
+      ...(effectiveCount !== (request.count ?? 1) ? { effectiveCount } : {}),
       taskType: GENERATION_TASK_TYPE,
       status: "pending",
       billing: serializeBillingWarning(billing),
@@ -116,6 +118,8 @@ router.post("/estimate", async (c) => {
     return generationError(c, 400, "invalid_generation_request", "Invalid generation estimate request.", zodDetails(parsed.error));
   }
   const request = parsed.data;
+  const execution = getExecutionPrincipal(c);
+  if (execution?.source === ASK_CHANGE_EXECUTION_SOURCE && execution.spaceId !== request.spaceId) return authzDenied(c);
   if (!(await hasPermission(user, "generation.create", { spaceId: request.spaceId }))) return authzDenied(c);
 
   const declaration = await loadGenerationDeclaration(user.uuid, request.model);

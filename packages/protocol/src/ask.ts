@@ -9,6 +9,7 @@ export type AskQuestion =
   | (Extract<DecisionQuestion, { type: "choice" }> & { details?: Record<string, string>; multiple?: boolean });
 
 export type AskQuestionSet = {
+  defaults?: Record<string, AskAnswer>;
   state?: DecisionState;
   questions: Record<string, AskQuestion>;
 };
@@ -66,24 +67,6 @@ export const questionsSchema = (max: number) =>
 const stateImageCount = (state: unknown) =>
   Array.isArray(state) ? state.filter((item) => typeof item === "object").length : 0;
 
-export const askQuestionSetSchema = z.object({
-  state: decisionStateSchema.optional(),
-  questions: questionsSchema(ASK_MAX_QUESTIONS),
-}).superRefine((value, ctx) => {
-  if (value.state === undefined) return;
-  if (new TextEncoder().encode(JSON.stringify(value.state)).length > ASK_MAX_STATE_BYTES) {
-    ctx.addIssue({ code: "custom", path: ["state"], message: `state exceeds ${ASK_MAX_STATE_BYTES} bytes.` });
-  }
-  if (stateImageCount(value.state) > ASK_MAX_STATE_IMAGES) {
-    ctx.addIssue({ code: "custom", path: ["state"], message: `state holds at most ${ASK_MAX_STATE_IMAGES} images.` });
-  }
-});
-
-export const createAskSchema = z.object({
-  title: z.string().trim().min(1).max(ASK_MAX_TITLE_CHARS).optional(),
-  expiresInMs: z.number().int().min(60_000).max(ASK_MAX_TTL_MS).optional(),
-}).and(askQuestionSetSchema);
-
 export type AskAnswer =
   | { type: "noul"; noul: boolean; text?: string }
   | { type: "choice"; choice: string; text?: string }
@@ -100,13 +83,34 @@ export const askAnswerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: answerText }).strict(),
 ]);
 export const askAnswersSchema = z.record(z.string(), askAnswerSchema);
+export const askQuestionSetSchema = z.object({
+  defaults: askAnswersSchema.optional(),
+  state: decisionStateSchema.optional(),
+  questions: questionsSchema(ASK_MAX_QUESTIONS),
+}).superRefine((value, ctx) => {
+  const invalid = value.defaults && askAnswersError(value.questions, value.defaults, true);
+  if (invalid) ctx.addIssue({ code: "custom", message: invalid, path: ["defaults"] });
+  if (value.state === undefined) return;
+  if (new TextEncoder().encode(JSON.stringify(value.state)).length > ASK_MAX_STATE_BYTES) {
+    ctx.addIssue({ code: "custom", path: ["state"], message: `state exceeds ${ASK_MAX_STATE_BYTES} bytes.` });
+  }
+  if (stateImageCount(value.state) > ASK_MAX_STATE_IMAGES) {
+    ctx.addIssue({ code: "custom", path: ["state"], message: `state holds at most ${ASK_MAX_STATE_IMAGES} images.` });
+  }
+});
+
+export const createAskSchema = z.object({
+  title: z.string().trim().min(1).max(ASK_MAX_TITLE_CHARS).optional(),
+  expiresInMs: z.number().int().min(60_000).max(ASK_MAX_TTL_MS).optional(),
+}).and(askQuestionSetSchema);
 
 const expectedAnswer = (question: AskQuestion) => question.type === "choice" && question.multiple ? "choices" : question.type;
 
-export function askAnswersError(questions: Record<string, AskQuestion>, answers: Record<string, AskAnswer>): string | null {
+export function askAnswersError(questions: Record<string, AskQuestion>, answers: Record<string, AskAnswer>, partial = false): string | null {
   for (const key of Object.keys(answers)) if (!Object.hasOwn(questions, key)) return `Unknown question: ${key}`;
   for (const [key, question] of Object.entries(questions)) {
-    const answer = answers[key];
+    const answer = Object.hasOwn(answers, key) ? answers[key] : undefined;
+    if (!answer && partial) continue;
     if (!answer) return `Missing answer: ${key}`;
     if (answer.type === "text") continue;
     if (answer.type !== expectedAnswer(question)) return `${key} takes a ${expectedAnswer(question)} answer`;
@@ -156,6 +160,7 @@ export type Ask = AskQuestionSet & {
   requestedBy: string;
   answererId: string;
   canAnswer: boolean;
+  canChange?: boolean;
   canRetry: boolean;
   requestedAt: string;
   expiresAt: string | null;

@@ -1,5 +1,5 @@
 import type { ContentBlock } from "./core/content.js";
-import type { GenerationPolicy } from "./generation/policy.js";
+import type { GenerationContentBlock, GenerationPolicy } from "./generation/index.js";
 import type { ChatSystemMessage } from "./model/chat.js";
 import type { ChannelMessageContext } from "./space-hooks.js";
 import type { AskAnswer, AskQuestionSet } from "./ask.js";
@@ -11,6 +11,7 @@ export const PLATFORM_HOOKS_DIR = ".cohub/platform-hooks";
 export const PROMPT_HOOK_DEFAULT_TIMEOUT_SECS = 10;
 export const PROMPT_HOOK_MAX_TIMEOUT_SECS = 60;
 export const PROMPT_HOOK_BLOCK_EXIT_CODE = 2;
+export const ASK_CHANGE_EXECUTION_SOURCE = "ask_change";
 export const PROMPT_HOOK_EXECUTION_SOURCE = "prompt_hook";
 export const PROMPT_HOOK_DATA_MAX_BYTES = 16 * 1024;
 
@@ -99,10 +100,20 @@ export type TurnSpend = {
   pendingUsd: number | null;
 };
 
+export type HookChangeInput = (Omit<PromptHookInput, "ask"> | Omit<GenerationHookInput, "ask">) & {
+  ask: { id: string; answers: Record<string, AskAnswer>; data: unknown };
+};
+
+type HookGenerationBlock = Extract<GenerationContentBlock, { type: "text" }> | {
+  type: Exclude<GenerationContentBlock["type"], "text">;
+  source: { type: "url"; url: string } | { type: "base64"; mediaType: string; sha256: string };
+  meta?: Record<string, unknown>;
+};
+
 export type GenerationHookInput = HookSettings & {
   event: typeof GENERATION_HOOK_EVENT;
   context: GenerationHookContext;
-  request: { model: string; parameters: Record<string, unknown>; count: number; content: unknown[] };
+  request: { model: string; parameters: Record<string, unknown>; count: number; content: HookGenerationBlock[]; meta?: Record<string, unknown> };
   quoteUsd: number | null;
   /** Null when no agent Turn submitted the generation. */
   turn: TurnSpend | null;

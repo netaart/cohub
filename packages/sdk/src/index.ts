@@ -140,6 +140,7 @@ export type {
 } from "@cohub/protocol";
 export { CohubHttpClient, createHttpClient } from "./http.js";
 export { BillingApi } from "./apis/billing.js";
+export { generationEstimateRequest } from "./apis/generations.js";
 export { CohubClient, createCohubClient } from "./client.js";
 export { WebsocketClient, createWebsocketClient } from "./websocket.js";
 export type { WebsocketClientState } from "./websocket.js";
@@ -228,7 +229,7 @@ export { LIKE_RESOURCE_TYPES, LIKED_LABEL_SYSTEM_KEY, PINNED_LABEL_SYSTEM_KEY, i
 export type { LikeResourceType } from "@cohub/protocol";
 export { readTurnSpeech, SPEECH_CONFIG_PATH } from "@cohub/protocol";
 export { readTurnHooksMeta, PROMPT_HOOK_EVENT, PLATFORM_HOOKS_DIR } from "@cohub/protocol";
-export type { GenerationHookContext, GenerationHookInput, HookSettings, SessionHookSettings, PromptHookContext, PromptHookField, PromptHookInput, PromptHookRequest, PromptHookRun, TurnHooksMeta } from "@cohub/protocol";
+export type { GenerationHookContext, GenerationHookInput, HookChangeInput, HookSettings, SessionHookSettings, PromptHookContext, PromptHookField, PromptHookInput, PromptHookRequest, PromptHookRun, TurnHooksMeta } from "@cohub/protocol";
 export type { SpeakTurnResponse, SpeechConfig, SpeechVoice, TurnSpeech, TurnSpeechSegment } from "@cohub/protocol";
 export { parseSpaceRef } from "./space-ref.js";
 export { estimateColdResend } from "./prompt-cache.js";

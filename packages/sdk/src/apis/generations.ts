@@ -5,6 +5,7 @@ import type {
   EstimateGenerationResponse,
   GenerationTaskResult,
 } from "@cohub/protocol/generation";
+import type { GenerationHookInput } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
 import type { TaskRunDetailResponse } from "../types.js";
 
@@ -83,6 +84,14 @@ function isGenerationTaskResult(value: unknown): value is GenerationTaskResult {
     if (billing.reason !== undefined && billing.reason !== null && typeof billing.reason !== "string") return false;
   }
   return true;
+}
+
+export function generationEstimateRequest({ context, request }: Pick<GenerationHookInput, "context" | "request">): EstimateGenerationRequest {
+  return {
+    spaceId: context.spaceId,
+    ...request,
+    content: request.content.map(block => block.type === "text" ? block : { type: block.type, meta: block.meta }),
+  };
 }
 
 export class GenerationsApi {
