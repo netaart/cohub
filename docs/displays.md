@@ -33,7 +33,9 @@ Agent ── display.capture / display.input (sandbox RPC) ───────
   relay and a direct path. A direct path within 15 ms round trip, a LAN, gets 60 fps instead of 30.
   Frames come at a variable rate (a still screen sends almost none), so each RTP frame carries its
   own capture time. Signaling is one complete offer and answer (WHEP-shaped), so no trickle channel
-  exists. At most 4 viewers per Space; a session closes on DELETE, a failed connection, 30 s
+  exists. The machine first sends to the viewer's addresses a second after it answered: some NATs block
+  a path for good when the far side sends on it first. It tries public addresses, then the viewer's
+  relays, then private ones, a second apart. At most 4 viewers per Space; a session closes on DELETE, a failed connection, 30 s
   without a ping, 12 h, or shutdown.
 - **Viewers** ping every 5 s; the SDK closes a session as `lost` when two pings in a row go
   unanswered (10 s) or its control channel drops without a closing message. The web viewer retries a link

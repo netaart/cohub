@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -192,5 +195,59 @@ func TestSessionStreamsAndAcceptsInput(t *testing.T) {
 	}
 	if manager.Count() != 0 || manager.Close(id, "") {
 		t.Fatal("session must be gone after close")
+	}
+}
+
+func TestSessionLetsTheViewerSendFirst(t *testing.T) {
+	manager, _ := newTestManager(t)
+	offer, candidates := splitCandidates(newViewer(t).pc.LocalDescription().SDP)
+	var host string
+	for _, candidate := range slices.Concat(candidates...) {
+		if fields := strings.Fields(candidate); fields[2] == "udp" && net.ParseIP(fields[4]).To4() != nil {
+			host = fields[4]
+		}
+	}
+	if host == "" {
+		t.Skip("no IPv4 address to be reached at")
+	}
+	silent, err := net.ListenPacket("udp4", net.JoinHostPort(host, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	offer += fmt.Sprintf("a=candidate:1 1 udp 2130706431 %s %d typ host\r\n", host, silent.LocalAddr().(*net.UDPAddr).Port)
+
+	const id = "0b5f7c2e-8c1d-4a3e-9f6b-2d7a1c9e4b11"
+	if _, err := manager.Open(context.Background(), OpenParams{SessionID: id, Display: "main", Offer: offer}); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(id, "")
+	answered := time.Now()
+	_ = silent.SetReadDeadline(answered.Add(viewerHeadStart + 5*time.Second))
+	if _, _, err := silent.ReadFrom(make([]byte, 1500)); err != nil {
+		t.Fatalf("the machine never reached out: %v", err)
+	}
+	if waited := time.Since(answered); waited < viewerHeadStart*9/10 {
+		t.Fatalf("the machine sent %v after its answer, before the viewer could", waited)
+	}
+}
+
+func TestViewerAddressesAreTriedDirectOnesFirst(t *testing.T) {
+	const (
+		private = "1 1 udp 2122260223 192.168.1.3 5000 typ host"
+		hidden  = "2 1 udp 2122260223 3f2a.local 5001 typ host"
+		relayed = "3 1 udp 41885439 104.30.150.202 5002 typ relay raddr 203.0.113.7 rport 5003"
+		direct  = "4 1 udp 1686052607 203.0.113.7 5003 typ srflx raddr 192.168.1.3 rport 5000"
+	)
+	offer := "v=0\r\n"
+	for _, candidate := range []string{private, hidden, relayed, direct} {
+		offer += "a=candidate:" + candidate + "\r\n"
+	}
+	description, groups := splitCandidates(offer + "a=end-of-candidates\r\na=mid:0\r\n")
+	if want := "v=0\r\na=mid:0\r\n"; description != want {
+		t.Fatalf("description %q, want %q", description, want)
+	}
+	if want := [][]string{{direct}, {relayed}, {private, hidden}}; !slices.EqualFunc(groups, want, slices.Equal) {
+		t.Fatalf("groups %q, want %q", groups, want)
 	}
 }
