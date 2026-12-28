@@ -12,7 +12,9 @@ import (
 type link struct {
 	mu       sync.Mutex
 	estimate int
+	loss     float64
 	allowed  int
+	held     bool
 	broke    int // what was allowed when the estimate last fell
 	brokeAt  time.Time
 	sizes    [linkSlots]int // bytes sent in each slot of the last seconds
@@ -31,6 +33,12 @@ const (
 	linkWary   = 0.8
 	linkForget = time.Minute
 	linkFalls  = 5 * time.Second // a drop comes in several steps
+	// A delay spike with no loss says the queue was briefly busy, not that
+	// the link is much smaller than it just carried. Such a drop steps down
+	// once by the share asked, then waits for the estimate to recover or for
+	// loss to speak; otherwise a still screen cuts the rate to nothing.
+	linkLoss = 0.03
+	linkStep = 0.85
 	// Allows what encoders start with.
 	initialEstimate = display.DefaultBitrate * 20 / 17
 )
@@ -54,10 +62,11 @@ func (l *link) sent(size int, now time.Time) (again bool) {
 	return l.slot != last
 }
 
-func (l *link) estimated(bitrate int) {
+func (l *link) estimated(bitrate int, loss float64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.estimate = bitrate
+	l.loss = loss
 }
 
 func (l *link) allow(now time.Time) int {
@@ -71,11 +80,23 @@ func (l *link) allow(now time.Time) int {
 	for _, size := range l.sizes {
 		busiest = max(busiest, size)
 	}
-	proven := int(linkProven * float64(busiest*8) / linkSlot.Seconds())
+	sent := float64(busiest*8) / linkSlot.Seconds()
+	proven := int(linkProven * sent)
 	if l.allowed == 0 {
 		l.allowed = l.estimate
 	}
 	allowed := min(int(linkShare*float64(l.estimate)), max(l.allowed, proven))
+	switch {
+	case allowed >= l.allowed:
+		l.held = false
+	case l.loss >= linkLoss:
+		l.held = false
+	case l.held:
+		allowed = l.allowed
+	default:
+		allowed = max(allowed, int(linkStep*float64(l.allowed)))
+		l.held = true
+	}
 	if float64(allowed) < linkBroke*float64(l.allowed) && now.Sub(l.brokeAt) > linkFalls {
 		l.broke, l.brokeAt = l.allowed, now
 	}
