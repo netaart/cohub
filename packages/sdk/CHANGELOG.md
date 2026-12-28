@@ -1,5 +1,28 @@
 # @neta-art/cohub
 
+## 13.56.0
+
+### Minor Changes
+
+- baf5f98: `cohub boards inspect --animation <id>` checks a whole animation without drawing it and lists cropped text, tracks that snap when they take over, jumps, loop seams, fast flashing, overlaps and low contrast, each with its time; it used to measure time 0 only, which `--at 0` still does. `boards export --sheet` draws many moments in one image, and `--patch` on `inspect`, `export` and `simulate` previews a change without saving it. `cohub boards inspect --animation <id>` 现在会在不绘制画面的情况下检查整段动画，列出被裁切的文字、轨道接管时的跳变、瞬移、循环接缝、频闪、重叠和低对比度，并附上时间；此前它只测量第 0 毫秒，如需此行为请使用 `--at 0`。`boards export --sheet` 可把多个时刻画进一张图；`inspect`、`export` 和 `simulate` 的 `--patch` 可在不保存的情况下预览改动。
+- 65d7248: A Feishu connection action that Feishu refuses now fails with `connection_provider_rejected` (400) instead of a 502, and its error body carries `upstream` with Feishu's `code`, `message` and `logId`. `cohub connections run` prints the log ID, and names Cloudflare errors with their ray ID. A Feishu message's `content` string must be a JSON object. 飞书拒绝连接动作时，现在返回 `connection_provider_rejected`（400）而不是 502，错误内容新增 `upstream`，包含飞书的 `code`、`message` 和 `logId`。`cohub connections run` 会显示日志 ID，遇到 Cloudflare 错误时显示其名称和 ray ID。飞书消息的 `content` 为字符串时必须是 JSON 对象。
+- 1866423: Discord channels can declare message context menu commands with `type: "message"` in `config.commands`. Both slash and message commands support `nameLocalizations` and report the invoker's `locale`. Message commands include `targetMessage`, and `reply_command` can suppress link previews with `suppressEmbeds`. Discord 渠道可在 `config.commands` 中用 `type: "message"` 声明消息右键命令。斜杠命令和消息命令均支持 `nameLocalizations`，并提供调用者的 `locale`。消息命令包含 `targetMessage`，`reply_command` 可用 `suppressEmbeds` 隐藏链接预览。
+- 4e52db9: A shared screen's full screen now shows just the picture, with a toolbar that tucks away after a few seconds and can be pinned. Scrolling follows the picture frame by frame, the view can show the original size or zoom in and out, a **Shortcuts** menu sends keys the browser keeps for itself, and on a phone full screen turns to landscape and stays awake. 共享屏幕的全屏现在只显示画面，工具栏几秒后自动收起并可固定；滚动逐帧跟随画面；可切换到原始大小或放大缩小；新增 **快捷键** 菜单发送浏览器自己占用的按键；手机上全屏会自动横屏并保持亮屏。
+- fe19126: Show the machine's clipboard and draw its pointer in the web viewer
+  
+  - Add a **Clipboard** panel to the web display viewer that shows text copied on the machine, copies it to the current device, and lets a controller send text to the machine's clipboard (macOS, Windows, and Linux with `xclip`/`xsel` or a desktop portal that allows clipboard access).
+  - On macOS and Windows the machine reports its pointer position and shape instead of drawing it into the picture; the viewer draws the pointer itself, so it stays sharp and follows more smoothly on slow links.
+  
+  网页查看器可查看和写入机器剪贴板，并由查看器绘制机器指针
+  
+  - 网页端屏幕查看器新增 **剪贴板** 面板：查看机器上复制的文本、复制到当前设备，控制者还可把文本写入机器剪贴板供机器上的应用使用（支持 macOS、Windows，以及安装了 `xclip`/`xsel` 或允许剪贴板访问的桌面门户的 Linux 桌面）。
+  - macOS 和 Windows 上，机器改为报告指针位置与形状，不再把指针画进画面；查看器自行绘制指针，慢网下依然清晰、跟手。
+- d12b6df: A shared screen holds up better on a slow connection: it now lowers the frame rate and then the resolution before it breaks into blocks, and a picture that stops moving turns sharp. The viewer has a **Picture quality** menu with **Automatic**, **Sharpness first** and **Smoothness first**; in the SDK it is `setQuality` on a display connection. 网络较慢时，共享屏幕的画面更稳定：现在会先降低帧率、再降低分辨率，明显减少马赛克；画面静止后会变清晰。查看器新增 **画质** 菜单，可选 **自动**、**画质优先** 和 **速度优先**；SDK 中对应显示连接的 `setQuality`。
+
+### Patch Changes
+
+- 825f2c6: The Board transport's `next()` now plays on from a pause marker instead of skipping to the following one, lands on the next pause while playing, and its snapshot has `held`. A stage's `safeRect` now also places the shot of a level animation camera. `cohub boards export` no longer needs `ffprobe` to add sound to a video. 画板播放控制的 `next()` 停在暂停标记时会继续播放，不再直接跳到下一个；播放中则停到下一个暂停标记，快照新增 `held`。舞台的 `safeRect` 现在也用于放置水平视角的动画镜头。`cohub boards export` 导出带声音的视频时不再需要 `ffprobe`。
+
 ## 13.55.0
 
 ### Minor Changes
