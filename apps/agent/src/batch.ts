@@ -322,11 +322,11 @@ export async function loadClaimedTurnBatch(owner: TurnRow, database: Pick<typeof
   return { ownerTurn: owner, turns, mergedTurns: turns.slice(0, -1), executionBatch: createExecutionBatch(turns) };
 }
 
-export async function hasPendingAgentTurn({ sessionId }: AgentTurnJobData) {
+export async function hasPendingAgentTurn({ sessionId }: Pick<AgentTurnJobData, "sessionId">) {
   const [turn] = await db.execute(sql`
     select 1 from v2.session_turns
     where session_id = ${sessionId} and execution_kind = 'agent'
-      and (status in ('running', 'abort_requested') or (status = 'queued' and intent in ('steer', 'followup')))
+      and (status in ('running', 'abort_requested', 'suspended') or (status = 'queued' and intent in ('steer', 'followup')))
     limit 1
   `);
   return Boolean(turn);

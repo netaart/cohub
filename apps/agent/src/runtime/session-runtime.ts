@@ -466,6 +466,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     },
     async reload() {
       await configureToolsState(runtimeTools, { force: true });
+      agent.state.messages = options.sessionManager.buildSessionContext().messages;
     },
     async abort() {
       retryCancelled = true;

@@ -46,8 +46,8 @@ async function syncGenerationMessagesToSessionFile(sessionId: string, sessionMan
       ...(typeof beforeTurnSequence === "number" ? [sql`${sessionTurns.sequence} < ${beforeTurnSequence}`] : []),
       sql`${sessionMessages.meta}->>'messageKind' in ('generation_request', 'generation_result')`,
     )).orderBy(asc(sessionMessages.sequence));
-  if (rows.length === 0) return [];
-  return appendTerminalGenerationMessages(rows.map((row) => row.message), sessionManager);
+  if (rows.length === 0) return;
+  await appendTerminalGenerationMessages(rows.map((row) => row.message), sessionManager);
 }
 
 function summarizeToolArgs(toolName: string, args: unknown): string {
@@ -506,9 +506,8 @@ export async function loadOrCreateSessionHandle(input: {
     if (reusableKey === promptWorkspace) {
       existing.spaceOwnerUserId = spaceOwnerUserId;
       if (!existing.currentUserMessageId && syncCloudContext(existing.sessionManager, await loadDurableContext(existing.sessionManager), projectionOptions)) {
+        await syncGenerationMessagesToSessionFile(input.sessionId, existing.sessionManager, input.beforeTurnSequence);
         await existing.session.reload();
-        const appended = await syncGenerationMessagesToSessionFile(input.sessionId, existing.sessionManager, input.beforeTurnSequence);
-        if (appended.length > 0) existing.session.agent.state.messages.push(...appended);
       }
       logger.debug(`[Session] reuse sessionId=${input.sessionId} spaceId=${input.spaceId}`);
       return existing;
