@@ -1,5 +1,12 @@
 # @neta-art/cohub-cli
 
+## 10.59.2
+
+### Patch Changes
+
+- Updated dependencies [0b1376e]
+  - @neta-art/cohub@13.56.1
+
 ## 10.59.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @neta-art/cohub
 
+## 13.56.1
+
+### Patch Changes
+
+- 0b1376e: Keep machine displays sharp by starting at the 2 Mbps picture quality they had before, instead of 800 kbps.
+
 ## 13.56.0
 
 ### Minor Changes
