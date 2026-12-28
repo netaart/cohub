@@ -1,10 +1,28 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { loginShellEnv } from "../src/host/login-env.js";
 import { appendCliToPath } from "../src/runtime/cli-path.js";
+
+function processRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+    if (state === "Z") return false;
+  } catch {
+    // /proc is Linux-only; kill(pid, 0) already succeeded.
+  }
+  return true;
+}
 
 const unix = { skip: process.platform === "win32" };
 
@@ -77,12 +95,12 @@ test("loginShellEnv works with /bin/sh and never executes POSIX $ENV", unix, asy
   assert.ok(env.PATH?.split(delimiter).includes(`${dir}/bin`));
 });
 
-test("loginShellEnv enforces timeout and SIGKILLs TERM-resistant descendants even after the shell leader exits", unix, async (t) => {
+test("loginShellEnv SIGKILLs TERM-resistant descendants even when the caller process exits right after abort", unix, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "login-env-timeout-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const helperPidFile = join(dir, "helper.pid");
   const shell = join(dir, "stuck-shell");
-  // Shell leader exits on SIGTERM while its helper ignores SIGTERM; group SIGKILL must still reap the helper.
+  // Shell leader exits on SIGTERM while its helper ignores SIGTERM; the caller has no extra timers keeping it alive.
   writeFileSync(
     shell,
     `#!/bin/sh
@@ -91,24 +109,21 @@ sleep 30
 `,
     { mode: 0o700 },
   );
+  const modulePath = fileURLToPath(new URL("../src/host/login-env.ts", import.meta.url));
+  const runner = `
+import { loginShellEnv } from ${JSON.stringify(modulePath)};
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 250);
+const env = await loginShellEnv({ HOME: ${JSON.stringify(dir)}, SHELL: ${JSON.stringify(shell)}, PATH: "/usr/bin:/bin" }, { signal: controller.signal, timeoutMs: 10_000 });
+if (env !== null) process.exit(2);
+`;
   const started = Date.now();
-  const env = await loginShellEnv({ HOME: dir, SHELL: shell, PATH: "/usr/bin:/bin" }, { timeoutMs: 250 });
-  assert.equal(env, null);
-  assert.ok(Date.now() - started < 3_000);
+  const res = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", runner], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(Date.now() - started < 5_000);
   const helperPid = Number(readFileSync(helperPidFile, "utf8").trim());
   assert.ok(Number.isSafeInteger(helperPid) && helperPid > 0);
-  const deadline = Date.now() + 2_000;
-  let alive = true;
-  while (Date.now() < deadline) {
-    try {
-      process.kill(helperPid, 0);
-    } catch {
-      alive = false;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.equal(alive, false, "TERM-resistant descendant should be SIGKILLed with its process group");
+  assert.equal(processRunning(helperPid), false, "TERM-resistant descendant must be dead before caller exits");
 });
 
 test("loginShellEnv cancels promptly when AbortSignal aborts", unix, async (t) => {
