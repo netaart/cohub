@@ -35,12 +35,13 @@ type SocketParams struct {
 }
 
 type socketMessage struct {
-	Type       string      `json:"type"`
-	ID         *int64      `json:"id"`
-	Size       int         `json:"size"`
-	Session    string      `json:"session"`
-	SDP        string      `json:"sdp"`
-	ICEServers []ICEServer `json:"iceServers"`
+	Type       string             `json:"type"`
+	ID         *int64             `json:"id"`
+	Size       int                `json:"size"`
+	Session    string             `json:"session"`
+	SDP        string             `json:"sdp"`
+	ICEServers []ICEServer        `json:"iceServers"`
+	Clipboard  *display.Clipboard `json:"clipboard,omitempty"`
 }
 
 // socketViewer watches over a Socket: stills until WebRTC carries the picture,
@@ -148,6 +149,17 @@ func (v *socketViewer) read() error {
 			v.mu.Lock()
 			v.edge = message.Size
 			v.mu.Unlock()
+		case "clipboard":
+			if v.input != nil && message.Clipboard != nil {
+				text := message.Clipboard.Text
+				v.tasks.Go(func() {
+					ctx, cancel := context.WithTimeout(v.ctx, 5*time.Second)
+					defer cancel()
+					if err := v.manager.hub.SetClipboard(ctx, v.params.Display, text); err != nil {
+						v.send(controlMessage{Type: "error", Code: display.ErrorCode(err), Message: err.Error()})
+					}
+				})
+			}
 		case "pause", "resume":
 			v.mu.Lock()
 			v.paused = message.Type == "pause"

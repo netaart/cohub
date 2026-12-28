@@ -32,6 +32,14 @@ func (p *ProviderConn) SetFocus(display string, focus *Focus) error {
 	return p.wire.writeJSON(wireMessage{Type: "focus", Display: display, Focus: focus})
 }
 
+func (p *ProviderConn) SetCursor(display string, cursor ScreenCursor) error {
+	return p.wire.writeJSON(wireMessage{Type: "cursor", Display: display, Cursor: &cursor})
+}
+
+func (p *ProviderConn) SetClipboard(display string, clipboard Clipboard) error {
+	return p.wire.writeJSON(wireMessage{Type: "clipboard", Display: display, Clipboard: &clipboard})
+}
+
 func (p *ProviderConn) Changed(display string) error {
 	return p.wire.writeJSON(wireMessage{Type: "changed", Display: display})
 }

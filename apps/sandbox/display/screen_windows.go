@@ -125,7 +125,7 @@ func (s *windowsScreen) size() (int, int) {
 
 func (s *windowsScreen) Info() (Info, error) {
 	width, height := s.size()
-	return Info{ID: "screen", Name: s.name, Width: width, Height: height, Capture: true, Input: true, Desktop: true, Platform: "windows", Focus: true, Windows: true}, nil
+	return Info{ID: "screen", Name: s.name, Width: width, Height: height, Capture: true, Input: true, Desktop: true, Platform: "windows", Focus: true, Windows: true, Pointer: true, Clipboard: true}, nil
 }
 
 type guiThreadInfo struct {
@@ -178,7 +178,7 @@ func isPasswordEdit(window uintptr) bool {
 
 func (s *windowsScreen) Source(fps int) []string {
 	width, height := s.size()
-	return []string{"-f", "gdigrab", "-draw_mouse", "1", "-framerate", fmt.Sprint(fps),
+	return []string{"-f", "gdigrab", "-draw_mouse", "0", "-framerate", fmt.Sprint(fps),
 		"-offset_x", "0", "-offset_y", "0", "-video_size", fmt.Sprintf("%dx%d", width, height), "-i", "desktop"}
 }
 
@@ -454,4 +454,129 @@ func (s *windowsScreen) Close() error {
 	s.button = ""
 	clear(s.keys)
 	return nil
+}
+
+var (
+	procLoadCursorW                = user32.NewProc("LoadCursorW")
+	procOpenClipboard              = user32.NewProc("OpenClipboard")
+	procCloseClipboard             = user32.NewProc("CloseClipboard")
+	procEmptyClipboard             = user32.NewProc("EmptyClipboard")
+	procGetClipboardData           = user32.NewProc("GetClipboardData")
+	procSetClipboardData           = user32.NewProc("SetClipboardData")
+	procIsClipboardFormatAvailable = user32.NewProc("IsClipboardFormatAvailable")
+	kernel32                       = windows.NewLazySystemDLL("kernel32.dll")
+	procGlobalAlloc                = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock                 = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock               = kernel32.NewProc("GlobalUnlock")
+	procGlobalFree                 = kernel32.NewProc("GlobalFree")
+	procGlobalSize                 = kernel32.NewProc("GlobalSize")
+)
+
+const (
+	cfUnicodeText = 13
+	gmemMoveable  = 0x0002
+)
+
+var systemCursors = []struct {
+	id    uintptr
+	shape string
+}{
+	{32512, "default"},    // IDC_ARROW
+	{32513, "text"},       // IDC_IBEAM
+	{32514, "wait"},       // IDC_WAIT
+	{32515, "crosshair"},  // IDC_CROSS
+	{32516, "default"},    // IDC_UPARROW
+	{32642, "nwseResize"}, // IDC_SIZENWSE
+	{32643, "neswResize"}, // IDC_SIZENESW
+	{32644, "ewResize"},   // IDC_SIZEWE
+	{32645, "nsResize"},   // IDC_SIZENS
+	{32646, "move"},       // IDC_SIZEALL
+	{32648, "notAllowed"}, // IDC_NO
+	{32649, "pointer"},    // IDC_HAND
+	{32650, "progress"},   // IDC_APPSTARTING
+	{32651, "help"},       // IDC_HELP
+}
+
+func (s *windowsScreen) Cursor() (ScreenCursor, error) {
+	cursor := cursorInfo{Size: uint32(unsafe.Sizeof(cursorInfo{}))}
+	if ok, _, err := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&cursor))); ok == 0 {
+		return ScreenCursor{}, fmt.Errorf("read the pointer: %w", err)
+	}
+	if cursor.Flags&cursorShowing == 0 {
+		return ScreenCursor{Shape: "default"}, nil
+	}
+	shape := "default"
+	for _, known := range systemCursors {
+		if handle, _, _ := procLoadCursorW.Call(0, known.id); handle != 0 && handle == cursor.Cursor {
+			shape = known.shape
+			break
+		}
+	}
+	width, height := s.size()
+	if width <= 0 || height <= 0 {
+		return ScreenCursor{}, errorf(CodeUnavailable, "no screen to point at")
+	}
+	return ScreenCursor{X: float64(cursor.X) / float64(width), Y: float64(cursor.Y) / float64(height), Shape: shape, Visible: true}, nil
+}
+
+func (s *windowsScreen) Clipboard(context.Context) (string, error) {
+	if ok, _, _ := procIsClipboardFormatAvailable.Call(cfUnicodeText); ok == 0 {
+		return "", nil
+	}
+	if ok, _, err := procOpenClipboard.Call(0); ok == 0 {
+		return "", fmt.Errorf("open the clipboard: %w", err)
+	}
+	defer procCloseClipboard.Call()
+	handle, _, _ := procGetClipboardData.Call(cfUnicodeText)
+	if handle == 0 {
+		return "", nil
+	}
+	ptr, _, _ := procGlobalLock.Call(handle)
+	if ptr == 0 {
+		return "", nil
+	}
+	defer procGlobalUnlock.Call(handle)
+	size, _, _ := procGlobalSize.Call(handle)
+	if size < 2 {
+		return "", nil
+	}
+	return windows.UTF16ToString(unsafe.Slice((*uint16)(syscallPointer(ptr)), size/2)), nil
+}
+
+func (s *windowsScreen) SetClipboard(_ context.Context, text string) error {
+	if text == "" {
+		return nil
+	}
+	utf16, err := windows.UTF16FromString(text)
+	if err != nil {
+		return err
+	}
+	handle, _, err := procGlobalAlloc.Call(gmemMoveable, uintptr(len(utf16)*2))
+	if handle == 0 {
+		return fmt.Errorf("reserve clipboard memory: %w", err)
+	}
+	ptr, _, _ := procGlobalLock.Call(handle)
+	if ptr == 0 {
+		procGlobalFree.Call(handle)
+		return fmt.Errorf("lock clipboard memory: %w", err)
+	}
+	copy(unsafe.Slice((*uint16)(syscallPointer(ptr)), len(utf16)), utf16)
+	procGlobalUnlock.Call(handle)
+	if ok, _, err := procOpenClipboard.Call(0); ok == 0 {
+		procGlobalFree.Call(handle)
+		return fmt.Errorf("open the clipboard: %w", err)
+	}
+	defer procCloseClipboard.Call()
+	procEmptyClipboard.Call()
+	if ok, _, err := procSetClipboardData.Call(cfUnicodeText, handle); ok == 0 {
+		procGlobalFree.Call(handle)
+		return fmt.Errorf("set the clipboard: %w", err)
+	}
+	return nil
+}
+
+// syscallPointer turns an address returned by a syscall back into a pointer
+// without tripping vet's check on uintptr conversions.
+func syscallPointer(address uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&address))
 }

@@ -1,10 +1,12 @@
 import {
 	type DisplayAgentPointer,
+	type DisplayClipboard,
 	type DisplayConnectionStats,
 	type DisplayCursor,
 	type DisplayFocus,
 	type DisplayInfo,
 	type DisplayLink,
+	type DisplayScreenCursor,
 	HttpError,
 } from "@neta-art/cohub";
 import {
@@ -61,6 +63,8 @@ export function createDisplayView(
 	let focus = $state<DisplayFocus | null>(null);
 	let pointer = $state<DisplayAgentPointer | null>(null);
 	let cursors = $state<DisplayCursor[]>([]);
+	let screenCursor = $state<DisplayScreenCursor | null>(null);
+	let clipboard = $state<DisplayClipboard | null>(null);
 	let inputError = $state(0);
 	let wanted = false;
 	let opening = false;
@@ -107,6 +111,8 @@ export function createDisplayView(
 			connection = next;
 			display = next.display;
 			focus = next.focus;
+			screenCursor = next.screenCursor ?? null;
+			clipboard = next.clipboard ?? null;
 			stream = next.stream;
 			next.on("stream", (value) => {
 				if (current === generation) stream = value;
@@ -123,6 +129,12 @@ export function createDisplayView(
 			});
 			next.on("cursors", (value) => {
 				if (current === generation) cursors = value;
+			});
+			next.on("screenCursor", (value) => {
+				if (current === generation) screenCursor = value;
+			});
+			next.on("clipboard", (value) => {
+				if (current === generation) clipboard = value;
 			});
 			next.on("error", () => {
 				inputError += 1;
@@ -165,6 +177,8 @@ export function createDisplayView(
 		focus = null;
 		pointer = null;
 		cursors = [];
+		screenCursor = null;
+		clipboard = null;
 		if (!wanted) {
 			phase = { kind: "idle" };
 			return;
@@ -225,6 +239,8 @@ export function createDisplayView(
 		focus = null;
 		pointer = null;
 		cursors = [];
+		screenCursor = null;
+		clipboard = null;
 		waiting = false;
 		nudgedWhileOpening = false;
 		current?.close();
@@ -255,6 +271,15 @@ export function createDisplayView(
 		},
 		get cursors() {
 			return cursors;
+		},
+		get screenCursor() {
+			return screenCursor;
+		},
+		get clipboard() {
+			return clipboard;
+		},
+		setClipboard(text: string) {
+			connection?.setClipboard?.(text);
 		},
 		get inputError() {
 			return inputError;

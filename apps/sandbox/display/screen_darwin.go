@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
 )
 
 func platformDialer(spec string, _ Consent, logger *slog.Logger) (Dialer, error) {
@@ -43,6 +44,11 @@ var requestCaptureOnce sync.Once
 
 type cgPoint struct{ X, Y float64 }
 
+type cgRect struct {
+	Origin cgPoint
+	Size   cgPoint
+}
+
 var cg struct {
 	mainDisplay      func() uint32
 	pixelsWide       func(uint32) uintptr
@@ -56,6 +62,9 @@ var cg struct {
 	createSource     func(state int32) uintptr
 	setIntegerField  func(event uintptr, field uint32, value int64)
 	post             func(tap uint32, event uintptr)
+	eventCreate      func(source uintptr) uintptr
+	eventLocation    func(event uintptr) cgPoint
+	displayBounds    func(display uint32) cgRect
 	preflightCapture func() bool
 	requestCapture   func() bool
 	trusted          func() bool
@@ -109,6 +118,7 @@ func loadQuartz() error {
 			"CGEventCreateMouseEvent": &cg.mouseEvent, "CGEventCreateKeyboardEvent": &cg.keyboardEvent,
 			"CGEventKeyboardSetUnicodeString": &cg.setUnicodeString, "CGEventCreateScrollWheelEvent2": &cg.scrollEvent,
 			"CGEventSetFlags": &cg.setFlags, "CGEventGetFlags": &cg.getFlags, "CGEventSourceCreate": &cg.createSource, "CGEventSetIntegerValueField": &cg.setIntegerField, "CGEventPost": &cg.post,
+			"CGEventCreate": &cg.eventCreate, "CGEventGetLocation": &cg.eventLocation, "CGDisplayBounds": &cg.displayBounds,
 			"CGPreflightScreenCaptureAccess": &cg.preflightCapture, "CGRequestScreenCaptureAccess": &cg.requestCapture,
 			"CGImageGetWidth": &cg.imageWidth, "CGImageGetHeight": &cg.imageHeight, "CGImageGetBytesPerRow": &cg.imageBytesPerRow, "CGImageGetBitsPerPixel": &cg.imageBitsPerPx,
 			"CGImageGetDataProvider": &cg.imageProvider, "CGDataProviderCopyData": &cg.providerCopyData,
@@ -254,6 +264,7 @@ func (s *macScreen) Info() (Info, error) {
 	info := Info{
 		ID: "screen", Name: s.name, Width: int(width), Height: int(height),
 		Capture: cg.preflightCapture(), Input: cg.trusted(), Desktop: true, Platform: "macos", Tree: cg.trusted(), Focus: cg.trusted(), Windows: true,
+		Pointer: true, Clipboard: true,
 	}
 	if !info.Capture {
 		info.Needs = append(info.Needs, "screenRecording")
@@ -268,7 +279,7 @@ func (s *macScreen) Source(fps int) []string {
 	if !cg.preflightCapture() {
 		return nil
 	}
-	return []string{"-f", "avfoundation", "-capture_cursor", "1", "-pixel_format", "nv12", "-framerate", fmt.Sprint(fps), "-i", "Capture screen 0:none"}
+	return []string{"-f", "avfoundation", "-capture_cursor", "0", "-pixel_format", "nv12", "-framerate", fmt.Sprint(fps), "-i", "Capture screen 0:none"}
 }
 
 func (s *macScreen) Capture(ctx context.Context) (image.Image, error) {
@@ -533,6 +544,89 @@ func (s *macScreen) Close() error {
 	if s.activity != 0 {
 		cg.releaseActivity(s.activity)
 		s.activity, s.activeAt = 0, time.Time{}
+	}
+	return nil
+}
+
+var appkitOnce sync.Once
+
+func (s *macScreen) Cursor() (ScreenCursor, error) {
+	event := cg.eventCreate(0)
+	if event == 0 {
+		return ScreenCursor{}, errorf(CodeFailed, "read the pointer")
+	}
+	at := cg.eventLocation(event)
+	cg.release(event)
+	bounds := cg.displayBounds(s.display)
+	if bounds.Size.X <= 0 || bounds.Size.Y <= 0 {
+		return ScreenCursor{}, errorf(CodeUnavailable, "no screen to point at")
+	}
+	return ScreenCursor{
+		X:       (at.X - bounds.Origin.X) / bounds.Size.X,
+		Y:       (at.Y - bounds.Origin.Y) / bounds.Size.Y,
+		Shape:   macCursorShape(),
+		Visible: true,
+	}, nil
+}
+
+var macCursors = []struct {
+	selector string
+	shape    string
+}{
+	{"arrowCursor", "default"},
+	{"IBeamCursor", "text"},
+	{"pointingHandCursor", "pointer"},
+	{"openHandCursor", "grab"},
+	{"closedHandCursor", "grabbing"},
+	{"crosshairCursor", "crosshair"},
+	{"operationNotAllowedCursor", "notAllowed"},
+	{"resizeLeftRightCursor", "ewResize"},
+	{"resizeUpDownCursor", "nsResize"},
+	{"contextualMenuCursor", "default"},
+	{"dragCopyCursor", "pointer"},
+	{"dragLinkCursor", "pointer"},
+}
+
+func macCursorShape() string {
+	appkitOnce.Do(func() {
+		_, _ = openFramework("/System/Library/Frameworks/AppKit.framework/AppKit")
+	})
+	class := objc.GetClass("NSCursor")
+	if class == 0 {
+		return "default"
+	}
+	current := objc.ID(class).Send(sel("currentSystemCursor"))
+	if current == 0 {
+		return "default"
+	}
+	for _, known := range macCursors {
+		if objc.ID(class).Send(sel(known.selector)) == current {
+			return known.shape
+		}
+	}
+	return "default"
+}
+
+func (s *macScreen) Clipboard(ctx context.Context) (string, error) {
+	runCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, "/usr/bin/pbpaste").Output()
+	if err != nil {
+		return "", fmt.Errorf("read the clipboard: %w", err)
+	}
+	return string(out), nil
+}
+
+func (s *macScreen) SetClipboard(ctx context.Context, text string) error {
+	if text == "" {
+		return nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "/usr/bin/pbcopy")
+	cmd.Stdin = strings.NewReader(text)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("set the clipboard: %w", err)
 	}
 	return nil
 }

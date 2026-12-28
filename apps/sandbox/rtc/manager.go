@@ -166,6 +166,8 @@ func (m *Manager) greeting(id string, control bool) controlMessage {
 	if control {
 		ready.Focus = m.hub.Focus(id)
 	}
+	ready.Cursor = m.hub.RemoteCursor(id)
+	ready.Clipboard = m.hub.Clipboard(id)
 	return ready
 }
 
@@ -177,8 +179,22 @@ func (m *Manager) follow(id string, control bool, tell func(controlMessage)) (st
 			}
 		}
 	})
+	stopCursor := m.hub.OnCursor(func(displayID string, cursor *display.ScreenCursor) {
+		if displayID == id {
+			tell(controlMessage{Type: "screenCursor", Cursor: cursor})
+		}
+	})
+	stopClipboard := m.hub.OnClipboard(func(displayID string, clipboard *display.Clipboard) {
+		if displayID == id {
+			tell(controlMessage{Type: "clipboard", Clipboard: clipboard})
+		}
+	})
 	if !control {
-		return stopDisplays
+		return func() {
+			stopDisplays()
+			stopCursor()
+			stopClipboard()
+		}
 	}
 	stopFocus := m.hub.OnFocus(func(focused string, focus *display.Focus) {
 		if focused == id {
@@ -187,6 +203,8 @@ func (m *Manager) follow(id string, control bool, tell func(controlMessage)) (st
 	})
 	return func() {
 		stopDisplays()
+		stopCursor()
+		stopClipboard()
 		stopFocus()
 	}
 }

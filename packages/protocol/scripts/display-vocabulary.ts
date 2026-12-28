@@ -31,6 +31,7 @@ const lists = {
   elementActions: display.DISPLAY_ELEMENT_ACTIONS,
   kinds: display.DISPLAY_KINDS,
   qualities: display.DISPLAY_QUALITIES,
+  cursorShapes: display.DISPLAY_CURSOR_SHAPES,
   effects: display.DISPLAY_EFFECTS,
   actStops: display.DISPLAY_ACT_STOPS,
   stopNexts: display.DISPLAY_STOP_NEXTS,
@@ -65,6 +66,7 @@ const limits = {
   maxHandoverMs: display.DISPLAY_HANDOVER_MAX_MS,
   maxHandoverWaitMs: display.DISPLAY_HANDOVER_WAIT_MS,
   maxWindows: display.DISPLAY_WINDOWS_MAX,
+  maxClipboardLen: display.DISPLAY_CLIPBOARD_MAX,
   cursorIntervalMs: display.DISPLAY_CURSOR_INTERVAL_MS,
 };
 

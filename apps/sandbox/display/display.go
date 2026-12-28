@@ -7,31 +7,34 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Info struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Width    int       `json:"width"`
-	Height   int       `json:"height"`
-	Stream   bool      `json:"stream"`
-	Capture  bool      `json:"capture"`
-	Input    bool      `json:"input"`
-	System   []string  `json:"system,omitempty"`
-	Desktop  bool      `json:"desktop,omitempty"`
-	Platform string    `json:"platform,omitempty"`
-	Tree     bool      `json:"tree,omitempty"`
-	Focus    bool      `json:"focus,omitempty"` // reports the focused text field
-	Needs    []string  `json:"needs,omitempty"`
-	Kind     string    `json:"kind,omitempty"`
-	Apps     bool      `json:"apps,omitempty"`    // launches apps and opens links
-	Changes  bool      `json:"changes,omitempty"` // reports what it shows changing, while watched
-	Quality  bool      `json:"quality,omitempty"` // encodes at the frame rate and size asked for, also while it runs
-	Viewers  []Viewer  `json:"viewers,omitempty"`
-	Activity *Activity `json:"activity,omitempty"`
-	Held     bool      `json:"held,omitempty"` // a person at the machine took it over
-	Handover *Handover `json:"handover,omitempty"`
-	Windows  bool      `json:"windows,omitempty"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Width     int       `json:"width"`
+	Height    int       `json:"height"`
+	Stream    bool      `json:"stream"`
+	Capture   bool      `json:"capture"`
+	Input     bool      `json:"input"`
+	System    []string  `json:"system,omitempty"`
+	Desktop   bool      `json:"desktop,omitempty"`
+	Platform  string    `json:"platform,omitempty"`
+	Tree      bool      `json:"tree,omitempty"`
+	Focus     bool      `json:"focus,omitempty"` // reports the focused text field
+	Needs     []string  `json:"needs,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
+	Apps      bool      `json:"apps,omitempty"`    // launches apps and opens links
+	Changes   bool      `json:"changes,omitempty"` // reports what it shows changing, while watched
+	Quality   bool      `json:"quality,omitempty"` // encodes at the frame rate and size asked for, also while it runs
+	Viewers   []Viewer  `json:"viewers,omitempty"`
+	Activity  *Activity `json:"activity,omitempty"`
+	Held      bool      `json:"held,omitempty"` // a person at the machine took it over
+	Handover  *Handover `json:"handover,omitempty"`
+	Windows   bool      `json:"windows,omitempty"`
+	Pointer   bool      `json:"pointer,omitempty"`   // reports the pointer instead of drawing it into the picture
+	Clipboard bool      `json:"clipboard,omitempty"` // reads and sets the machine's clipboard
 
 	Record    bool       `json:"record,omitempty"`
 	Recording *Recording `json:"recording,omitempty"`
@@ -41,6 +44,42 @@ type Activity struct {
 	SessionID string `json:"sessionId,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
 	Label     string `json:"label,omitempty"`
+}
+
+// ScreenCursor is where the machine's pointer is, in screen units, and what it looks like.
+type ScreenCursor struct {
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Shape   string  `json:"shape"`
+	Visible bool    `json:"visible"`
+}
+
+func (c ScreenCursor) clean() ScreenCursor {
+	c.X, c.Y = unit(c.X), unit(c.Y)
+	if !cursorShapes[c.Shape] {
+		c.Shape = "default"
+	}
+	return c
+}
+
+func (c ScreenCursor) equal(other ScreenCursor) bool {
+	return c.X == other.X && c.Y == other.Y && c.Shape == other.Shape && c.Visible == other.Visible
+}
+
+// Clipboard is the machine's clipboard text; empty means it holds no text to share.
+type Clipboard struct {
+	Text string `json:"text"`
+}
+
+func (c Clipboard) clean() Clipboard {
+	if len(c.Text) > MaxClipboardLen {
+		text := c.Text[:MaxClipboardLen]
+		for cut := 0; cut < utf8.UTFMax && !utf8.ValidString(text); cut++ {
+			text = text[:len(text)-1]
+		}
+		c.Text = text
+	}
+	return c
 }
 
 type Focus struct {
@@ -121,7 +160,7 @@ func (i Info) equal(other Info) bool {
 		i.Stream == other.Stream && i.Capture == other.Capture && i.Input == other.Input &&
 		i.Desktop == other.Desktop && i.Platform == other.Platform && i.Tree == other.Tree && i.Focus == other.Focus &&
 		i.Kind == other.Kind && i.Apps == other.Apps && i.Changes == other.Changes && i.Quality == other.Quality && i.Held == other.Held &&
-		i.Windows == other.Windows && i.Record == other.Record &&
+		i.Windows == other.Windows && i.Record == other.Record && i.Pointer == other.Pointer && i.Clipboard == other.Clipboard &&
 		slices.Equal(i.System, other.System) && slices.Equal(i.Needs, other.Needs) &&
 		slices.Equal(i.Viewers, other.Viewers) && i.Activity.equal(other.Activity) && i.Handover.equal(other.Handover) &&
 		i.Recording.equal(other.Recording)

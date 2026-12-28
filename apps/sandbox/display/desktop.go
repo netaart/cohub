@@ -15,10 +15,20 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/image/draw"
 )
+
+type PointerScreen interface {
+	Cursor() (ScreenCursor, error)
+}
+
+type ClipboardScreen interface {
+	Clipboard(ctx context.Context) (string, error)
+	SetClipboard(ctx context.Context, text string) error
+}
 
 type Screen interface {
 	Info() (Info, error)
@@ -47,8 +57,10 @@ type nativeVideoScreen interface {
 }
 
 const (
-	screenPollInterval = 2 * time.Second
-	focusPollInterval  = 150 * time.Millisecond
+	screenPollInterval    = 2 * time.Second
+	focusPollInterval     = 150 * time.Millisecond
+	pointerPollInterval   = 33 * time.Millisecond
+	clipboardPollInterval = 500 * time.Millisecond
 )
 
 func ServeScreen(ctx context.Context, conn io.ReadWriteCloser, name string, screen Screen, logger *slog.Logger) {
@@ -70,6 +82,7 @@ func ServeScreen(ctx context.Context, conn io.ReadWriteCloser, name string, scre
 		return
 	}
 	go d.watch(ctx, cancel)
+	go d.watchPointer(ctx)
 	_ = provider.Serve(ctx, d.handle)
 }
 
@@ -84,12 +97,15 @@ type desktop struct {
 	keys    map[string]bool // held down, guarded by inputMu
 	button  string
 
-	mu        sync.Mutex
-	info      Info
-	streams   map[uint32]*desktopStream
-	stopFocus context.CancelFunc // set while someone watches
-	focusDone chan struct{}      // closed when the last follower has reported its end
-	unwatch   context.CancelFunc // set while sandboxd watches for changes
+	mu         sync.Mutex
+	info       Info
+	streams    map[uint32]*desktopStream
+	stopFocus  context.CancelFunc // set while someone watches
+	focusDone  chan struct{}      // closed when the last follower has reported its end
+	unwatch    context.CancelFunc // set while sandboxd watches for changes
+	used       atomic.Int64       // when stills were last taken, in Unix nanoseconds
+	seenCursor *ScreenCursor      // as last sent, guarded by mu
+	seenClip   *Clipboard         // as last sent, guarded by mu
 }
 
 type desktopStream struct {
@@ -112,6 +128,12 @@ func (d *desktop) publish() bool {
 	}
 	if _, ok := d.screen.(WindowScreen); !ok {
 		info.Windows = false
+	}
+	if _, ok := d.screen.(PointerScreen); !ok {
+		info.Pointer = false
+	}
+	if _, ok := d.screen.(ClipboardScreen); !ok {
+		info.Clipboard = false
 	}
 	info.Changes = info.Capture
 	info.Quality = info.Stream
@@ -145,6 +167,77 @@ func (d *desktop) encoders() []*videoEncoder {
 		encoders = append(encoders, d.ffmpeg.encoder(d.screen.Source))
 	}
 	return encoders
+}
+
+// busy is whether anybody is watching: a stream is running, or stills were taken just now.
+func (d *desktop) busy() bool {
+	d.mu.Lock()
+	streaming := len(d.streams) > 0
+	d.mu.Unlock()
+	return streaming || time.Since(time.Unix(0, d.used.Load())) < 3*time.Second
+}
+
+// watchPointer follows the machine's pointer and clipboard while someone watches,
+// so viewers draw the pointer themselves instead of waiting for it in the video.
+func (d *desktop) watchPointer(ctx context.Context) {
+	pointer, _ := d.screen.(PointerScreen)
+	clip, _ := d.screen.(ClipboardScreen)
+	if pointer == nil && clip == nil {
+		return
+	}
+	var pointerTick, clipTick <-chan time.Time
+	if pointer != nil {
+		ticker := time.NewTicker(pointerPollInterval)
+		defer ticker.Stop()
+		pointerTick = ticker.C
+	}
+	if clip != nil {
+		ticker := time.NewTicker(clipboardPollInterval)
+		defer ticker.Stop()
+		clipTick = ticker.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-pointerTick:
+			if !d.busy() {
+				continue
+			}
+			cursor, err := pointer.Cursor()
+			if err != nil {
+				continue
+			}
+			cursor = cursor.clean()
+			d.mu.Lock()
+			if d.seenCursor != nil && d.seenCursor.equal(cursor) {
+				d.mu.Unlock()
+				continue
+			}
+			seen, id := cursor, d.info.ID
+			d.seenCursor = &seen
+			d.mu.Unlock()
+			_ = d.provider.SetCursor(id, seen)
+		case <-clipTick:
+			if !d.busy() {
+				continue
+			}
+			text, err := clip.Clipboard(ctx)
+			if err != nil {
+				continue
+			}
+			board := Clipboard{Text: text}.clean()
+			d.mu.Lock()
+			if d.seenClip != nil && d.seenClip.Text == board.Text {
+				d.mu.Unlock()
+				continue
+			}
+			seen, id := board, d.info.ID
+			d.seenClip = &seen
+			d.mu.Unlock()
+			_ = d.provider.SetClipboard(id, seen)
+		}
+	}
 }
 
 func (d *desktop) watch(ctx context.Context, cancel context.CancelFunc) {
@@ -217,6 +310,7 @@ func (d *desktop) handle(ctx context.Context, method string, raw json.RawMessage
 		if !info.Capture {
 			return nil, errorf(CodeUnavailable, "screen capture is not permitted")
 		}
+		d.used.Store(time.Now().UnixNano())
 		img, err := d.screen.Capture(ctx)
 		if err != nil {
 			return nil, err
@@ -225,6 +319,26 @@ func (d *desktop) handle(ctx context.Context, method string, raw json.RawMessage
 			img = crop(img, *params.Region)
 		}
 		return encodeImage(img, params)
+	case "clipboard.set":
+		screen, ok := d.screen.(ClipboardScreen)
+		if !ok {
+			return nil, errorf(CodeUnsupported, "this display does not share its clipboard")
+		}
+		var params struct {
+			Display string `json:"display"`
+			Text    string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &params); err != nil || params.Display != info.ID {
+			return nil, errorf(CodeInvalid, "invalid clipboard params")
+		}
+		text := Clipboard{Text: params.Text}.clean().Text
+		if err := screen.SetClipboard(ctx, text); err != nil {
+			return nil, err
+		}
+		d.mu.Lock()
+		d.seenClip = &Clipboard{Text: text}
+		d.mu.Unlock()
+		return nil, nil
 	case "windows":
 		screen, ok := d.screen.(WindowScreen)
 		if !ok {

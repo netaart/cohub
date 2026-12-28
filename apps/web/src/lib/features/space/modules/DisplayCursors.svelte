@@ -10,6 +10,8 @@ export type DisplayCursorMark = {
 	kind?: DisplayPointerKind;
 	seq?: number;
 	agent?: boolean;
+	/** The machine's own pointer: drawn as the shape it has there, and never faded out. */
+	shape?: string;
 };
 
 export type DisplayRect = {
@@ -22,6 +24,7 @@ export type DisplayRect = {
 
 <script lang="ts">
 import { onDestroy, untrack } from "svelte";
+import { pointerShape } from "./display-pointer.ts";
 
 const {
 	rect,
@@ -40,7 +43,9 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const stamps = new Map<string, string>();
 
 $effect(() => {
-	const current = marks.map((mark) => [mark.key, `${mark.x}|${mark.y}|${mark.seq ?? ""}`] as const);
+	const current = marks
+		.filter((mark) => !mark.shape)
+		.map((mark) => [mark.key, `${mark.x}|${mark.y}|${mark.seq ?? ""}`] as const);
 	untrack(() => {
 		for (const [key, stamp] of current) {
 			if (stamps.get(key) === stamp) continue;
@@ -77,6 +82,8 @@ onDestroy(() => {
 			<div
 				class="display-cursor"
 				class:is-agent={mark.agent}
+				class:is-remote={!!mark.shape}
+				class:is-centered={!!mark.shape && pointerShape(mark.shape).centered}
 				class:is-faded={faded[mark.key]}
 				style:--cursor-color={mark.color}
 				style:transform="translate3d({mark.x * rect.width}px, {mark.y * rect.height}px, 0) scale({1 / scale})"
@@ -84,9 +91,18 @@ onDestroy(() => {
 				{#if mark.agent && (mark.kind === "click" || mark.kind === "scroll")}
 					{#key mark.seq}<span class="display-ripple"></span>{/key}
 				{/if}
-				<svg class="display-arrow" width="18" height="20" viewBox="0 0 18 20">
-					<path d="M1.5 1.5 L1.5 16.2 L5.6 12.4 L8.3 18.3 L11 17.1 L8.4 11.3 L14 11.1 Z" />
-				</svg>
+				{#if mark.shape}
+					<svg class="display-arrow display-shape" width="20" height="20" viewBox="0 0 20 20">
+						<path
+							d={pointerShape(mark.shape).path}
+							fill-rule={pointerShape(mark.shape).evenodd ? "evenodd" : undefined}
+						/>
+					</svg>
+				{:else}
+					<svg class="display-arrow" width="18" height="20" viewBox="0 0 18 20">
+						<path d="M1.5 1.5 L1.5 16.2 L5.6 12.4 L8.3 18.3 L11 17.1 L8.4 11.3 L14 11.1 Z" />
+					</svg>
+				{/if}
 				{#if mark.label}<span class="display-cursor-name">{mark.label}</span>{/if}
 			</div>
 		{/each}
@@ -114,8 +130,21 @@ onDestroy(() => {
 			transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
 			opacity 300ms ease-out;
 	}
+	.display-cursor.is-remote {
+		transition: transform 40ms linear;
+	}
+	.display-cursor.is-centered {
+		margin-left: -10px;
+		margin-top: -10px;
+	}
 	.display-cursor.is-faded {
 		opacity: 0;
+	}
+	.display-shape path {
+		fill: #fff;
+		stroke: #000;
+		stroke-width: 1.2;
+		stroke-linejoin: round;
 	}
 	.display-arrow {
 		display: block;

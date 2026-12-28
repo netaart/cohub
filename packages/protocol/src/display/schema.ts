@@ -26,6 +26,28 @@ export type DisplayKind = (typeof DISPLAY_KINDS)[number];
 export const DISPLAY_QUALITIES = ["auto", "sharp", "smooth"] as const;
 export type DisplayQuality = (typeof DISPLAY_QUALITIES)[number];
 
+/** What the machine's pointer looks like; a viewer draws the same shape at its own pointer. */
+export const DISPLAY_CURSOR_SHAPES = [
+  "default",
+  "text",
+  "pointer",
+  "grab",
+  "grabbing",
+  "move",
+  "crosshair",
+  "wait",
+  "progress",
+  "notAllowed",
+  "ewResize",
+  "nsResize",
+  "nwseResize",
+  "neswResize",
+  "help",
+] as const;
+export type DisplayCursorShape = (typeof DISPLAY_CURSOR_SHAPES)[number];
+
+export const DISPLAY_CLIPBOARD_MAX = 64 * 1024;
+
 const knownNames = <T extends string>(names: readonly T[], max: number) =>
   z
     .array(z.string().max(32))
@@ -102,6 +124,10 @@ export const displayInfoSchema = z.object({
   record: z.boolean().optional(),
   windows: z.boolean().optional(),
   quality: z.boolean().optional(),
+  /** Keeps the pointer out of the picture and reports its shape instead. */
+  pointer: z.boolean().optional(),
+  /** Reads and sets the machine's clipboard. */
+  clipboard: z.boolean().optional(),
 });
 export type DisplayInfo = z.infer<typeof displayInfoSchema>;
 
@@ -302,14 +328,32 @@ export type DisplayAgentPointer = {
 
 export type DisplayCursor = { userId: string; x: number; y: number };
 
+export type DisplayScreenCursor = {
+  x: number;
+  y: number;
+  shape: DisplayCursorShape;
+  visible: boolean;
+};
+
+export type DisplayClipboard = { text: string };
+
 export const DISPLAY_CURSOR_INTERVAL_MS = 33;
 
 export type DisplayControlMessage =
-  | { type: "ready"; display: DisplayInfo; control: boolean; focus?: DisplayFocus }
+  | {
+      type: "ready";
+      display: DisplayInfo;
+      control: boolean;
+      focus?: DisplayFocus;
+      cursor?: DisplayScreenCursor;
+      clipboard?: DisplayClipboard;
+    }
   | { type: "display"; display: DisplayInfo }
   | { type: "focus"; focus?: DisplayFocus }
   | { type: "agent"; pointer?: DisplayAgentPointer }
   | { type: "cursors"; cursors: DisplayCursor[] }
+  | { type: "screenCursor"; cursor?: DisplayScreenCursor }
+  | { type: "clipboard"; clipboard?: DisplayClipboard }
   | { type: "pong"; id: number }
   | { type: "closed"; reason: DisplaySessionCloseReason | (string & {}) }
   | { type: "error"; code: string; message: string };
@@ -320,7 +364,8 @@ export type DisplayViewerMessage =
   | { type: "pause" }
   | { type: "resume" }
   | { type: "quality"; quality: DisplayQuality }
-  | { type: "cursor"; x?: number; y?: number };
+  | { type: "cursor"; x?: number; y?: number }
+  | { type: "clipboard"; clipboard: DisplayClipboard };
 
 export const DISPLAY_WINDOWS_MAX = 200;
 

@@ -28,6 +28,8 @@ import (
 //	                     {"type":"displays","displays":[Info…],"virtual":…?}  full snapshot, any time
 //	                     {"type":"ended","stream":N,"error":{…}?}        a stream stopped on its own
 //	                     {"type":"focus","display":ID,"focus":Focus?}    the focused text field; none when absent
+//	                     {"type":"cursor","display":ID,"cursor":ScreenCursor}  where the machine's pointer is, and its shape
+//	                     {"type":"clipboard","display":ID,"clipboard":Clipboard}  the machine's clipboard text
 //	                     {"type":"changed","display":ID}                 what it shows changed, while watched
 //	                     {"type":"hold","display":ID,"held":bool}        a person at the machine took it over, or handed it back
 //	                     {"type":"interrupt","display":ID}               a person at the machine stopped what agents do
@@ -44,7 +46,7 @@ import (
 // has seen the screen, to report changes while watched; launch {display, app}; open {display, url}; apps {display}
 // → {apps}; activity {display, activity?} (id 0), what agents do on it; handover
 // {display, handover?} (id 0), a person being asked for; recording {display,
-// recording?} (id 0), what sandboxd records of it; windows {display} → {windows}; and,
+// recording?} (id 0), what sandboxd records of it; clipboard.set {display, text}; windows {display} → {windows}; and,
 // where the snapshot reports `virtual`, virtual.start {size?} and virtual.stop.
 const (
 	WireVersion = 1
@@ -58,21 +60,23 @@ const (
 )
 
 type wireMessage struct {
-	Type     string          `json:"type"`
-	ID       uint64          `json:"id,omitempty"`
-	Method   string          `json:"method,omitempty"`
-	Params   json.RawMessage `json:"params,omitempty"`
-	Result   json.RawMessage `json:"result,omitempty"`
-	Error    *Error          `json:"error,omitempty"`
-	Version  int             `json:"version,omitempty"`
-	Name     string          `json:"name,omitempty"`
-	Displays *[]Info         `json:"displays,omitempty"`
-	Stream   uint32          `json:"stream,omitempty"`
-	Display  string          `json:"display,omitempty"`
-	Focus    *Focus          `json:"focus,omitempty"`
-	Held     bool            `json:"held,omitempty"`
-	Record   bool            `json:"record,omitempty"`
-	Virtual  string          `json:"virtual,omitempty"`
+	Type      string          `json:"type"`
+	ID        uint64          `json:"id,omitempty"`
+	Method    string          `json:"method,omitempty"`
+	Params    json.RawMessage `json:"params,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     *Error          `json:"error,omitempty"`
+	Version   int             `json:"version,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Displays  *[]Info         `json:"displays,omitempty"`
+	Stream    uint32          `json:"stream,omitempty"`
+	Display   string          `json:"display,omitempty"`
+	Focus     *Focus          `json:"focus,omitempty"`
+	Cursor    *ScreenCursor   `json:"cursor,omitempty"`
+	Clipboard *Clipboard      `json:"clipboard,omitempty"`
+	Held      bool            `json:"held,omitempty"`
+	Record    bool            `json:"record,omitempty"`
+	Virtual   string          `json:"virtual,omitempty"`
 }
 
 type mediaFrame struct {

@@ -9,6 +9,7 @@ import type { SpacePresenceUser } from "@neta-art/cohub";
 import {
 	ChevronLeft,
 	Circle,
+	Clipboard,
 	Command,
 	Keyboard,
 	Loader2,
@@ -22,6 +23,7 @@ import {
 	Shrink,
 	SlidersHorizontal,
 	Square,
+	X,
 	ZoomIn,
 } from "lucide-svelte";
 import { onDestroy, type Snippet, untrack } from "svelte";
@@ -161,6 +163,11 @@ let pageVisible = $state(
 let notice = $state<string | null>(null);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let showDetails = $state(false);
+let clipboardOpen = $state(false);
+let clipboardDraft = $state("");
+let clipboardDirty = false;
+let clipboardNote = $state<string | null>(null);
+let clipboardTimer: ReturnType<typeof setTimeout> | null = null;
 
 const camera = createDisplayCamera({
 	surface: () => surface,
@@ -187,8 +194,15 @@ function measureOverlay() {
 const profiles = $derived(
 	new Map(people.map((user) => [user.userId, user.profile])),
 );
+/** Where the machine's own pointer is, when the machine does not draw it into the picture. */
+const machinePointer = $derived.by(() => {
+	const cursor = view.screenCursor;
+	return phase.kind === "live" && cursor?.visible ? cursor : null;
+});
+
 const cursorMarks = $derived.by((): DisplayCursorMark[] => {
 	if (phase.kind !== "live") return [];
+
 	const marks: DisplayCursorMark[] = view.cursors.map((cursor) => ({
 		key: `user:${cursor.userId}`,
 		x: cursor.x,
@@ -203,6 +217,14 @@ const cursorMarks = $derived.by((): DisplayCursorMark[] => {
 			x: cursor?.x ?? 0.5,
 			y: cursor?.y ?? 0.5,
 			color: "var(--brand)",
+		});
+	if (machinePointer)
+		marks.push({
+			key: "machine",
+			x: machinePointer.x,
+			y: machinePointer.y,
+			color: "#fff",
+			shape: machinePointer.shape,
 		});
 	const pointer = view.pointer;
 	if (pointer)
@@ -366,6 +388,7 @@ onDestroy(() => {
 		focusLostTimer,
 		revealTimer,
 		barTimer,
+		clipboardTimer,
 	])
 		if (timer) clearTimeout(timer);
 	releaseScreen();
@@ -933,6 +956,51 @@ function chooseQuality(target: HTMLElement) {
 	});
 }
 
+function openClipboard() {
+	if (clipboardOpen) {
+		clipboardOpen = false;
+		return;
+	}
+	clipboardDraft = view.clipboard?.text ?? "";
+	clipboardDirty = false;
+	flashClipboard(null);
+	clipboardOpen = true;
+}
+
+function flashClipboard(text: string | null) {
+	if (clipboardTimer) clearTimeout(clipboardTimer);
+	clipboardTimer = null;
+	clipboardNote = text;
+	if (text)
+		clipboardTimer = setTimeout(() => {
+			clipboardTimer = null;
+			clipboardNote = null;
+		}, NOTICE_MS);
+}
+
+async function copyClipboard() {
+	if (!clipboardDraft) return;
+	try {
+		await navigator.clipboard.writeText(clipboardDraft);
+		flashClipboard(m.display_clipboard_copied({}, { locale }));
+	} catch {
+		flashClipboard(m.display_clipboard_failed({}, { locale }));
+	}
+}
+
+function sendClipboard() {
+	if (!controllable || !clipboardDraft) return;
+	view.setClipboard(clipboardDraft);
+	clipboardDirty = false;
+	flashClipboard(m.display_clipboard_sent({}, { locale }));
+}
+
+$effect(() => {
+	const text = view.clipboard?.text ?? "";
+	if (!clipboardOpen || clipboardDirty) return;
+	if (untrack(() => clipboardDraft) !== text) clipboardDraft = text;
+});
+
 async function toggleFullscreen() {
 	if (fullscreen) {
 		await document.exitFullscreen().catch(() => undefined);
@@ -1283,6 +1351,14 @@ const controls = $derived.by((): PreviewHeaderAction[] => {
 				chooseView(anchor ?? (event.currentTarget as HTMLElement)),
 		},
 		{
+			id: "clipboard",
+			label: m.display_clipboard({}, { locale }),
+			icon: Clipboard,
+			active: clipboardOpen,
+			hidden: !display?.clipboard,
+			run: () => openClipboard(),
+		},
+		{
 			id: "shortcuts",
 			label: m.display_shortcuts({}, { locale }),
 			icon: Command,
@@ -1388,6 +1464,7 @@ const problemCopy = $derived.by(() => {
 			bind:this={surface}
 			class="display-surface"
 			class:is-controllable={controllable}
+			class:is-pointed={!!machinePointer}
 			role="application"
 			aria-label={display?.name ?? label}
 			use:remoteInput={controllable}
@@ -1424,6 +1501,56 @@ const problemCopy = $derived.by(() => {
 			{onKeyUp}
 			onOpenChange={onKeyboardOpen}
 		/>
+
+		{#if clipboardOpen}
+			<div
+				class="display-clipboard"
+				class:is-fullscreen={fullscreen}
+				role="dialog"
+				aria-label={m.display_clipboard_machine({}, { locale })}
+			>
+				<div class="display-clipboard-head">
+					<span>{m.display_clipboard_machine({}, { locale })}</span>
+					<button
+						type="button"
+						class="display-clipboard-close"
+						title={m.display_clipboard_close({}, { locale })}
+						aria-label={m.display_clipboard_close({}, { locale })}
+						onclick={() => (clipboardOpen = false)}
+					>
+						<X class="h-3.5 w-3.5" />
+					</button>
+				</div>
+				<textarea
+					class="display-clipboard-text"
+					rows="4"
+					placeholder={m.display_clipboard_empty({}, { locale })}
+					bind:value={clipboardDraft}
+					oninput={() => (clipboardDirty = true)}
+				></textarea>
+				<div class="display-clipboard-foot">
+					<span class="display-clipboard-note" role="status">{clipboardNote ?? ""}</span>
+					<button
+						type="button"
+						class="display-clipboard-key"
+						disabled={!clipboardDraft}
+						onclick={() => void copyClipboard()}
+					>
+						{m.display_clipboard_copy({}, { locale })}
+					</button>
+					{#if controllable}
+						<button
+							type="button"
+							class="display-clipboard-key is-primary"
+							disabled={!clipboardDraft}
+							onclick={sendClipboard}
+						>
+							{m.display_clipboard_send({}, { locale })}
+						</button>
+					{/if}
+				</div>
+			</div>
+		{/if}
 
 		{#if fullscreen}
 			{#if barShown}
@@ -1704,6 +1831,96 @@ const problemCopy = $derived.by(() => {
 	}
 	.display-surface.is-controllable:focus-visible {
 		box-shadow: inset 0 0 0 1px var(--border-strong);
+	}
+	.display-surface.is-pointed {
+		cursor: none;
+	}
+	.display-clipboard {
+		position: absolute;
+		right: 12px;
+		top: 12px;
+		z-index: 30;
+		display: flex;
+		width: min(320px, calc(100% - 24px));
+		flex-direction: column;
+		gap: 8px;
+		padding: 10px;
+		border: 1px solid var(--border-secondary);
+		border-radius: 12px;
+		background: var(--bg-content);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+	}
+	.display-clipboard.is-fullscreen {
+		top: 56px;
+	}
+	.display-clipboard-head,
+	.display-clipboard-foot {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.display-clipboard-head {
+		justify-content: space-between;
+		color: var(--text-secondary);
+		font-size: 12px;
+		font-weight: 500;
+	}
+	.display-clipboard-close {
+		display: grid;
+		height: 24px;
+		width: 24px;
+		place-items: center;
+		border: 0;
+		border-radius: 6px;
+		background: none;
+		color: var(--text-tertiary);
+		cursor: pointer;
+	}
+	.display-clipboard-text {
+		min-height: 78px;
+		max-height: 180px;
+		width: 100%;
+		resize: vertical;
+		border: 1px solid var(--border-secondary);
+		border-radius: 8px;
+		background: var(--bg-primary);
+		padding: 8px;
+		color: var(--text-primary);
+		font: inherit;
+		font-size: 12px;
+		line-height: 1.5;
+	}
+	.display-clipboard-note {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--text-tertiary);
+		font-size: 11px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.display-clipboard-key {
+		flex: 0 0 auto;
+		border: 1px solid var(--border-secondary);
+		border-radius: 8px;
+		background: transparent;
+		padding: 4px 10px;
+		color: var(--text-secondary);
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
+	.display-clipboard-key:hover:not(:disabled) {
+		color: var(--text-primary);
+	}
+	.display-clipboard-key.is-primary {
+		border-color: transparent;
+		background: var(--brand);
+		color: var(--text-on-brand, #fff);
+	}
+	.display-clipboard-key:disabled {
+		opacity: 0.45;
+		cursor: default;
 	}
 	.display-stage {
 		position: absolute;
