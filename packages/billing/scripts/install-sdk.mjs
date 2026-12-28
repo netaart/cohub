@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const SDK = {
   name: "@talesofai-billing/sdk",
-  version: "2.3.0",
-  integrity: "sha512-ZWNHJIA8msHjgN4F7DOSOI6YjVwX+Z7EZGCW846cyiAXuZj+eETVlGWwFf6br4uxwBF0mNGu+EUDLikMZw5gNw==",
+  version: "2.5.0",
+  integrity: "sha512-iDTePwfTky+a+PgQziyD6e0SijM5PKrWRPfx0iBYMRnEMdvnVZHvQp3d8xc92VoHyQE9fCUznDLSjD76odYMgw==",
 };
 const REGISTRY = "//git.talesofai.com/api/packages/talesofai/npm/";
 const TARBALL = `https:${REGISTRY}%40talesofai-billing%2Fsdk/-/${SDK.version}/sdk-${SDK.version}.tgz`;
