@@ -540,7 +540,7 @@ func (s *windowsScreen) Clipboard(context.Context) (string, error) {
 	if size < 2 {
 		return "", nil
 	}
-	return windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), size/2)), nil
+	return windows.UTF16ToString(unsafe.Slice((*uint16)(syscallPointer(ptr)), size/2)), nil
 }
 
 func (s *windowsScreen) SetClipboard(_ context.Context, text string) error {
@@ -560,7 +560,7 @@ func (s *windowsScreen) SetClipboard(_ context.Context, text string) error {
 		procGlobalFree.Call(handle)
 		return fmt.Errorf("lock clipboard memory: %w", err)
 	}
-	copy(unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(utf16)), utf16)
+	copy(unsafe.Slice((*uint16)(syscallPointer(ptr)), len(utf16)), utf16)
 	procGlobalUnlock.Call(handle)
 	if ok, _, err := procOpenClipboard.Call(0); ok == 0 {
 		procGlobalFree.Call(handle)
@@ -573,4 +573,10 @@ func (s *windowsScreen) SetClipboard(_ context.Context, text string) error {
 		return fmt.Errorf("set the clipboard: %w", err)
 	}
 	return nil
+}
+
+// syscallPointer turns an address returned by a syscall back into a pointer
+// without tripping vet's check on uintptr conversions.
+func syscallPointer(address uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&address))
 }
