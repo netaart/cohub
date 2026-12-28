@@ -191,10 +191,16 @@ router.patch("/:id", async (c) => {
     return authzDenied(c);
   }
 
-  const input = parseSessionTitleInput(await c.req.json<unknown>().catch(() => null));
-  if (!input.success) return c.json({ message: "title must be a string or null" }, 400);
-
-  await updateSpaceSessionInfo({ spaceId: session.spaceId, sessionId: session.id, title: input.title });
+  const body = await c.req.json<{ notificationsMuted?: unknown; title?: unknown }>().catch(() => null);
+  const muted = body?.notificationsMuted;
+  if (muted !== undefined && typeof muted !== "boolean") return c.json({ message: "Invalid notificationsMuted" }, 400);
+  const input = parseSessionTitleInput(body);
+  if (!input.success && (muted === undefined || body?.title !== undefined)) return c.json({ message: "title must be a string or null" }, 400);
+  await updateSpaceSessionInfo({
+    spaceId: session.spaceId, sessionId: session.id,
+    title: input.success ? input.title : undefined,
+    meta: muted === undefined ? undefined : { notificationsMuted: muted },
+  });
 
   const refreshed = await getSpaceSessionById(sessionId);
   const [hydratedSession] = await hydrateSessionParticipantProfiles([refreshed ?? session]);

@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { notificationReceipts } from "@cohub/db";
+import { notificationAudience } from "@cohub/protocol";
 import type {
   InboxItem,
   InboxReadTarget,
   InboxSummary,
-  Notice,
+  AnyNotice, NotificationDelivery, PushAppId,
   NotificationChannelSettings,
   NotificationEmailEntry,
   NotificationPushJobData,
@@ -17,9 +19,9 @@ import {
   upsertInboxItems,
   type NotifyItem,
 } from "./inbox.js";
-import { loadNotificationActors, readNotificationPreferencesFor, type NotificationDb } from "./store.js";
+import { loadNotificationActors, notificationChannels, type NotificationDb } from "./store.js";
 
-export type NotificationEvent = InboxChangedEvent | NotificationSentEvent;
+export type NotificationEvent = InboxChangedEvent<AnyNotice> | NotificationSentEvent<AnyNotice>;
 
 export type NotifierDeps = {
   db: NotificationDb;
@@ -31,9 +33,12 @@ export type NotifierDeps = {
 
 export type SentNotice = {
   recipientId: string;
-  notice: Notice;
+  notice: AnyNotice;
+  notificationId: string;
+  delivery?: NotificationDelivery;
+  deadline?: string;
   channels: NotificationChannelSettings;
-  inboxItem: InboxItem | null;
+  inboxItem: InboxItem<AnyNotice> | null;
 };
 
 export const notificationEvent = <E extends NotificationEvent>(recipientId: string, type: E["type"], payload: E["payload"]) => ({
@@ -45,7 +50,7 @@ export const notificationEvent = <E extends NotificationEvent>(recipientId: stri
   payload,
 }) as E;
 
-const toNotice = (item: InboxItem) => ({
+const toNotice = (item: InboxItem<AnyNotice>) => ({
   id: item.id,
   kind: item.kind,
   groupKey: item.groupKey,
@@ -55,31 +60,38 @@ const toNotice = (item: InboxItem) => ({
   actors: item.actors,
   payload: item.payload,
   createdAt: item.updatedAt,
-}) as Notice;
+}) as AnyNotice;
 
 export function createNotifier(deps: NotifierDeps) {
   const logger = deps.logger ?? console;
   const attempt = (label: string, work: Promise<unknown> | undefined) =>
     work?.catch((error) => logger.warn(`[Notifications] failed to ${label}`, { error }));
 
-  const publishInbox = (recipientId: string, payload: Omit<InboxChangedEvent["payload"], "summary">, summary?: InboxSummary) =>
+  const publishInbox = (recipientId: string, payload: Omit<InboxChangedEvent<AnyNotice>["payload"], "summary">, summary?: InboxSummary) =>
     attempt("publish inbox change", (async () => {
-      const current = summary ?? await readInboxSummary(deps.db, recipientId);
-      await deps.publish(notificationEvent<InboxChangedEvent>(recipientId, "inbox.changed", { ...payload, summary: current }));
+      const current = summary ?? await readInboxSummary(deps.db, recipientId, payload.app);
+      await deps.publish(notificationEvent<InboxChangedEvent<AnyNotice>>(recipientId, "inbox.changed", { ...payload, summary: current }));
     })());
 
   return {
-    async notify(items: readonly NotifyItem[]): Promise<SentNotice[]> {
+    async notify(items: readonly NotifyItem[], receiptKey?: string): Promise<SentNotice[]> {
       const unique = [...new Map(items.map((item) => [notifyKey(item), item])).values()];
       if (unique.length === 0) return [];
-      const preferences = await readNotificationPreferencesFor(deps.db, unique.map((item) => item.recipientId));
-      const plans = unique.flatMap((item) => {
-        const channels = preferences.get(item.recipientId)?.kinds[item.kind];
+      const preferences = await notificationChannels(deps.db, unique);
+      const plans = unique.flatMap((item, index) => {
+        const channels = preferences[index];
         return channels && (channels.inbox || channels.push || channels.email) ? [{ item, channels }] : [];
       });
       const kept = plans.filter((plan) => plan.channels.inbox).map((plan) => plan.item);
       const passingActorIds = plans.filter((plan) => !plan.channels.inbox).flatMap((plan) => plan.item.actorId ?? []);
-      const rows = await upsertInboxItems(deps.db, kept);
+      const rows = await deps.db.transaction(async tx => {
+        if (receiptKey) {
+          const claimed = await tx.insert(notificationReceipts).values({ key: receiptKey }).onConflictDoNothing().returning();
+          if (!claimed.length) return null;
+        }
+        return upsertInboxItems(tx, kept);
+      });
+      if (!rows) return [];
       const [records, actors] = await Promise.all([toInboxItems(deps.db, rows), loadNotificationActors(deps.db, passingActorIds)]);
       const stored = new Map(rows.map((row, index) => [notifyKey(row), records[index]]));
       const createdAt = new Date().toISOString();
@@ -97,27 +109,33 @@ export function createNotifier(deps: NotifierDeps) {
           actors: actor ? [actor] : [],
           payload: item.payload,
           createdAt,
-        } as Notice;
-        return { recipientId: item.recipientId, notice, channels, inboxItem: record };
+        } as AnyNotice;
+        const notificationId = record ? `${notice.id}:${record.revision}` : notice.id;
+        return { recipientId: item.recipientId, notice, notificationId, channels, inboxItem: record,
+          delivery: item.delivery, deadline: item.deadline };
       });
 
-      const upserted = new Map<string, InboxItem[]>();
+      const upserted = new Map<string, InboxItem<AnyNotice>[]>();
       for (const { recipientId, inboxItem } of sent) if (inboxItem) upserted.set(recipientId, [...(upserted.get(recipientId) ?? []), inboxItem]);
       const pushing = sent.filter((entry) => entry.channels.push);
       const emailing = sent.filter((entry) => entry.channels.email);
-      await Promise.all([...upserted].map(([recipientId, records]) => publishInbox(recipientId, { upserted: records })));
+      await Promise.all([...upserted].flatMap(([recipientId, records]) => (["cohub", "neta"] as const).map(app => {
+        const visible = records.filter(item => [app, "shared"].includes(notificationAudience(item)));
+        return visible.length ? publishInbox(recipientId, { app, upserted: visible }) : undefined;
+      })));
       await Promise.all([
-        ...pushing.map(({ recipientId, notice, inboxItem }) => attempt("publish notice", deps.publish(
-          notificationEvent<NotificationSentEvent>(recipientId, "notification.sent", { notice, inbox: inboxItem !== null }),
+        ...pushing.map(({ recipientId, notice, inboxItem, notificationId }) => attempt("publish notice", deps.publish(
+          notificationEvent<NotificationSentEvent<AnyNotice>>(recipientId, "notification.sent", { app: notificationAudience(notice), notificationId, notice, inbox: inboxItem !== null }),
         ))),
-        pushing.length > 0 && attempt("schedule push", deps.push?.(pushing.map(({ recipientId, notice, inboxItem }) => ({
+        pushing.length > 0 && attempt("schedule push", deps.push?.(pushing.map(({ recipientId, notice, inboxItem, delivery, deadline, notificationId }) => ({
+          notificationId, delivery, deadline: deadline ?? new Date(Date.parse(notice.createdAt) + 86_400_000).toISOString(),
           recipientId,
           notice,
           revision: inboxItem?.revision ?? null,
         })))),
-        emailing.length > 0 && attempt("queue email", deps.email?.(emailing.map(({ recipientId, notice, inboxItem }) => ({
+        emailing.length > 0 && attempt("queue email", deps.email?.(emailing.map(({ recipientId, notice, inboxItem, delivery, deadline }) => ({
           userId: recipientId,
-          entry: { id: randomUUID(), notice, inbox: inboxItem !== null },
+          entry: { id: randomUUID(), notice, delivery, deadline, revision: inboxItem?.revision, inbox: inboxItem !== null },
         })))),
       ]);
       return sent;
@@ -125,10 +143,15 @@ export function createNotifier(deps: NotifierDeps) {
 
     async markRead(recipientId: string, target: InboxReadTarget) {
       const readAt = new Date();
-      const changed = await markInboxRead(deps.db, recipientId, target, readAt);
-      const summary = await readInboxSummary(deps.db, recipientId);
-      if (changed > 0) await publishInbox(recipientId, { read: { ...target, readAt: readAt.toISOString() } }, summary);
-      return { changed, summary };
+      const ids = await markInboxRead(deps.db, recipientId, target, readAt);
+      const app = target.app ?? "cohub";
+      const summary = await readInboxSummary(deps.db, recipientId, app);
+      if (ids.length) {
+        const other: PushAppId = app === "neta" ? "cohub" : "neta";
+        await publishInbox(recipientId, { app, read: { ...target, readAt: readAt.toISOString() } }, summary);
+        if (ids.shared.length) await publishInbox(recipientId, { app: other, read: { ids: ids.shared, readAt: readAt.toISOString() } });
+      }
+      return { changed: ids.length, summary };
     },
   };
 }

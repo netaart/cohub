@@ -1,85 +1,157 @@
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { inboxItems, pushTargets, userProfiles } from "@cohub/db";
-import { isNotificationKind, notificationTag, type NotificationPushJobData, type PushTargetInput, type PushTransport } from "@cohub/protocol";
-import type { PushResult, PushSender } from "@cohub/infra/notifications";
-import { isSpaceSuspended } from "../permissions/index.js";
+import { createHash } from "node:crypto";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { inboxItems, pushTargets as targets, pushInstallationVersions, userProfiles } from "@cohub/db";
+import {
+  isNotificationIdentifier, notificationAudience, notificationTag,
+  type NotificationPushJobData, type PushTargetInput, type PushTargetRegistration, type PushTargetRemoval,
+} from "@cohub/protocol";
+import { netaProjectEnvironment, type PushSenders } from "@cohub/infra/notifications";
 import { readInboxSummary } from "./inbox.js";
 import { renderNotice, resolveNotificationLocale } from "./render.js";
-import { readNotificationPreferences, type NotificationDb } from "./store.js";
+import { notificationChannels, type NotificationDb } from "./store.js";
 
 const MAX_PUSH_FAILURES = 10;
+const LEASE_MS = 30 * 86_400_000;
 
-export async function registerPushTarget(db: NotificationDb, userId: string, input: PushTargetInput) {
-  const now = new Date();
-  await db.insert(pushTargets).values({
-    userId,
-    deviceId: input.deviceId,
-    transport: input.transport,
-    token: input.token,
-    keys: input.keys ?? null,
-    locale: input.locale ?? null,
-    lastSeenAt: now,
-  }).onConflictDoUpdate({
-    target: [pushTargets.transport, pushTargets.token],
-    set: { userId, deviceId: input.deviceId, keys: input.keys ?? null, locale: input.locale ?? null, lastSeenAt: now, disabledAt: null, failureCount: 0 },
+export class BindingConflict extends Error {}
+
+export async function registerPushTarget(db: NotificationDb, userId: string, input: PushTargetInput): Promise<PushTargetRegistration> {
+  const { app = "cohub", token, deviceId, transport, expectedBindingVersion } = input;
+  const firebaseProjectId = input.firebaseProjectId ?? null;
+  const environment = input.environment ?? null;
+  if (app === "neta" && (transport !== "fcm" || !firebaseProjectId || !environment ||
+      environment !== netaProjectEnvironment(firebaseProjectId))) throw new BindingConflict();
+  return db.transaction(async tx => {
+    // Row locks alone cannot serialize two first registrations.
+    const digest = createHash("sha256").update(token).digest("hex");
+    for (const key of [`installation:${userId}:${app}:${deviceId}`, `token:${transport}:${digest}`]) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    }
+    const installation = and(eq(targets.userId, userId), eq(targets.app, app), eq(targets.deviceId, deviceId),
+      eq(targets.transport, transport), firebaseProjectId ? eq(targets.firebaseProjectId, firebaseProjectId) : isNull(targets.firebaseProjectId));
+    const address = and(eq(targets.transport, transport), eq(targets.token, token));
+    const rows = await tx.select().from(targets).where(or(and(installation, isNull(targets.disabledAt)), address)).orderBy(targets.id).for("update");
+    const existing = rows.find(row => row.token === token);
+    if (existing && (existing.app !== app || existing.firebaseProjectId !== firebaseProjectId)) throw new BindingConflict();
+    const current = rows.find(row => row.userId === userId && row.deviceId === deviceId && !row.disabledAt);
+    if (app === "neta" && current && existing?.disabledAt && expectedBindingVersion === undefined) throw new BindingConflict();
+    if (expectedBindingVersion !== undefined && (current?.bindingVersion !== expectedBindingVersion ||
+        (existing && existing.userId !== userId))) throw new BindingConflict();
+
+    const now = new Date();
+    // A takeover moves the token row away. Keep the old installation's version
+    // so a later bind with a fresh token cannot reuse a pending DELETE's version.
+    const installationKey = createHash("sha256").update(JSON.stringify([userId, app, deviceId, transport, firebaseProjectId])).digest("hex");
+    const [counter] = await tx.insert(pushInstallationVersions).values({
+      installation: installationKey, version: Math.max(0, ...rows.map(row => row.bindingVersion)) + 1,
+    }).onConflictDoUpdate({
+      target: pushInstallationVersions.installation,
+      set: { version: sql`greatest(${pushInstallationVersions.version} + 1, excluded.version)` },
+    }).returning();
+    if (!counter) throw new BindingConflict();
+    const bindingVersion = counter.version;
+    const expiresAt = app === "neta" ? new Date(now.getTime() + LEASE_MS) : null;
+    await tx.update(targets).set({ disabledAt: now }).where(and(installation, isNull(targets.disabledAt)));
+    const values = { app, userId, environment, firebaseProjectId, bindingVersion, expiresAt, deviceId,
+      keys: input.keys ?? null, locale: input.locale ?? null, lastSeenAt: now, disabledAt: null, failureCount: 0 };
+    if (existing) await tx.update(targets).set(values).where(eq(targets.id, existing.id));
+    else await tx.insert(targets).values({ ...values, transport, token });
+    return { ok: true, app, environment, firebaseProjectId, bindingVersion, expiresAt: expiresAt?.toISOString() ?? null };
   });
 }
 
-export async function unregisterPushTarget(db: NotificationDb, userId: string, deviceId: string) {
-  await db.delete(pushTargets).where(and(eq(pushTargets.userId, userId), eq(pushTargets.deviceId, deviceId)));
+export async function unregisterPushTarget(db: NotificationDb, userId: string, deviceId: string, scope: PushTargetRemoval = {}) {
+  const { app = "cohub", environment, firebaseProjectId, bindingVersion } = scope;
+  if (app === "neta" && bindingVersion === undefined) return;
+  await db.update(targets).set({ disabledAt: new Date() }).where(and(
+    eq(targets.userId, userId), eq(targets.app, app), eq(targets.deviceId, deviceId), isNull(targets.disabledAt),
+    environment && eq(targets.environment, environment), firebaseProjectId ? eq(targets.firebaseProjectId, firebaseProjectId) : undefined,
+    bindingVersion !== undefined ? eq(targets.bindingVersion, bindingVersion) : undefined,
+  ));
 }
 
 export type PushDeliveryDeps = {
   db: NotificationDb;
-  senders: Partial<Record<PushTransport, PushSender>>;
+  senders: PushSenders;
   visibleDevices: (userId: string) => Promise<Set<string>>;
   logger?: Pick<Console, "warn">;
 };
 
-const NOTHING = { pushed: 0, retryTargetIds: [] as string[] };
+type Target = typeof targets.$inferSelect;
+const sameBinding = (target: Target) => and(eq(targets.id, target.id), eq(targets.userId, target.userId),
+  eq(targets.bindingVersion, target.bindingVersion), isNull(targets.disabledAt));
 
-async function stillPending(deps: PushDeliveryDeps, job: NotificationPushJobData, visible: Set<string>) {
-  if (!isNotificationKind(job.notice.kind) || (job.revision === null && visible.size > 0)) return false;
-  if (job.notice.spaceId && await isSpaceSuspended(deps.db, job.notice.spaceId)) return false;
-  const preferences = await readNotificationPreferences(deps.db, job.recipientId);
-  if (!preferences.kinds[job.notice.kind].push) return false;
-  if (job.revision === null) return true;
-  const [row] = await deps.db.select({ readAt: inboxItems.readAt, revision: inboxItems.revision })
-    .from(inboxItems).where(eq(inboxItems.id, job.notice.id)).limit(1);
-  return Boolean(row && !row.readAt && row.revision === job.revision);
+function senderFor(senders: PushSenders, target: Target) {
+  if (target.app === "cohub") return senders[target.transport];
+  const { firebaseProjectId: project, environment } = target;
+  if (target.app === "neta" && target.transport === "fcm" && project && environment &&
+      netaProjectEnvironment(project) === environment && target.expiresAt) return senders.neta?.get(project);
+  return undefined;
 }
 
 export async function deliverPush(deps: PushDeliveryDeps, job: NotificationPushJobData) {
-  const { recipientId, notice } = job;
-  const [targets, visible] = await Promise.all([
-    deps.db.select().from(pushTargets).where(and(eq(pushTargets.userId, recipientId), isNull(pushTargets.disabledAt))),
+  const { db } = deps;
+  const { recipientId, notice, revision, delivery } = job;
+  const result = { pushed: 0, retryTargetIds: [] as string[], targetVersions: {} as Record<string, number> };
+  const deadline = job.deadline ?? new Date(Date.parse(notice.createdAt) + 86_400_000).toISOString();
+  if (!(Date.parse(deadline) > Date.now())) return result;
+  const audience = notificationAudience(notice);
+  const [rows, visible, [profile], summary] = await Promise.all([
+    db.select().from(targets).where(and(eq(targets.userId, recipientId), isNull(targets.disabledAt),
+      audience === "shared" ? undefined : eq(targets.app, audience), or(isNull(targets.expiresAt), gt(targets.expiresAt, new Date())))),
     deps.visibleDevices(recipientId),
+    db.select({ locale: userProfiles.locale, subject: userProfiles.logtoUserId }).from(userProfiles)
+      .where(and(eq(userProfiles.userUuid, recipientId), isNull(userProfiles.deactivatedAt))),
+    audience === "neta" ? null : readInboxSummary(db, recipientId),
   ]);
-  const reachable = targets.filter((target) =>
-    deps.senders[target.transport] && !visible.has(target.deviceId) && (!job.targetIds || job.targetIds.includes(target.id)));
-  if (reachable.length === 0 || !(await stillPending(deps, job, visible))) return NOTHING;
-
-  const [summary, [profile]] = await Promise.all([
-    readInboxSummary(deps.db, recipientId),
-    deps.db.select({ locale: userProfiles.locale, subject: userProfiles.logtoUserId }).from(userProfiles).where(eq(userProfiles.userUuid, recipientId)).limit(1),
-  ]);
-  const results = await Promise.all(reachable.map(async (target) => {
-    const rendered = renderNotice(notice, resolveNotificationLocale(target.locale ?? profile?.locale));
-    const message = { id: notice.id, subject: profile?.subject ?? null, ...rendered, tag: notificationTag(notice), unread: summary.unread };
-    const send = deps.senders[target.transport];
-    const result: PushResult = send ? await send(target, message).catch(() => "retry" as const) : "error";
-    return { target, result };
+  if (!rows.length || !profile || (revision === null && visible.size)) return result;
+  const [channels] = await notificationChannels(db, [{ ...notice, recipientId, delivery, deadline }]);
+  if (!channels?.push) return result;
+  if (revision !== null) {
+    const [pending] = await db.select({ id: inboxItems.id }).from(inboxItems).where(and(
+      eq(inboxItems.id, notice.id), eq(inboxItems.recipientId, recipientId),
+      eq(inboxItems.revision, revision), isNull(inboxItems.readAt)));
+    if (!pending) return result;
+  }
+  await Promise.all(rows.map(async target => {
+    const send = senderFor(deps.senders, target);
+    if (!send || visible.has(target.deviceId) || (job.targetIds && !job.targetIds.includes(target.id)) ||
+        (job.targetVersions && job.targetVersions[target.id] !== target.bindingVersion)) return;
+    const neta = target.app === "neta";
+    const locale = resolveNotificationLocale(target.locale, profile.locale);
+    const notificationId = job.notificationId ?? (revision === null ? notice.id : `${notice.id}:${revision}`);
+    if (neta && ![notificationId, notice.groupKey, notice.kind].every(isNotificationIdentifier)) return;
+    const content = delivery?.push
+      ? { ...delivery.push.translations[locale], path: delivery.push.link ?? "" }
+      : renderNotice(notice, locale, neta);
+    const message = neta ? {
+      id: notificationId, subject: null, title: content.title, body: content.body, unread: 0, type: notice.kind, deadline,
+      tag: notice.groupKey, path: delivery ? content.path : `neta://open/spaces/${notice.spaceId}/sessions/${notice.sessionId}`,
+    } : {
+      id: notice.id, subject: profile.subject, ...content, tag: notificationTag(notice), unread: summary?.unread ?? 0,
+    };
+    const active = async () => {
+      const [row] = await db.select({ id: targets.id }).from(targets).where(and(sameBinding(target),
+        or(isNull(targets.expiresAt), gt(targets.expiresAt, new Date()))));
+      return Boolean(row) && Date.parse(deadline) > Date.now();
+    };
+    if (!await active()) return;
+    const status = await send(target, message, active).catch(() => "retry" as const);
+    if (status === "ok") {
+      result.pushed++;
+      await db.update(targets).set({ failureCount: 0 }).where(and(sameBinding(target), gt(targets.failureCount, 0)));
+    } else if (status === "gone") {
+      await db.update(targets).set({ disabledAt: new Date() }).where(sameBinding(target));
+    } else if (status === "retry") {
+      const [updated] = await db.update(targets).set({
+        failureCount: sql`${targets.failureCount} + 1`,
+        disabledAt: sql`case when ${targets.failureCount} + 1 >= ${MAX_PUSH_FAILURES} then now() end`,
+      }).where(sameBinding(target)).returning({ disabledAt: targets.disabledAt });
+      if (updated && !updated.disabledAt) {
+        result.retryTargetIds.push(target.id);
+        result.targetVersions[target.id] = target.bindingVersion;
+      }
+    } else deps.logger?.warn("[Notifications] push refused", { transport: target.transport });
   }));
-  const ids = (keep: (entry: (typeof results)[number]) => boolean) => results.filter(keep).map(({ target }) => target.id);
-  const gone = ids(({ result, target }) => result === "gone" || (result === "retry" && target.failureCount + 1 >= MAX_PUSH_FAILURES));
-  const failed = ids(({ result }) => result === "retry");
-  const delivered = ids(({ result }) => result === "ok");
-  const refused = results.filter(({ result }) => result === "error");
-  if (refused.length > 0) deps.logger?.warn("[Notifications] push refused", { noticeId: notice.id, transports: [...new Set(refused.map(({ target }) => target.transport))] });
-  await Promise.all([
-    gone.length > 0 && deps.db.update(pushTargets).set({ disabledAt: new Date() }).where(inArray(pushTargets.id, gone)),
-    failed.length > 0 && deps.db.update(pushTargets).set({ failureCount: sql`${pushTargets.failureCount} + 1` }).where(inArray(pushTargets.id, failed)),
-    delivered.length > 0 && deps.db.update(pushTargets).set({ failureCount: 0 }).where(and(inArray(pushTargets.id, delivered), gt(pushTargets.failureCount, 0))),
-  ]);
-  return { pushed: delivered.length, retryTargetIds: failed.filter((id) => !gone.includes(id)) };
+  return result;
 }

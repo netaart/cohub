@@ -6,7 +6,7 @@ import { isRecordOnlyTurn, readRecordedTurnInitiator } from "@cohub/protocol/mod
 import { createDrizzlePermissionStore, hasPermission } from "../permissions/index.js";
 import { formatMentionsForDisplay, parseMentions } from "../references/mentions.js";
 import type { NotifyItem } from "./inbox.js";
-import type { NotificationDb } from "./store.js";
+import { notificationChannels, type NotificationDb } from "./store.js";
 
 const PREVIEW_LENGTH = 180;
 const MAX_MENTIONS = 20;
@@ -33,6 +33,7 @@ async function loadTurn(db: NotificationDb, turnId: string) {
     durationMs: sessionTurns.durationMs,
     intermediateSummary: sessionTurns.intermediateSummary,
     meta: sessionTurns.meta,
+    sessionMeta: spaceSessions.meta,
     sessionTitle: spaceSessions.title,
     spaceTitle: spaces.name,
   })
@@ -101,6 +102,8 @@ async function userMentions(db: NotificationDb, turn: LoadedTurn): Promise<Notif
 
 export async function turnNotifications(db: NotificationDb, job: Pick<NotificationTurnJobData, "turnId" | "event">): Promise<NotifyItem[]> {
   const turn = await loadTurn(db, job.turnId);
-  if (!turn) return [];
-  return job.event === "settled" ? turnFinished(db, turn) : userMentions(db, turn);
+  if (!turn || (turn.sessionMeta as Record<string, unknown> | null)?.notificationsMuted === true) return [];
+  const items = await (job.event === "settled" ? turnFinished(db, turn) : userMentions(db, turn));
+  const channels = await notificationChannels(db, items);
+  return items.filter((_, index) => channels[index]);
 }

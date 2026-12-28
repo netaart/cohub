@@ -17,7 +17,7 @@ import type { AppArtifactDescriptor, AppContentKind, AppVersionSource } from "..
 import type { AppDomainRecord, AppDomainRemovedReason } from "../app-domains.js";
 import type { AppRtcPublication } from "../rtc/index.js";
 import type { Actor, ActorKind, ActorModel } from "../provenance.js";
-import type { InboxItem, InboxReadTarget, InboxSummary, Notice } from "../notifications.js";
+import type { InboxItem, InboxReadTarget, InboxSummary, Notice, AnyNotice, PushAppId } from "../notifications.js";
 import type { ByokProviders } from "../byok.js";
 import type { Machines } from "../machines.js";
 import type { Connection } from "../connections.js";
@@ -1035,14 +1035,17 @@ type NotificationDomainEvent<Type extends string, Payload> = {
   payload: Payload;
 };
 
-export type InboxChangedEvent = NotificationDomainEvent<"inbox.changed", {
-  upserted?: InboxItem[];
+export type InboxChangedEvent<N extends AnyNotice = Notice> = NotificationDomainEvent<"inbox.changed", {
+  app?: PushAppId;
+  upserted?: InboxItem<N>[];
   read?: InboxReadTarget & { readAt: string };
   summary: InboxSummary;
 }>;
 
-export type NotificationSentEvent = NotificationDomainEvent<"notification.sent", {
-  notice: Notice;
+export type NotificationSentEvent<N extends AnyNotice = Notice> = NotificationDomainEvent<"notification.sent", {
+  app?: PushAppId | "shared";
+  notificationId: string;
+  notice: N;
   inbox: boolean;
 }>;
 
@@ -1144,8 +1147,8 @@ export type RealtimeServerEvent =
   | TaskUpdatedEvent
   | LabelAssignmentsUpdatedEvent
   | DesktopCommandDispatchedEvent
-  | InboxChangedEvent
-  | NotificationSentEvent
+  | InboxChangedEvent<AnyNotice>
+  | NotificationSentEvent<AnyNotice>
   | ByokProvidersChangedEvent
   | MachinesChangedEvent
   | ConnectionsChangedEvent

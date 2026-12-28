@@ -1,11 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
-import { spaces, userProfiles } from "@cohub/db";
-import { isNotificationKind, type NotificationEmailEntry } from "@cohub/protocol";
+import { and, eq, isNull } from "drizzle-orm";
+import { userProfiles } from "@cohub/db";
+import type { NotificationEmailEntry } from "@cohub/protocol";
 import { type EmailOutbox, type EmailTransport, PermanentEmailError } from "@cohub/infra/notifications";
 import { unreadInboxIds } from "./inbox.js";
 import { notificationMessages, renderNotice, resolveNotificationLocale } from "./render.js";
-import { readNotificationPreferences, type NotificationDb } from "./store.js";
+import { notificationChannels, type NotificationDb } from "./store.js";
 
 const DIGEST_LIMIT = 20;
 
@@ -37,21 +37,17 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${c
 async function pendingEntries(db: NotificationDb, userId: string, entries: readonly NotificationEmailEntry[]) {
   const latest = new Map<string, NotificationEmailEntry>();
   for (const entry of entries) {
-    if (!isNotificationKind(entry.notice.kind)) continue;
+
     latest.delete(entry.notice.id);
     latest.set(entry.notice.id, entry);
   }
-  const spaceIds = [...new Set([...latest.values()].flatMap(({ notice }) => notice.spaceId ?? []))];
-  const [prefs, unread, suspended] = await Promise.all([
-    readNotificationPreferences(db, userId),
-    unreadInboxIds(db, userId, [...latest.values()].flatMap((entry) => entry.inbox ? [entry.notice.id] : [])),
-    spaceIds.length ? db.select({ id: spaces.id }).from(spaces).where(and(inArray(spaces.id, spaceIds), isNotNull(spaces.suspendedAt))) : [],
+  const batch = [...latest.values()];
+  const [channels, unread] = await Promise.all([
+    notificationChannels(db, batch.map(({ notice, delivery, deadline }) => ({ ...notice, recipientId: userId, delivery, deadline }))),
+    unreadInboxIds(db, userId, batch.flatMap(entry => entry.inbox ? [entry.notice.id] : [])),
   ]);
-  const blocked = new Set(suspended.map(({ id }) => id));
-  return [...latest.values()]
-    .filter(({ notice }) => !notice.spaceId || !blocked.has(notice.spaceId))
-    .filter((entry) => prefs.kinds[entry.notice.kind].email && (!entry.inbox || unread.has(entry.notice.id)))
-    .reverse();
+  return batch.filter((entry, i) => channels[i]?.email && (!entry.inbox ||
+    (unread.has(entry.notice.id) && (!entry.revision || unread.get(entry.notice.id) === entry.revision)))).reverse();
 }
 
 export async function sendNotificationDigest(deps: EmailDeliveryDeps, userId: string): Promise<{ sent: number; more: boolean }> {
@@ -67,7 +63,7 @@ export async function sendNotificationDigest(deps: EmailDeliveryDeps, userId: st
 
 async function mailDigest(deps: EmailDeliveryDeps, userId: string, taken: readonly NotificationEmailEntry[]) {
   const [[profile], entries] = await Promise.all([
-    deps.db.select({ email: userProfiles.email, locale: userProfiles.locale }).from(userProfiles).where(eq(userProfiles.userUuid, userId)).limit(1),
+    deps.db.select({ email: userProfiles.email, locale: userProfiles.locale }).from(userProfiles).where(and(eq(userProfiles.userUuid, userId), isNull(userProfiles.deactivatedAt))).limit(1),
     pendingEntries(deps.db, userId, taken),
   ]);
   const [first] = entries;
@@ -75,7 +71,9 @@ async function mailDigest(deps: EmailDeliveryDeps, userId: string, taken: readon
 
   const locale = resolveNotificationLocale(profile.locale);
   const t = notificationMessages(locale);
-  const items = entries.map(({ notice }) => {
+  const items = entries.map(({ notice, delivery }) => {
+    const translated = (delivery?.email?.translations ?? delivery?.push?.translations)?.[locale];
+    if (translated) return { ...translated, url: delivery?.email?.url ?? deps.webOrigin };
     const rendered = renderNotice(notice, locale);
     return { ...rendered, url: new URL(rendered.path, deps.webOrigin).href };
   });

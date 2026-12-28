@@ -8,6 +8,10 @@ import spacesRouter, { meSpacesRouter } from "./spaces/index.js";
 import boardsRouter from "./boards.route.js";
 import sessionsRouter from "./sessions.route.js";
 import sessionAccessRouter from "./session-access.route.js";
+import { COHUB_SYSTEM_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
+import type { NotificationSendJobData } from "@cohub/protocol";
+import { notificationIngress } from "./internal/notifications.route.js";
+import { config } from "../config.js";
 import internalRouter from "./internal/index.js";
 import cronJobsRouter from "./cron-jobs.route.js";
 import meListsRouter from "./me-lists.route.js";
@@ -64,6 +68,13 @@ router.route("/api/machines", machinesRouter);
 router.route("/api/me", meConnectionsRouter);
 router.route("/api/connections", connectionsCallbackRouter);
 router.route("/api/notifications", notificationsRouter);
+if (config.netaNotificationSecret) {
+  const queue = createBullmqQueue<NotificationSendJobData>(COHUB_SYSTEM_QUEUE, {
+    redisUrl: config.bullmqRedisUrl, telemetryServiceName: "cohub-api-notifications",
+  });
+  router.route("/api/internal/notifications", notificationIngress(config.netaNotificationSecret, config.netaNotificationOrigins,
+    (name, data, opts) => queue.add(name, data, { ...defaultJobRetention, ...opts, attempts: 3, backoff: { type: "exponential", delay: 5000 } })));
+}
 router.route("/api/spaces", spacesRouter);
 router.route("/api/boards", boardsRouter);
 router.route("/api/sessions", sessionsRouter);

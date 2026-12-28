@@ -37,6 +37,7 @@ export type WebSocketLike = {
 export type WebSocketConstructor = new (url: string) => WebSocketLike;
 
 export type WebsocketClientOptions = {
+  notificationApp?: import("@cohub/protocol").PushAppId;
   env?: CohubEnvironment;
   url?: string;
   autoReconnect?: boolean;
@@ -107,11 +108,16 @@ const createEventMap = (): EventMap => ({
   pong: new Set(),
 });
 
-const toWebSocketUrl = (input?: string, env?: CohubEnvironment) =>
-  resolveWebsocketUrl({ url: input, env });
+const toWebSocketUrl = (input?: string, env?: CohubEnvironment, notificationApp?: import("@cohub/protocol").PushAppId) => {
+  const resolved = resolveWebsocketUrl({ url: input, env });
+  if (notificationApp !== "neta") return resolved;
+  const parsed = new URL(resolved);
+  parsed.searchParams.set("notificationApp", "neta");
+  return parsed.toString();
+};
 
 const normalizeOptions = (options: WebsocketClientOptions = {}) => ({
-  url: toWebSocketUrl(options.url, options.env),
+  url: toWebSocketUrl(options.url, options.env, options.notificationApp),
   autoReconnect: options.autoReconnect !== false,
   reconnectBaseDelayMs: options.reconnectBaseDelayMs ?? 1000,
   reconnectMaxDelayMs: options.reconnectMaxDelayMs ?? 15000,

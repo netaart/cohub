@@ -1292,6 +1292,7 @@ export type PaletteOverviewResponse = {
 };
 
 export type CreateSpaceSessionInput = {
+  notificationsMuted?: boolean;
   title?: string | null;
   /** Optional channel; falls back to X-Cohub-Source-Via. */
   source?: string | null;

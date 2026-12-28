@@ -283,6 +283,14 @@ test("reconnects a stalled handshake without a close event and restores retained
   assert.deepEqual(sentTypes(second), ["auth", "subscribe", "unsubscribe"]);
 });
 
+test("Neta opts into its own realtime inbox on the existing socket path", async t => {
+  FakeWebSocket.instances = [];
+  const client = new CohubClient({ notificationApp: "neta", getAccessToken: () => "token", websocket: { WebSocketImpl: FakeWebSocket } });
+  t.after(client.onUserEvent(() => {}));
+  assert.match(FakeWebSocket.instances[0]?.url ?? "", /\/ws\?notificationApp=neta$/);
+  await client.disconnect();
+});
+
 test("cancels the handshake timeout once the socket opens", async (t) => {
   FakeWebSocket.instances = [];
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });

@@ -1185,6 +1185,15 @@ export class SessionClient {
     );
   }
 
+  setNotificationsMuted(notificationsMuted: boolean, customFetch?: Fetch) {
+    return this.transport.request<{ session: SessionRecord }>(`/api/sessions/${this.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notificationsMuted }),
+      fetch: customFetch,
+    });
+  }
+
   rename(title: string | null, customFetch?: Fetch) {
     return this.transport.request<{ session: SessionRecord }>(
       `/api/sessions/${this.id}`,

@@ -31,6 +31,7 @@ import {
   type HoldPromptInput,
   type SubmitSessionPromptInput,
 } from "../sessions/prompt.js";
+import { notificationChannels } from "../notifications/store.js";
 import type { SessionServices } from "../sessions/service.js";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
@@ -178,7 +179,7 @@ export function createAskService(deps: AskServiceDependencies) {
     const [where] = await deps.db.select({ sessionTitle: spaceSessions.title, spaceTitle: spaces.name })
       .from(spaceSessions).innerJoin(spaces, eq(spaces.id, spaceSessions.spaceId))
       .where(eq(spaceSessions.id, row.sessionId)).limit(1);
-    await deps.notify([{
+    const item: NotificationSendItem = {
       recipientId: row.answererId,
       kind: "input.requested",
       groupKey: `ask:${row.id}`,
@@ -186,7 +187,8 @@ export function createAskService(deps: AskServiceDependencies) {
       sessionId: row.sessionId,
       turnId: row.turnId,
       payload: { spaceTitle: where?.spaceTitle ?? null, sessionTitle: where?.sessionTitle ?? null, title: row.title, held: row.heldKind !== null },
-    }]);
+    };
+    if ((await notificationChannels(deps.db, [item]))[0]) await deps.notify([item]);
   }
 
   async function inserted(row: AskRow | undefined) {

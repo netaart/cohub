@@ -79,7 +79,7 @@ export const notifier = createNotifier({
 });
 
 registerSystemJob(NOTIFICATION_SEND_JOB, async (job: Job<NotificationSendJobData>) => {
-  await notifier.notify(job.data.items);
+  await notifier.notify(job.data.items, job.data.receiptKey);
 });
 
 registerSystemJob(NOTIFICATION_TURN_JOB, async (job: Job) => {
@@ -98,7 +98,7 @@ registerSystemJob(NOTIFICATION_PUSH_JOB, async (job: Job) => {
   }, data);
   const attempt = (data.attempt ?? 0) + 1;
   if (result.retryTargetIds.length > 0 && attempt <= PUSH_RETRIES) {
-    const retry = { ...data, targetIds: result.retryTargetIds, attempt };
+    const retry = { ...data, targetIds: result.retryTargetIds, targetVersions: result.targetVersions, attempt };
     await queue.add(NOTIFICATION_PUSH_JOB, retry, {
       jobId: pushJobId(retry),
       delay: PUSH_DELAY_MS * 6 ** attempt,

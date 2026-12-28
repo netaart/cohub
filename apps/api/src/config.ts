@@ -43,6 +43,9 @@ export type AppConfig = {
   sandboxNodeSelector: Record<string, string>;
   sandboxTolerations: SandboxToleration[];
   bullmqRedisUrl: string;
+  netaFcmClients: Record<"production" | "staging", string[]>;
+  netaNotificationSecret: string;
+  netaNotificationOrigins: string[];
   workerSecret: string;
   spaceStorageRoot: string;
   spaceStoragePvc: string;
@@ -208,6 +211,12 @@ const parseSandboxTolerations = (value: string | undefined): SandboxToleration[]
 };
 
 export const config: AppConfig = {
+  netaFcmClients: {
+    production: parseCommaList(process.env.NETA_FCM_PRODUCTION_CLIENT_IDS),
+    staging: parseCommaList(process.env.NETA_FCM_STAGING_CLIENT_IDS),
+  },
+  netaNotificationSecret: process.env.NETA_NOTIFICATION_SECRET?.trim() ?? "",
+  netaNotificationOrigins: parseCommaList(process.env.NETA_NOTIFICATION_ORIGINS ?? "https://neta.art"),
   workerSecret: process.env.WORKER_SECRET ?? "",
   logtoEndpoint: resolveLogtoEndpoint({ endpoint: process.env.LOGTO_ENDPOINT, env }),
   webOrigin: process.env.WEB_ORIGIN,

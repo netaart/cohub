@@ -36,13 +36,14 @@ router.post("/:id/sessions", async (c) => {
   const space = await getSpaceById(spaceId);
   if (!space) return c.json({ message: "space not found" }, 404);
 
-  let body: { title?: string | null; source?: string | null; labelRefs?: unknown };
+  let body: { title?: string | null; source?: string | null; labelRefs?: unknown; notificationsMuted?: boolean };
   try {
-    body = await c.req.json<{ title?: string | null; source?: string | null; labelRefs?: unknown }>();
+    body = await c.req.json<{ title?: string | null; source?: string | null; labelRefs?: unknown; notificationsMuted?: boolean }>();
   } catch {
     return c.json({ message: "invalid json body" }, 400);
   }
 
+  if (!body || (body.notificationsMuted !== undefined && typeof body.notificationsMuted !== "boolean")) return c.json({ message: "Invalid notificationsMuted" }, 400);
   const userLabelIds = await resolveLabelRefIds(c, user, spaceId, null, body.labelRefs);
   if (userLabelIds instanceof Response) return userLabelIds;
 
@@ -57,7 +58,7 @@ router.post("/:id/sessions", async (c) => {
     title: body.title ?? null,
     source,
     externalSessionId: null,
-    meta: { createdBy: "api_space_session_create", ...(requestSource ? { requestSource } : {}), ...(origin ? { origin } : {}) },
+    meta: { ...(body.notificationsMuted ? { notificationsMuted: true } : {}), createdBy: "api_space_session_create", ...(requestSource ? { requestSource } : {}), ...(origin ? { origin } : {}) },
   });
 
   await applySessionLabels({ spaceId, sessionId: session.id, labelIds: userLabelIds, userId: user.uuid });

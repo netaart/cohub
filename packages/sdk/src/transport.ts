@@ -78,6 +78,7 @@ export type CohubClientOptions = {
   setStoredAuthToken?: (token: string) => void;
   clearStoredAuthToken?: () => void;
   fetch?: Fetch;
+  notificationApp?: import("@cohub/protocol").PushAppId;
   websocket?: WebsocketClientOptions;
   voice?: VoiceInputCreateOptions;
   /** App runtime mode configuration (bridge vs broker). */

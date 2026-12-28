@@ -150,6 +150,7 @@ export class CohubClient {
         env: options.websocket?.env ?? options.env,
         url: options.websocket?.url,
       }),
+      notificationApp: options.notificationApp,
       ...options.websocket,
       getAccessToken: options.websocket?.getAccessToken ?? getAccessToken,
     });
@@ -179,8 +180,8 @@ export class CohubClient {
     this.sessionAccess = new SessionAccessApi(this.transport);
     this.search = new SearchApi(this.transport);
     this.references = new ReferencesApi(this.transport);
-    this.inbox = new InboxApi(this.transport);
-    this.notifications = new NotificationsApi(this.transport);
+    this.inbox = new InboxApi(this.transport, options.notificationApp);
+    this.notifications = new NotificationsApi(this.transport, options.getAuthSessionVersion, options.notificationApp);
     this.byok = new ByokApi(this.transport);
     this.machines = new MachinesApi(this.transport);
     this.connections = new ConnectionsApi(this.transport);

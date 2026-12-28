@@ -20,7 +20,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { TaskPayload } from "@cohub/protocol/task";
-import type { ByokProviderKind, ByokProviderStatus, ConnectionStatus, ConnectorId, NotificationChannelSettings, NotificationKind, PushTransport, UsageLimits } from "@cohub/protocol";
+import type { ByokProviderKind, ByokProviderStatus, ConnectionStatus, ConnectorId, NotificationChannelSettings, NoticeKind, PushAppId, PushEnvironment, PushTransport, UsageLimits } from "@cohub/protocol";
 import type {
   SessionTurnExecutionKind,
   SessionTurnIntent,
@@ -1656,7 +1656,7 @@ export const inboxItems = v2.table(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     recipientId: varchar("recipient_id", { length: 255 }).notNull(),
-    kind: varchar("kind", { length: 40 }).$type<NotificationKind>().notNull(),
+    kind: varchar("kind", { length: 64 }).$type<NoticeKind>().notNull(),
     groupKey: text("group_key").notNull(),
     spaceId: uuid("space_id"),
     sessionId: uuid("session_id"),
@@ -1740,7 +1740,7 @@ export const notificationPreferences = v2.table(
     userId: varchar("user_id", { length: 255 }).notNull(),
     scopeType: varchar("scope_type", { length: 16 }).$type<"global" | "space" | "session">().notNull(),
     scopeId: text("scope_id").notNull().default(""),
-    kind: varchar("kind", { length: 40 }).$type<NotificationKind>().notNull(),
+    kind: varchar("kind", { length: 64 }).$type<NoticeKind | "*">().notNull(),
     channels: jsonb("channels").$type<Partial<NotificationChannelSettings>>().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1750,12 +1750,26 @@ export const notificationPreferences = v2.table(
   }),
 );
 
+export const notificationReceipts = v2.table("notification_receipts", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+});
+
+export const pushInstallationVersions = v2.table("push_installation_versions", {
+  installation: varchar("installation", { length: 64 }).primaryKey(),
+  version: bigint("version", { mode: "number" }).notNull(),
+});
+
 export const pushTargets = v2.table(
   "push_targets",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     userId: varchar("user_id", { length: 255 }).notNull(),
     deviceId: varchar("device_id", { length: 64 }).notNull(),
+    app: varchar("app", { length: 16 }).$type<PushAppId>().notNull().default("cohub"),
+    environment: varchar("environment", { length: 16 }).$type<PushEnvironment>(),
+    firebaseProjectId: varchar("firebase_project_id", { length: 128 }),
+    bindingVersion: bigint("binding_version", { mode: "number" }).notNull().default(1),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
     transport: varchar("transport", { length: 16 }).$type<PushTransport>().notNull(),
     token: text("token").notNull(),
     keys: jsonb("keys").$type<{ p256dh: string; auth: string } | null>(),
@@ -1766,6 +1780,7 @@ export const pushTargets = v2.table(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    installationIdx: index("v2_idx_push_targets_installation").on(table.userId, table.app, table.deviceId, table.firebaseProjectId),
     transportTokenUniqueIdx: uniqueIndex("v2_uq_push_targets_transport_token").on(table.transport, table.token),
     userActiveIdx: index("v2_idx_push_targets_user_active").on(table.userId).where(sql`${table.disabledAt} is null`),
     transportCheck: check("v2_chk_push_targets_transport", sql`${table.transport} in ('webpush', 'fcm', 'apns')`),

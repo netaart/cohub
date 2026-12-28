@@ -91,6 +91,7 @@ import {
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 type WsConnectionContext = {
+  notificationApp: "cohub" | "neta";
   connectionId: string;
   anonymous?: { idleSince: number };
   userId?: string;
@@ -900,6 +901,10 @@ async function fanOutBroadcastToLocalSockets(payload: GatewayWsBroadcastPayload)
     if (!socket) return;
     deliveredConnectionIds.add(connectionId);
     const ctx = wsConnections.get(connectionId);
+    if (envelope.domain === "notification") {
+      const app = (envelope.payload as { app?: string }).app ?? "cohub";
+      if (app !== "shared" && app !== ctx?.notificationApp) return;
+    }
     const visible = ctx?.anonymous ? anonymousEnvelope(envelope) : envelope;
     if (!visible) return;
     sendWsRealtime(socket, ctx, visible);
@@ -1223,9 +1228,10 @@ async function main() {
   relayControlWss.on("connection", (socket, request) => void handleRelayControlConnection(socket, request));
   relayDataWss.on("connection", (socket, request) => handleRelayDataConnection(socket, request));
 
-  wss.on("connection", (socket: WebSocket) => {
+  wss.on("connection", (socket: WebSocket, request) => {
     const connectionId = randomUUID();
     const ctx: WsConnectionContext = {
+      notificationApp: new URL(request.url ?? "/", "http://localhost").searchParams.get("notificationApp") === "neta" ? "neta" : "cohub",
       connectionId,
       capabilities: new Set(),
       rooms: new Set(),

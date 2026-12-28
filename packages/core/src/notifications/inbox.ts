@@ -6,36 +6,32 @@ import {
   type InboxItem,
   type InboxReadTarget,
   type InboxSummary,
-  type NotificationKind,
-  type NotificationPayloads,
+  type AnyNotice, type NoticeKind, type NotificationSendItem, type PushAppId, isPushAppId, isUuid,
 } from "@cohub/protocol";
 import { loadNotificationActors, type NotificationDb } from "./store.js";
 
 export type InboxItemRow = typeof inboxItems.$inferSelect;
 
-export type NotifyItem<K extends NotificationKind = NotificationKind> = {
-  recipientId: string;
-  kind: K;
-  groupKey: string;
-  spaceId?: string | null;
-  sessionId?: string | null;
-  turnId?: string | null;
-  actorId?: string | null;
-  payload: NotificationPayloads[K];
-};
+export type NotifyItem<K extends NoticeKind = NoticeKind> = Extract<NotificationSendItem, { kind: K }>;
 
 const MAX_ACTORS = 5;
 const UNREAD_SCAN_LIMIT = 1_000;
 const UUID = /^[0-9a-f-]{36}$/i;
 
-const knownKind = inArray(inboxItems.kind, NOTIFICATION_KINDS);
+const visibleKinds = (app: PushAppId = "cohub") => app === "cohub" ? inArray(inboxItems.kind, NOTIFICATION_KINDS) :
+  sql`(${inboxItems.kind} like 'neta.%' or (
+    ${inboxItems.spaceId} is not null and ${inboxItems.sessionId} is not null and (
+      ${inboxItems.kind} in ('turn.finished', 'input.requested') or
+      (${inboxItems.kind} = 'mention' and not (${inboxItems.payload} ?| array['byokProvider', 'machine']))
+    )
+  ))`;
 
 export const notifyKey = (item: Pick<NotifyItem, "recipientId" | "groupKey">) => `${item.recipientId}\u0000${item.groupKey}`;
 
 export async function upsertInboxItems(db: NotificationDb, items: readonly NotifyItem[]): Promise<InboxItemRow[]> {
   if (items.length === 0) return [];
   const now = new Date();
-  return db.insert(inboxItems).values(items.map((item) => ({
+  const rows = await db.insert(inboxItems).values(items.map((item) => ({
     recipientId: item.recipientId,
     kind: item.kind,
     groupKey: item.groupKey,
@@ -48,6 +44,8 @@ export async function upsertInboxItems(db: NotificationDb, items: readonly Notif
     updatedAt: now,
   }))).onConflictDoUpdate({
     target: [inboxItems.recipientId, inboxItems.groupKey],
+    setWhere: sql`${inboxItems.kind} = excluded.kind and ${inboxItems.spaceId} is not distinct from excluded.space_id
+      and ${inboxItems.sessionId} is not distinct from excluded.session_id`,
     set: {
       kind: sql`excluded.kind`,
       turnId: sql`excluded.turn_id`,
@@ -60,9 +58,11 @@ export async function upsertInboxItems(db: NotificationDb, items: readonly Notif
       updatedAt: now,
     },
   }).returning();
+  if (rows.length !== items.length) throw new Error("Notification group conflict");
+  return rows;
 }
 
-export async function toInboxItems(db: NotificationDb, rows: readonly InboxItemRow[]): Promise<InboxItem[]> {
+export async function toInboxItems(db: NotificationDb, rows: readonly InboxItemRow[]): Promise<InboxItem<AnyNotice>[]> {
   const actors = await loadNotificationActors(db, rows.flatMap((row) => row.actorIds));
   return rows.map((row) => ({
     id: row.id,
@@ -78,13 +78,13 @@ export async function toInboxItems(db: NotificationDb, rows: readonly InboxItemR
     readAt: row.readAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-  }) as InboxItem);
+  }) as InboxItem<AnyNotice>);
 }
 
-export async function readInboxSummary(db: NotificationDb, recipientId: string): Promise<InboxSummary> {
+export async function readInboxSummary(db: NotificationDb, recipientId: string, app?: PushAppId): Promise<InboxSummary> {
   const unread = db.select({ id: inboxItems.id })
     .from(inboxItems)
-    .where(and(eq(inboxItems.recipientId, recipientId), isNull(inboxItems.readAt), knownKind, notSuspended(inboxItems.spaceId)))
+    .where(and(eq(inboxItems.recipientId, recipientId), isNull(inboxItems.readAt), visibleKinds(app), notSuspended(inboxItems.spaceId)))
     .limit(UNREAD_SCAN_LIMIT)
     .as("unread");
   const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(unread);
@@ -94,11 +94,12 @@ export async function readInboxSummary(db: NotificationDb, recipientId: string):
 export class InvalidInboxCursorError extends Error {}
 
 export async function listInboxItems(db: NotificationDb, recipientId: string, options: {
+  app?: PushAppId;
   unread?: boolean;
   cursor?: string | null;
   limit: number;
 }) {
-  const conditions: SQL[] = [eq(inboxItems.recipientId, recipientId), knownKind, notSuspended(inboxItems.spaceId)];
+  const conditions: SQL[] = [eq(inboxItems.recipientId, recipientId), visibleKinds(options.app), notSuspended(inboxItems.spaceId)];
   if (options.unread) conditions.push(isNull(inboxItems.readAt));
   if (options.cursor) {
     const [at, id] = options.cursor.split("|");
@@ -119,14 +120,16 @@ export async function listInboxItems(db: NotificationDb, recipientId: string, op
 export function parseInboxReadTarget(value: unknown): InboxReadTarget | null {
   if (!value || typeof value !== "object") return null;
   const body = value as Record<string, unknown>;
+  if (body.app !== undefined && !isPushAppId(body.app)) return null;
+  const scope = body.app ? { app: body.app } : {};
   const present = ["ids", "sessionId", "all"].filter((key) => body[key] !== undefined);
   if (present.length !== 1) return null;
   if (Array.isArray(body.ids)) {
-    const ids = body.ids.filter((id): id is string => typeof id === "string" && UUID.test(id));
-    return ids.length > 0 && ids.length <= 200 && ids.length === body.ids.length ? { ids } : null;
+    const ids = body.ids.filter((id): id is string => typeof id === "string" && isUuid(id));
+    return ids.length > 0 && ids.length <= 200 && ids.length === body.ids.length ? { ...scope, ids } : null;
   }
-  if (typeof body.sessionId === "string") return UUID.test(body.sessionId) ? { sessionId: body.sessionId } : null;
-  return body.all === true ? { all: true } : null;
+  if (typeof body.sessionId === "string") return isUuid(body.sessionId) ? { ...scope, sessionId: body.sessionId } : null;
+  return body.all === true ? { ...scope, all: true } : null;
 }
 
 export async function markInboxRead(db: NotificationDb, recipientId: string, target: InboxReadTarget, readAt = new Date()) {
@@ -137,14 +140,14 @@ export async function markInboxRead(db: NotificationDb, recipientId: string, tar
       : undefined;
   const changed = await db.update(inboxItems)
     .set({ readAt })
-    .where(and(eq(inboxItems.recipientId, recipientId), isNull(inboxItems.readAt), scope))
-    .returning({ id: inboxItems.id });
-  return changed.length;
+    .where(and(eq(inboxItems.recipientId, recipientId), isNull(inboxItems.readAt), visibleKinds(target.app), notSuspended(inboxItems.spaceId), scope))
+    .returning({ id: inboxItems.id, shared: sql<boolean>`(${visibleKinds("cohub")} and ${visibleKinds("neta")})` });
+  return { length: changed.length, shared: changed.flatMap(row => row.shared ? [row.id] : []) };
 }
 
 export async function unreadInboxIds(db: NotificationDb, recipientId: string, ids: readonly string[]) {
-  if (ids.length === 0) return new Set<string>();
-  const rows = await db.select({ id: inboxItems.id }).from(inboxItems)
+  if (ids.length === 0) return new Map<string, number>();
+  const rows = await db.select({ id: inboxItems.id, revision: inboxItems.revision }).from(inboxItems)
     .where(and(eq(inboxItems.recipientId, recipientId), inArray(inboxItems.id, [...new Set(ids)]), isNull(inboxItems.readAt)));
-  return new Set(rows.map((row) => row.id));
+  return new Map(rows.map((row) => [row.id, row.revision]));
 }

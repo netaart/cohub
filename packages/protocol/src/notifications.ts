@@ -34,6 +34,25 @@ export const isNotificationKind = (value: unknown): value is NotificationKind =>
 export const isNotificationChannel = (value: unknown): value is NotificationChannel =>
   typeof value === "string" && (NOTIFICATION_CHANNELS as readonly string[]).includes(value);
 
+export type ExtendedNotificationKind = `neta.${string}`;
+export type NoticeKind = NotificationKind | ExtendedNotificationKind;
+export const isExtendedNotificationKind = (value: unknown): value is ExtendedNotificationKind =>
+  typeof value === "string" && value.length <= 64 && /^neta(?:\.[a-z0-9_:-]+)+$/.test(value);
+export const isNotificationIdentifier = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9._:-]{1,64}$/.test(value);
+
+export const NOTIFICATION_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko", "es", "de"] as const;
+export type NotificationLocale = (typeof NOTIFICATION_LOCALES)[number];
+export type LocalizedNoticeContent = Record<NotificationLocale, { title: string; body: string }>;
+export type NotificationDelivery = {
+  defaults: NotificationChannelSettings;
+  push?: { link?: string; translations: LocalizedNoticeContent };
+  email?: { url?: string; translations?: LocalizedNoticeContent };
+};
+export type PushAppId = "cohub" | "neta";
+export type PushEnvironment = "production" | "staging";
+export const isPushAppId = (value: unknown): value is PushAppId => value === "cohub" || value === "neta";
+
 export type NotificationActor = {
   userUuid: string;
   username: string | null;
@@ -41,7 +60,8 @@ export type NotificationActor = {
   avatarUrl: string | null;
 };
 
-type NoticeOf<K extends NotificationKind> = {
+type PayloadOf<K extends NoticeKind> = K extends NotificationKind ? NotificationPayloads[K] : Record<string, unknown>;
+type NoticeOf<K extends NoticeKind> = {
   id: string;
   kind: K;
   groupKey: string;
@@ -49,12 +69,20 @@ type NoticeOf<K extends NotificationKind> = {
   sessionId: string | null;
   turnId: string | null;
   actors: NotificationActor[];
-  payload: NotificationPayloads[K];
+  payload: PayloadOf<K>;
   createdAt: string;
 };
 export type Notice = { [K in NotificationKind]: NoticeOf<K> }[NotificationKind];
 
-export type InboxItem = Notice & {
+export type AnyNotice = Notice | NoticeOf<ExtendedNotificationKind>;
+export function notificationAudience(notice: AnyNotice): PushAppId | "shared" {
+  if (isExtendedNotificationKind(notice.kind)) return "neta";
+  if (!notice.spaceId || !notice.sessionId || notice.kind === "gift") return "cohub";
+  if (notice.kind === "mention" && ("byokProvider" in notice.payload || "machine" in notice.payload)) return "cohub";
+  return "shared";
+}
+
+export type InboxItem<N extends AnyNotice = Notice> = N & {
   count: number;
   revision: number;
   readAt: string | null;
@@ -65,22 +93,28 @@ export const INBOX_UNREAD_CAP = 99;
 
 export type InboxSummary = { unread: number };
 
-export type InboxReadTarget =
+export type InboxReadTarget = { app?: PushAppId } & (
   | { ids: string[] }
   | { sessionId: string }
-  | { all: true };
+  | { all: true });
 
-export type InboxListResponse = {
-  items: InboxItem[];
+export type InboxListResponse<N extends AnyNotice = Notice> = {
+  items: InboxItem<N>[];
   pageInfo: { hasMore: boolean; nextCursor: string | null };
 };
 
+export type NotificationScope = { scopeType?: "global" | "space" | "session"; scopeId?: string };
+export type NotificationOverrides = Partial<Record<ExtendedNotificationKind, Partial<NotificationChannelSettings>>>;
 export type NotificationPreferences = {
+  overrides?: NotificationOverrides;
+  emailUnsubscribed?: boolean;
   kinds: Record<NotificationKind, NotificationChannelSettings>;
 };
 
-export type NotificationPreferencesPatch = {
-  kinds: Partial<Record<NotificationKind, Partial<NotificationChannelSettings>>>;
+export type NotificationPreferencesPatch = NotificationScope & {
+  overrides?: NotificationOverrides;
+  emailUnsubscribed?: boolean;
+  kinds?: Partial<Record<NotificationKind, Partial<NotificationChannelSettings>>>;
 };
 
 export const PUSH_TRANSPORTS = ["webpush", "fcm", "apns"] as const;
@@ -88,7 +122,22 @@ export type PushTransport = (typeof PUSH_TRANSPORTS)[number];
 export const isPushTransport = (value: unknown): value is PushTransport =>
   typeof value === "string" && (PUSH_TRANSPORTS as readonly string[]).includes(value);
 
-export type PushTargetInput = {
+export type PushTargetScope = {
+  app?: PushAppId;
+  environment?: PushEnvironment;
+  firebaseProjectId?: string;
+};
+export type PushTargetRegistration = {
+  ok: true;
+  bindingVersion: number;
+  expiresAt: string | null;
+  app?: PushAppId;
+  environment?: PushEnvironment | null;
+  firebaseProjectId?: string | null;
+};
+export type PushTargetRemoval = PushTargetScope & { bindingVersion?: number };
+export type PushTargetInput = PushTargetScope & {
+  expectedBindingVersion?: number;
   deviceId: string;
   transport: PushTransport;
   token: string;
@@ -141,28 +190,37 @@ export type NotificationTurnJobData = {
 export const NOTIFICATION_PUSH_JOB = "notifications.push";
 export type NotificationPushJobData = {
   recipientId: string;
-  notice: Notice;
+  notice: AnyNotice;
+  delivery?: NotificationDelivery;
+  notificationId?: string;
+  deadline?: string;
+  targetVersions?: Record<string, number>;
   revision: number | null;
   targetIds?: string[];
   attempt?: number;
 };
 export const NOTIFICATION_SEND_JOB = "notifications.send";
 export type NotificationSendItem = {
-  [K in NotificationKind]: {
+  [K in NoticeKind]: {
     recipientId: string;
+    deadline?: string;
     kind: K;
     groupKey: string;
     spaceId?: string | null;
     sessionId?: string | null;
     turnId?: string | null;
     actorId?: string | null;
-    payload: NotificationPayloads[K];
-  };
-}[NotificationKind];
-export type NotificationSendJobData = { items: NotificationSendItem[] };
+    payload: PayloadOf<K>;
+  } & (K extends ExtendedNotificationKind ? { delivery: NotificationDelivery } : { delivery?: never });
+}[NoticeKind];
+export type NotificationSendRequest = {
+  idempotencyKey: string;
+  items: Extract<NotificationSendItem, { kind: ExtendedNotificationKind }>[];
+};
+export type NotificationSendJobData = { items: NotificationSendItem[]; receiptKey?: string };
 export const NOTIFICATION_EMAIL_JOB = "notifications.email";
 export type NotificationEmailJobData = { userId: string };
-export type NotificationEmailEntry = { id: string; notice: Notice; inbox: boolean };
+export type NotificationEmailEntry = { id: string; notice: AnyNotice; inbox: boolean; revision?: number; delivery?: NotificationDelivery; deadline?: string };
 
 export const visibleDevicesKey = (userId: string) => `notifications:visible-devices:${userId}`;
 export const VISIBLE_DEVICE_TTL_MS = 60_000;

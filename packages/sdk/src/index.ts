@@ -25,7 +25,7 @@ export {
   buildUserMentionMarkdown,
   INBOX_UNREAD_CAP,
   isNotificationChannel,
-  isNotificationKind,
+  isNotificationKind, isExtendedNotificationKind, NOTIFICATION_LOCALES,
   NOTIFICATION_CHANNELS,
   NOTIFICATION_DEFAULTS,
   NOTIFICATION_KINDS,
@@ -48,6 +48,9 @@ export type {
   NotificationPreferences,
   NotificationPreferencesPatch,
   NotificationPushMessage,
+  AnyNotice, NoticeKind, ExtendedNotificationKind, NotificationLocale, LocalizedNoticeContent,
+  NotificationScope, NotificationOverrides, NotificationDelivery, NotificationSendItem, NotificationSendRequest,
+  PushAppId, PushEnvironment, PushTargetRegistration, PushTargetRemoval, PushTargetScope,
   PushTargetInput,
   PushTransport,
 } from "@cohub/protocol";
