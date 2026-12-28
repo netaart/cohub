@@ -116,11 +116,11 @@ export async function loginShellEnv(
       if (cancelled) return;
       cancelled = true;
       const pid = child.pid;
+      if (!pid) return;
       killGroup(pid, "SIGTERM");
       // Keep the escalation timer referenced while the process group is still alive so shutdown cannot exit before SIGKILL.
       killTimer = setTimeout(() => {
         killTimer = undefined;
-        if (!pid) return;
         try {
           process.kill(-pid, "SIGKILL");
         } catch {
