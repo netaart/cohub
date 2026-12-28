@@ -6,6 +6,8 @@ import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
 import type { TaskPayload } from "@cohub/protocol/task";
 import { createPlatformHooksLoader, runPlatformHookProcess } from "./platform.js";
 import { createPromptHooksService, type PromptHooksServiceDependencies, type PromptHookTaskRecord } from "./prompt-service.js";
+import { loadHookMemory } from "./memory.js";
+import { loadHookPreferences, type HookConfigFiles } from "./preferences.js";
 import { createGenerationHooksService } from "./generation.js";
 import type { SpaceHookRunResult, SpaceHookTaskResult } from "./types.js";
 
@@ -61,7 +63,7 @@ export async function recordPromptHookTaskRun(db: PostgresJsDatabase<typeof sche
   }).onConflictDoNothing();
 }
 
-type ServiceHooksInput = {
+type ServiceHooksInput = Pick<HookConfigFiles, "checkpointCacheRoot" | "readSpacePreferences"> & {
   db: PostgresJsDatabase<typeof schema>;
   platformConfigRoot: string;
   loadSpaceHooks: PromptHooksServiceDependencies["loadSpaceHooks"];
@@ -78,6 +80,7 @@ function serviceHookDependencies(input: ServiceHooksInput): PromptHooksServiceDe
       const [space] = await input.db.select({ userUuid: spaces.userUuid }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
       return space?.userUuid ?? null;
     },
+    loadMemory: (actor, hooks, pending) => loadHookMemory(input.db, actor, hooks, () => loadHookPreferences(input, actor), input.logger ?? console, pending),
     readLocale: async (userId) => {
       const [profile] = await input.db.select({ locale: userProfiles.locale }).from(userProfiles).where(eq(userProfiles.userUuid, userId)).limit(1);
       return profile?.locale ?? null;

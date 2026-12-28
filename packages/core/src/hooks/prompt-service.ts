@@ -17,9 +17,12 @@ import {
   type PromptHookRef,
   type PromptHookResume,
 } from "./prompt.js";
+import type { HookActor, HookMemory, HookStateWrite } from "./memory.js";
 import type { SpaceHookDefinition } from "./types.js";
 
 export type PromptHooksOutcome = {
+  pendingState?: HookStateWrite[];
+  commitState?: () => Promise<void>;
   request: PromptHookRequest;
   runs: PromptHookRun[];
   durationMs: number;
@@ -33,6 +36,7 @@ export type PromptHooksRunInput = {
   request: PromptHookRequest;
   submissionId: string;
   canAsk: boolean;
+  pendingState?: HookStateWrite[];
   resume?: PromptHookResume | null;
 };
 
@@ -53,6 +57,7 @@ export type PromptHooksServiceDependencies = {
   loadSpaceHooks(spaceId: string): Promise<SpaceHookDefinition[]>;
   loadPlatformHooks(): Promise<SpaceHookDefinition[]>;
   resolveSpaceOwner(spaceId: string): Promise<string | null>;
+  loadMemory(actor: HookActor, hooks: PromptHookRef[], pending?: HookStateWrite[]): Promise<HookMemory>;
   readLocale(userId: string): Promise<string | null>;
   runSpaceHook(input: {
     spaceId: string;
@@ -71,7 +76,7 @@ export type PromptHooksServiceDependencies = {
 export function createPromptHooksService(deps: PromptHooksServiceDependencies): PromptHooksRunner {
   const logger = deps.logger ?? console;
   return {
-    async run({ context, request, submissionId, canAsk, resume }) {
+    async run({ context, request, submissionId, canAsk, resume, pendingState }) {
       const filter = { sessionId: context.sessionId, source: context.source };
       const [spaceDefinitions, platformDefinitions] = await Promise.all([
         deps.loadSpaceHooks(context.spaceId).catch((error: unknown) => {
@@ -113,9 +118,11 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
         ...spaceHooks.map((definition) => ({ scope: "space" as const, definition })),
         ...platformHooks.map((definition) => ({ scope: "platform" as const, definition })),
       ];
+      const active = resume ? hooks.filter(hook => !resume.completed.includes(hook.definition.path)) : hooks;
+      const [locale, memory] = await Promise.all([deps.readLocale(context.userId), deps.loadMemory(context, active, pendingState)]);
       const chain = await runPromptHookChain({
-        hooks,
-        context: { ...context, locale: await deps.readLocale(context.userId) },
+        hooks, memory,
+        context: { ...context, locale },
         request,
         submissionId,
         canAsk,
@@ -139,8 +146,8 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
         }
       }
       const runs = chain.runs.filter((run) => run.scope === "space" || run.status !== "passed");
-      if (!runs.length && !resume) return null;
-      void deps.recordTaskRun({
+      if (!runs.length && !resume && !memory.writes.length) return null;
+      if (runs.length || resume) void deps.recordTaskRun({
         taskRunId,
         event,
         userId: ownerUserId ?? context.userId,
@@ -150,7 +157,10 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
       }).catch((error: unknown) => {
         logger.warn(`[PromptHooks] failed to record task run ${taskRunId}: ${error instanceof Error ? error.message : String(error)}`);
       });
-      return { request: chain.request, runs, durationMs: chain.durationMs, taskRunId, blocked: chain.blocked, asked: chain.asked };
+      return {
+        request: chain.request, runs, durationMs: chain.durationMs, taskRunId, blocked: chain.blocked, asked: chain.asked,
+        ...(chain.asked ? { pendingState: memory.writes } : !chain.blocked && memory.writes.length ? { commitState: memory.commit } : {}),
+      };
     },
   };
 }

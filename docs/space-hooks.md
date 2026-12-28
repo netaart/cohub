@@ -383,7 +383,8 @@ The script reads JSON on stdin:
   "event": "session.prompt.submit",
   "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform", "locale": "zh-CN", "env": {} },
   "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null },
-  "submissionId": "…"
+  "submissionId": "…",
+  "preferences": {}, "preferenceSources": {}, "state": null
 }
 ```
 
@@ -533,6 +534,88 @@ waiting for a slot counts toward the hook's timeout. Only `session.prompt.submit
 the Space only the kind of failure (`exit 1`, `timed out`, `invalid output`);
 its output goes to the service log.
 
+### Chat state and file preferences
+
+Both `session.prompt.submit` and `generation.submit` support these independent, optional
+fields on the hook definition:
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: generation.submit
+preferences: generation-cost
+stateVersion: 1
+onError: block
+run: node .cohub/hooks/cost.mjs
+```
+
+`stateVersion` (a positive integer) enables a private JSON object for this chat, `context.userId`,
+hook scope and path. Input `state` starts at `null`. Return a top-level `state` object to replace it
+(max 16 KiB UTF-8), `null` to clear it, or omit the field to leave it alone. Without `stateVersion`
+there is no state read or write. Increase the version when the meaning changes; a version mismatch
+reads as `null`. Forks start empty. Deleting a chat removes its rows. State is **not** `ask.state`
+(the card's display), `data` (the current question's continuation), or a generation permit.
+
+For example, to remember a choice after a confirmation, not the entire history of answers:
+
+```js
+const { ask, state, preferences, quoteUsd } = JSON.parse(await new Response(process.stdin).text());
+const showEstimate = state?.showEstimate ?? preferences.showEstimate ?? true;
+if (ask?.answers.display?.choice === "hide-in-chat") {
+  console.log(JSON.stringify({ state: { ...state, showEstimate: false } }));
+} else if (showEstimate && !ask && quoteUsd !== null) {
+  console.log(JSON.stringify({ ask: { questions: { display: {
+    type: "choice", instructions: `Estimate: $${quoteUsd}. Show estimates for later requests?`,
+    criteria: { show: "Show estimates", "hide-in-chat": "Hide in this chat" }
+  } } } }));
+}
+```
+
+Only a successful hook that **does not ask** stages a write. A held prompt carries earlier hooks'
+staged writes through resume; generation retries rerun the chain. Writes commit as a batch after
+the prompt or at least one generation task queues, not when the person clicks, and not on a block
+or failed submission. Concurrent writes compare revisions. A stale batch or storage failure is logged
+and dropped without retrying a queued request. Don't use this for counters, billing or authorization.
+Keep mandatory policy separate from preferences. State is visible to the hook code; don't store secrets.
+On inbound channels, `context.userId` identifies the connection owner, not the external sender.
+The base request retains its 1 MiB input budget; settings have separate limits.
+
+`preferences` names a read-only namespace in `.cohub/hook-preferences.json` (version 1, max 16 KiB
+per file). Use letters, digits, `-`, `_` or `.`, starting with a letter or digit, up to 128 characters.
+Multiple hooks can share a namespace without sharing state. For example:
+
+```json
+{
+  "version": 1,
+  "hooks": { "generation-cost": { "showEstimate": true, "thresholdUsd": 5 } }
+}
+```
+
+Fields are resolved from low to high priority: published platform, enabled Mods in mount order
+(latest saved snapshots, cached up to 15 seconds), published Home Space of the acting user, then the
+live Space file. Each field replaces the whole previous value, including arrays and objects. Missing
+fields inherit. Invalid files are ignored with a warning, as are layers exceeding the 64 KiB resolved
+budget including sources. Input `preferenceSources` maps fields to `platform`, `mod:<slug>`, `user` or
+`space`. Session overrides are kept separate: read `state` first as above, and write only overrides,
+not a copy of the resolved defaults. Clearing an override restores inheritance.
+
+**Visibility:** in platform and Home files, `hooks` is for platform hooks only. To share a namespace
+with Space hooks, explicitly add `"spaces": { "<spaceId>": { "generation-cost": { "showEstimate": true } } }`
+at the file root. Any hook in that Space declaring the namespace can then read it. Mod and live Space
+`hooks` entries are available to both scopes. None of these files grants consent.
+
+Open **Statistics → My hook settings** in the chat menu, or use:
+
+```sh
+cohub spaces sessions hook-settings <sessionId>
+cohub spaces sessions hook-settings <sessionId> --clear <revision>
+```
+
+SDK: `session.hookSettings()` and `session.clearHookState(revision)`. HTTP: `GET /api/spaces/:id/sessions/:sessionId/hook-settings`
+and `DELETE` on the same path plus `/:revision` (409 if stale). Only the signed-in person's own entries
+are available. Platform state, removed hooks and hooks without file visibility expose only an opaque
+revision and scope for resetting. Resetting never changes files, other people’s choices or past Asks.
+
 ### Records and display
 
 - The Turn stores what was sent. `session_turns.meta.hooks` keeps a summary:
@@ -541,8 +624,8 @@ its output goes to the service log.
   changed); `requested` (the user's model and thinking level, when they changed);
   and `taskRunId`. The next Turn continues the user's own model choice.
 - Each prompt that ran hooks writes one finished `space_hook` task run with every
-  hook's exit code, stdout and stderr (16 KB each). Platform hooks record their
-  outcome only, never their output.
+  hook's exit code, stdout and stderr (16 KB each). Hooks with `stateVersion` omit stdout.
+  Platform hooks record their outcome only, never their output.
 - Web shows what the user wrote, with a button to switch to what was sent. The
   model label shows the model used and names the original on hover. Turn
   statistics list each hook with its result and time and link to the task run;
@@ -583,7 +666,8 @@ The script reads JSON on stdin:
   "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true, "locale": "zh-CN", "env": {} },
   "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
   "quoteUsd": 2.4,
-  "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 }
+  "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 },
+  "preferences": {}, "preferenceSources": {}, "state": null
 }
 ```
 
@@ -605,6 +689,7 @@ null when one of them had no quote. Generations submitted at the same moment may
 | exits 2 | refused with 403 `generation_blocked`; stderr is the reason |
 | fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
 
+[Chat state and file preferences](#chat-state-and-file-preferences) work as for prompt hooks.
 `ask` and `data` take the same shape as a prompt hook's. When the same person submits the same
 request again after the answer, the hook that asked runs with the answer on stdin (`ask: { id,
 answers, answeredBy, data }`) and decides again; asking again then blocks. Later hooks may ask in

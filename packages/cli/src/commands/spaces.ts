@@ -2015,6 +2015,20 @@ function registerSessions(spacesCmd: Command): void {
     });
 
   sessionsCmd
+    .command("hook-settings <id>")
+    .description("Show your chat's hook state, preferences and sources as JSON")
+    .option("--clear <revision>", "Forget one saved state using its current revision")
+    .action(async (id: string, opts: { clear?: string }) => {
+      const session = createClient().space(await resolveSpace(spacesCmd)).session(id);
+      try {
+        if (opts.clear !== undefined) return outJson(await session.clearHookState(opts.clear));
+        outJson(await session.hookSettings());
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  sessionsCmd
     .command("rename <id> <name>")
     .description("Rename a session")
     .action(async (id: string, name: string) => {

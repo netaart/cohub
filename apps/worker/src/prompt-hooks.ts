@@ -1,4 +1,4 @@
-import { createServicePromptHooks, loadSpaceHookDefinitions } from "@cohub/core/hooks";
+import { createServicePromptHooks, loadSpaceHookDefinitions, readHookPreferenceFile } from "@cohub/core/hooks";
 import { createAgentPromptHookRunner } from "@cohub/infra/agent-queue";
 import { createLogger } from "@cohub/infra/logging";
 import { PROMPT_HOOK_DEFAULT_TIMEOUT_SECS } from "@cohub/protocol";
@@ -11,6 +11,8 @@ const runAgentPromptHook = createAgentPromptHookRunner({ redisUrl: config.bullmq
 
 export const promptHooks = createServicePromptHooks({
   db,
+  checkpointCacheRoot: config.checkpointCacheRoot,
+  readSpacePreferences: (spaceId) => readHookPreferenceFile(getSpaceWorkspaceDir(spaceId)),
   platformConfigRoot: config.platformConfigRoot,
   loadSpaceHooks: async (spaceId) => (await loadSpaceHookDefinitions({
     spaceId,

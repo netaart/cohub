@@ -145,6 +145,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
     await releaseGenerationGate(pass?.permit ?? null);
     throw new GenerationRequestError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable. Please try again later.");
   }
+  await pass?.commitState?.();
   return {
     taskRunIds: tasks.map((task) => task.taskRunId),
     billing: (admissions[0] as GenerationAdmission).decision,

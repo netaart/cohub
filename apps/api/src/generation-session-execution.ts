@@ -110,7 +110,7 @@ export async function createGenerationSessionExecution(input: {
   const taskRunIds = Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
   const [firstTaskId] = taskRunIds as [string, ...string[]];
   const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
-  const { permit } = await gateGeneration({
+  const { permit, commitState } = await gateGeneration({
     userId: input.userId, spaceId: input.spaceId, sessionId, model: input.model, provider, usageType,
     parameters: parameters ?? {}, content: input.content, count: taskRunIds.length, estimate, requestSource: input.requestSource ?? null, caller: null, openSession,
   });
@@ -188,6 +188,7 @@ export async function createGenerationSessionExecution(input: {
     if (unqueued.size === taskRunIds.length) {
       throw new GenerationSessionExecutionError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable.");
     }
+    await commitState?.();
     const queued = taskRunIds.flatMap((taskRunId, index) => (unqueued.has(index) ? [] : [{ taskRunId, hold: admissions[index]?.hold }]));
     if (unqueued.size > 0) {
       const reason = results.find((result) => result.status === "rejected")?.reason;

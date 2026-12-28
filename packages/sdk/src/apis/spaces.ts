@@ -4,7 +4,7 @@ import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
 import type { SpacePublicEndpoints } from "@cohub/protocol/ports";
 import type { SandboxSetupInfo } from "@cohub/protocol/sandbox";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, isAskSettled, SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type AnswerAskInput, type Ask, type AskAnswer, type ConnectionActionFile, type ConnectionActionResponse, type CreateAskInput } from "@cohub/protocol";
+import { ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, isAskSettled, SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type AnswerAskInput, type Ask, type AskAnswer, type ConnectionActionFile, type ConnectionActionResponse, type CreateAskInput, type SessionHookSettings } from "@cohub/protocol";
 import { connectionActionInit, downloadConnectionAction, type ConnectionActionOptions } from "./connection-action.js";
 import type {
   PublicFileCreateUploadInput,
@@ -1109,6 +1109,15 @@ export class SessionClient {
       id,
       () => this.turns.streamSnapshot(),
     );
+  }
+
+  async hookSettings(options: { signal?: AbortSignal } = {}): Promise<SessionHookSettings[]> {
+    const path = `/api/spaces/${this.spaceId}/sessions/${this.id}/hook-settings`;
+    return (await this.transport.request<{ items: SessionHookSettings[] }>(path, options)).items;
+  }
+
+  clearHookState(revision: string) {
+    return this.transport.request<{ ok: true }>(`/api/spaces/${this.spaceId}/sessions/${this.id}/hook-settings/${encodeURIComponent(revision)}`, { method: "DELETE" });
   }
 
   private asksPath(askId?: string) {

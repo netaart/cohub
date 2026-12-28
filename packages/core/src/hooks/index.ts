@@ -9,4 +9,5 @@ export * from "./prompt.js";
 export * from "./prompt-service.js";
 export * from "./platform.js";
 export * from "./prompt-runtime.js";
+export { readHookPreferenceFile, loadHookPreferences, resolveHookPreferences } from "./preferences.js";
 export * from "./generation.js";

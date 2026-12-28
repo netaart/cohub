@@ -29,6 +29,7 @@ import { floatNear } from "#lib/actions/portal.ts";
 import { appHomeHref } from "#lib/app-entry.ts";
 import { redirectToSignIn } from "#lib/auth-redirect.ts";
 import ColumnHeader from "#lib/components/ColumnHeader.svelte";
+import SessionHookSettings from "#lib/components/SessionHookSettings.svelte";
 import SessionStatsDetails from "#lib/components/SessionStatsDetails.svelte";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
 import StatsPopover from "#lib/components/StatsPopover.svelte";
@@ -343,7 +344,10 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 
 	{#if context.activeSession && statsOpen}
 		<StatsPopover title={m.stats_session({}, { locale })} bind:open={statsOpen} anchor={resourceActionsRootEl}>
-			{#key context.activeSession.id}<SessionStatsDetails session={context.activeSession} />{/key}
+			{#key context.activeSession.id}
+				<SessionStatsDetails session={context.activeSession} />
+				{#if context.signedIn}<SessionHookSettings session={context.activeSession} />{/if}
+			{/key}
 		</StatsPopover>
 	{/if}
 

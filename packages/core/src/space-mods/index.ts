@@ -120,8 +120,26 @@ export async function listEnabledSpaceMods(db: SpaceModsDb, spaceId: string): Pr
   return (await sandboxModMountPlan(db, spaceId)).enabledMods;
 }
 
-const MOD_MODEL_LAYERS_TTL_MS = 15_000;
-const modModelLayersCache = new Map<string, { expiresAt: number; layers: Promise<ModelsConfigModLayer[]> }>();
+export function createModLayersCache<T>() {
+  const entries = new Map<string, { expiresAt: number; layers: Promise<T[]> }>();
+  return (root: string, id: string, load: () => Promise<T[]>) => {
+    const key = `${root}\0${id}`;
+    const now = Date.now();
+    const cached = entries.get(key);
+    if (cached && cached.expiresAt > now) return cached.layers;
+    for (const [k, entry] of entries) if (entry.expiresAt <= now) entries.delete(k);
+    const oldest = entries.keys().next().value;
+    if (entries.size >= 256 && oldest !== undefined) entries.delete(oldest);
+    const layers = load();
+    entries.set(key, { expiresAt: now + 15_000, layers });
+    void layers.catch(() => {
+      if (entries.get(key)?.layers === layers) entries.delete(key);
+    });
+    return layers;
+  };
+}
+
+const cachedModelLayers = createModLayersCache<ModelsConfigModLayer>();
 
 /**
  * Read enabled mods' `.cohub/models.json` from their latest checkpoint snapshot,
@@ -139,14 +157,7 @@ export function loadSpaceModModelLayers(
 ): Promise<ModelsConfigModLayer[]> {
   const id = spaceId?.trim();
   if (!id) return Promise.resolve([]);
-  const key = `${options.checkpointCacheRoot}\0${id}`;
-  const now = Date.now();
-  const cached = modModelLayersCache.get(key);
-  if (cached && cached.expiresAt > now) return cached.layers;
-  for (const [entryKey, entry] of modModelLayersCache) if (entry.expiresAt <= now) modModelLayersCache.delete(entryKey);
-  const layers = readSpaceModModelLayers(db, id, options);
-  modModelLayersCache.set(key, { expiresAt: now + MOD_MODEL_LAYERS_TTL_MS, layers });
-  return layers;
+  return cachedModelLayers(options.checkpointCacheRoot, id, () => readSpaceModModelLayers(db, id, options));
 }
 
 async function readSpaceModModelLayers(

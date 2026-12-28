@@ -64,6 +64,8 @@ export type SpaceHookDefinition = {
   /** User-declared env for both run and prompt. Cannot override system COHUB_* keys. */
   env?: Record<string, string> | null;
   timeoutSecs?: number;
+  stateVersion?: number;
+  preferences?: string;
   onError?: PromptHookOnError;
   passEnv?: string[];
 };

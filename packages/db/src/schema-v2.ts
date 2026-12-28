@@ -798,6 +798,21 @@ export const spaceSessions = v2.table(
   }),
 );
 
+export const sessionHookStates = v2.table(
+  "session_hook_states",
+  {
+    sessionId: uuid("session_id").notNull().references(() => spaceSessions.id, { onDelete: "cascade" }),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    scope: text("scope").$type<"space" | "platform">().notNull(),
+    path: text("path").notNull(),
+    version: integer("version").notNull(),
+    state: jsonb("state").$type<Record<string, unknown>>(),
+    revision: uuid("revision").notNull().defaultRandom(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "v2_pk_session_hook_states", columns: [t.sessionId, t.userId, t.scope, t.path] })],
+);
+
 export const sessionForks = v2.table(
   "session_forks",
   {

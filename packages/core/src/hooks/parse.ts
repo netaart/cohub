@@ -229,7 +229,14 @@ function parsePromptHookOptions(
   document: Record<string, unknown>,
   path: string,
   scope: { promptHook: boolean; platform: boolean },
-): Pick<SpaceHookDefinition, "onError" | "passEnv"> {
+): Pick<SpaceHookDefinition, "onError" | "passEnv" | "stateVersion" | "preferences"> {
+  const { stateVersion, preferences } = document;
+  if (stateVersion !== undefined && (!scope.promptHook || typeof stateVersion !== "number" || !Number.isInteger(stateVersion) || stateVersion < 1 || stateVersion > 2147483647)) {
+    throw new Error(`stateVersion requires a positive integer on a synchronous hook in ${path}`);
+  }
+  if (preferences !== undefined && (!scope.promptHook || typeof preferences !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(preferences))) {
+    throw new Error(`preferences requires a namespace on a synchronous hook in ${path}`);
+  }
   const onError = document.onError;
   if (onError !== undefined && !scope.promptHook) throw new Error(`onError is only supported for ${PROMPT_HOOK_EVENT} and ${GENERATION_HOOK_EVENT} in ${path}`);
   if (onError !== undefined && onError !== "continue" && onError !== "block") throw new Error(`onError must be continue or block in ${path}`);
@@ -239,6 +246,8 @@ function parsePromptHookOptions(
     throw new Error(`passEnv must be a list of environment variable names in ${path}`);
   }
   return {
+    ...(stateVersion !== undefined ? { stateVersion } : {}),
+    ...(preferences !== undefined ? { preferences } : {}),
     ...(scope.promptHook ? { onError: onError === "block" ? "block" : "continue" } : {}),
     ...(Array.isArray(passEnv) && passEnv.length ? { passEnv: passEnv as string[] } : {}),
   };

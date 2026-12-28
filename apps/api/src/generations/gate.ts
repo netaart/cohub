@@ -47,6 +47,7 @@ export type GenerationPermit = { askIds: string[]; by: string } | null;
 
 export type GenerationPass = {
   permit: GenerationPermit;
+  commitState?: () => Promise<void>;
   /** The quote for all runs; null when no hook looked at the request or it has no price. */
   quoteUsd: number | null;
 };
@@ -104,12 +105,12 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     });
     throw new GenerationGateError(409, "generation_needs_confirmation", ask.title ?? "This generation needs the person's confirmation", created);
   }
-  if (!outcome.permitAskIds.length) return { permit: null, quoteUsd };
+  if (!outcome.permitAskIds.length) return { permit: null, quoteUsd, commitState: outcome.commitState };
   const permit = { askIds: outcome.permitAskIds, by: outcome.taskRunId };
   if (!await consumeGenerationPermits(db, permit)) {
     throw new GenerationGateError(409, "generation_permit_used", "This confirmation was already used by another run; submit the request again");
   }
-  return { permit, quoteUsd };
+  return { permit, quoteUsd, commitState: outcome.commitState };
 }
 
 export const releaseGenerationGate = async (permit: GenerationPermit) => {

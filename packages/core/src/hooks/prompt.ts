@@ -20,6 +20,7 @@ import type { ContentBlock } from "@cohub/protocol/core";
 import { normalizeGenerationPolicy } from "@cohub/protocol/generation";
 import { parsePromptEnv } from "../sessions/prompt-env.js";
 import { normalizeContentBlocksStrict } from "../content/normalize.js";
+import { encodeHookInput, type HookMemory } from "./memory.js";
 import type { SpaceHookDefinition } from "./types.js";
 
 export const PROMPT_HOOK_INPUT_MAX_BYTES = 1024 * 1024;
@@ -130,7 +131,12 @@ export function readHookAsk(parsed: Record<string, unknown>): { ask: PromptHookA
 }
 
 export function parseHookOutput(stdout: string) {
-  const parsed = JSON.parse(stdout) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error("output is not valid JSON");
+  }
   if (!isRecord(parsed)) throw new Error("output must be a JSON object");
   return parsed;
 }
@@ -213,6 +219,7 @@ export async function runPromptHookChain(input: {
   hooks: PromptHookRef[];
   context: PromptHookContext;
   request: PromptHookRequest;
+  memory?: HookMemory;
   execute: PromptHookExecutor;
   submissionId: string;
   canAsk: boolean;
@@ -240,16 +247,16 @@ export async function runPromptHookChain(input: {
     const answered = resume?.path === path ? resume.ask : undefined;
     const hookStartedAt = now();
     const media = elideMedia(request.content);
-    const payload = JSON.stringify({
+    const payload = encodeHookInput({
       event: PROMPT_HOOK_EVENT,
       context: input.context,
       request: { ...request, content: media.elided },
       submissionId: input.submissionId,
       ...(answered ? { ask: answered } : {}),
-    } satisfies PromptHookInput);
+    }, input.memory?.read(hook), PROMPT_HOOK_INPUT_MAX_BYTES);
 
     let execution: PromptHookExecution;
-    if (Buffer.byteLength(payload) > PROMPT_HOOK_INPUT_MAX_BYTES) {
+    if (payload === null) {
       execution = { exitCode: null, stdout: "", stderr: "", error: `hook input exceeds ${PROMPT_HOOK_INPUT_MAX_BYTES} bytes` };
     } else {
       execution = await input.execute(hook, payload).catch((error: unknown) => ({
@@ -279,6 +286,7 @@ export async function runPromptHookChain(input: {
           const next = readHookRequest(parsed, request, media.restore);
           if (next.replyActions && input.context.channel?.connector !== "discord_bot") throw new Error("request.replyActions requires a Discord channel");
           const changed = changedFields(request, next);
+          input.memory?.stage(hook, parsed);
           request = next;
           run = { ...base, status: changed.length ? "changed" : "passed", durationMs: 0, ...(changed.length ? { changed } : {}) };
         }
@@ -293,7 +301,7 @@ export async function runPromptHookChain(input: {
     }
     run.durationMs = Math.max(0, now() - hookStartedAt);
     runs.push(run);
-    audit.push({ ...run, exitCode: execution.exitCode, stdout: execution.stdout, stderr: execution.stderr });
+    audit.push({ ...run, exitCode: execution.exitCode, stdout: hook.definition.stateVersion ? "" : execution.stdout, stderr: execution.stderr });
 
     // A hook that asked decides on its answer; failing then must not let the prompt through.
     if (run.status === "blocked" || (run.status === "failed" && (onError === "block" || answered))) {

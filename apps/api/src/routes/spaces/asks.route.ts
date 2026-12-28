@@ -4,10 +4,9 @@ import { AskError } from "@cohub/core/asks";
 import { ASK_POLL_MAX_MS, askAnswersSchema, createAskSchema } from "@cohub/protocol";
 import { askService } from "../../asks.js";
 import { readCallerTurn, readLocalCallerTurn } from "../../caller-turn.js";
-import { authzDenied, getAppSessionPrincipal, getExecutionPrincipal, getPreviewSessionPrincipal, requireValidId, useAuth } from "../../lib/middleware.js";
+import { getAppSessionPrincipal, getExecutionPrincipal, getPreviewSessionPrincipal, requireValidId } from "../../lib/middleware.js";
 import { getRequestSource } from "../../lib/request-source.js";
-import { hasPermission } from "../../permissions.js";
-import { getSpaceSessionById } from "../../space-sessions.js";
+import { sessionScope } from "./session-scope.js";
 
 const router = new Hono();
 const limit = bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ code: "ask_too_large", message: "Ask body is too large" }, 413) });
@@ -25,18 +24,6 @@ const delegateOf = (c: Context) => {
   if (execution) return { turnId: execution.turnId };
   return getAppSessionPrincipal(c) || getPreviewSessionPrincipal(c) ? { turnId: null } : undefined;
 };
-
-async function sessionScope(c: Context, permission: "session.view" | "session.prompt.readonly") {
-  const user = useAuth(c);
-  if (user instanceof Response) return user;
-  const spaceId = c.req.param("id") ?? "";
-  const sessionId = c.req.param("sessionId") ?? "";
-  if (!requireValidId(spaceId) || !requireValidId(sessionId)) return c.json({ message: "Session not found" }, 404);
-  const session = await getSpaceSessionById(sessionId);
-  if (!session || session.spaceId !== spaceId) return c.json({ message: "Session not found" }, 404);
-  if (!(await hasPermission(user, permission, { spaceId, sessionId }))) return authzDenied(c);
-  return { user, spaceId, sessionId };
-}
 
 router.post("/:id/sessions/:sessionId/asks", limit, async (c) => {
   const scope = await sessionScope(c, "session.prompt.readonly");

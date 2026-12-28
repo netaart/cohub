@@ -55,7 +55,23 @@ export type PromptHookContext = HookAudience & {
 
 export type PromptHookAsk = AskQuestionSet & { title?: string };
 
-export type PromptHookInput = {
+export const HOOK_PREFERENCES_PATH = ".cohub/hook-preferences.json";
+export const HOOK_STATE_MAX_BYTES = 16 * 1024;
+
+export type HookSettings = {
+  state: Record<string, unknown> | null;
+  preferences: Record<string, unknown>;
+  preferenceSources: Record<string, string>;
+};
+
+export type SessionHookSettings = {
+  scope: PromptHookScope;
+  path: string | null;
+  revision: string | null;
+  settings: HookSettings | null;
+};
+
+export type PromptHookInput = HookSettings & {
   event: typeof PROMPT_HOOK_EVENT;
   context: PromptHookContext;
   request: PromptHookRequest;
@@ -83,7 +99,7 @@ export type TurnSpend = {
   pendingUsd: number | null;
 };
 
-export type GenerationHookInput = {
+export type GenerationHookInput = HookSettings & {
   event: typeof GENERATION_HOOK_EVENT;
   context: GenerationHookContext;
   request: { model: string; parameters: Record<string, unknown>; count: number; content: unknown[] };

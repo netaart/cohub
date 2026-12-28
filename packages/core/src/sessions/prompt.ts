@@ -186,6 +186,7 @@ export type SubmitSessionPromptInput = {
 };
 
 export type HeldPromptResume = {
+  pendingState?: PromptHooksOutcome["pendingState"];
   path: string;
   completed: string[];
   revisions: Record<string, string>;
@@ -665,6 +666,7 @@ export const submitSessionPrompt = async (
     request: resumeAsk?.request ?? originalRequest,
     submissionId: clientMessageId,
     canAsk: Boolean(deps.holdPrompt) && !hasDelegatedAuth(input.context) && !input.handedBack,
+    pendingState: resumeAsk?.pendingState,
     resume: resumeAsk ? {
       path: resumeAsk.path,
       completed: resumeAsk.completed,
@@ -676,7 +678,7 @@ export const submitSessionPrompt = async (
   if (resumeAsk && !ran) throw new PromptBlockedError(resumeAsk.path, PROMPT_HOOKS_CHANGED_REASON, resumeAsk.taskRunId);
   const hooked: PromptHooksOutcome | null = resumeAsk && ran
     ? { ...ran, runs: [...resumeAsk.runs, ...ran.runs], durationMs: resumeAsk.durationMs + ran.durationMs }
-    : ran;
+    : ran?.commitState && !ran.runs.length ? null : ran;
   if (hooked?.asked) {
     const asked = hooked.asked;
     if (!deps.holdPrompt) throw new PromptBlockedError(asked.path, asked.ask.title ?? "Needs a confirmation", hooked.taskRunId);
@@ -684,6 +686,7 @@ export const submitSessionPrompt = async (
       input: { ...requested, resumeAsk: null },
       asked,
       resume: {
+        pendingState: hooked.pendingState,
         path: asked.path,
         completed: asked.completed,
         revisions: asked.revisions,
@@ -844,5 +847,6 @@ export const submitSessionPrompt = async (
     throw error;
   }
 
+  await ran?.commitState?.();
   return { turnId, userMessageId, ...(chat ? { systemPromptTurnId: turn.systemPromptTurnId ?? null } : {}) };
 };
