@@ -4,7 +4,7 @@ import type { ConnectorDefinition } from "./connector.js";
 import { dingtalkBotConnector } from "./dingtalk-bot.js";
 import { discordConnector } from "./discord.js";
 import { discordBotConnector } from "./discord-bot.js";
-import { feishuConnector } from "./feishu/user.js";
+import { feishuConnector, mailChannelActions } from "./feishu/user.js";
 import { feishuBotConnector } from "./feishu/bot.js";
 import { createGoogleConnector, googleConnector } from "./google/index.js";
 import { githubConnector } from "./github/index.js";
@@ -55,6 +55,7 @@ export function describeConnector(connector: ConnectorDefinition, available: boo
       description: action.description,
       effect: action.effect,
       ...(action.ownerOnly && { ownerOnly: true }),
+      ...(connector.id === "feishu" && { channelAllowed: mailChannelActions.has(name) }),
       scopes: [...action.scopes],
       input: z.toJSONSchema(action.input, { io: "input" }) as Record<string, unknown>,
       file: action.file ?? null,

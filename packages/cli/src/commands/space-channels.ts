@@ -5,7 +5,7 @@ import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "..
 import { resolveSpace } from "../space.js";
 import { type ActionFileOptions, findConnection, parseInput, runAction } from "./connections.js";
 
-type ChannelOptions = { json?: boolean; chat?: string[]; repo?: string[]; allChats?: boolean; config?: string; action?: string[]; actions?: boolean };
+type ChannelOptions = { json?: boolean; mailbox?: string[]; chat?: string[]; repo?: string[]; allChats?: boolean; config?: string; action?: string[]; actions?: boolean };
 
 function parseConfig(raw: string | undefined): SpaceChannelInput["config"] | undefined {
   if (raw === undefined) return undefined;
@@ -18,13 +18,14 @@ function parseConfig(raw: string | undefined): SpaceChannelInput["config"] | und
 }
 
 function inputOf(opts: ChannelOptions): SpaceChannelInput {
+  if (opts.mailbox && (opts.repo || opts.chat || opts.allChats)) error("Pass --mailbox without other scope options");
   if (opts.repo && (opts.chat || opts.allChats)) error("Pass --repo without --chat or --all-chats");
   if (opts.chat && opts.allChats) error("Pass --chat or --all-chats, not both");
   if (opts.action && opts.actions === false) error("Pass --action or --no-actions, not both");
   const config = parseConfig(opts.config);
   return {
     ...(config !== undefined ? { config } : {}),
-    ...(opts.repo || opts.chat ? { scope: opts.repo ?? opts.chat } : opts.allChats ? { scope: null } : {}),
+    ...(opts.mailbox || opts.repo || opts.chat ? { scope: opts.mailbox ?? opts.repo ?? opts.chat } : opts.allChats ? { scope: null } : {}),
     ...(opts.action ? { actions: opts.action } : opts.actions === false ? { actions: [] } : {}),
   };
 }
@@ -50,6 +51,7 @@ export function registerSpaceChannels(spacesCmd: Command): void {
     .addHelpText("after", `
 A channel binds a connection to a Space. Messages open Chats; GitHub events trigger hooks only.
   cohub connections connect github
+  cohub spaces channels bind feishu --mailbox support@example.com --action get_email create_reply_draft
   cohub spaces channels bind github --repo owner/repo --action get_pull_request
   cohub connections connect slack_bot
   cohub connections connect feishu_bot --field appId=cli_xxx
@@ -105,6 +107,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
     .command("bind <connection>")
     .description("Use one of your connections as a channel of the Space (id, or connector name)")
     .option("--repo <name...>", "GitHub: listen only to these owner/repo names or organizations")
+    .option("--mailbox <address...>", "Feishu: personal or public mailboxes from list_mailboxes")
     .option("--chat <id...>", "Only these chats, threads or servers (default: every chat)")
     .option("--config <json>", "Channel config: model, mention rule, how replies render")
     .option("--action <name...>", "Connector actions the Space may run on it (default: none)")
@@ -113,6 +116,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
       try {
         const client = createClient();
         const [spaceId, connection] = await Promise.all([resolveSpace(spacesCmd), client.connections.list().then((result) => findConnection(result, ref))]);
+        if (opts.mailbox && connection.connector !== "feishu") error("--mailbox requires a Feishu connection");
         if (opts.repo && connection.connector !== "github") error("--repo requires a GitHub connection");
         const channel = await client.space(spaceId).channels.bind(connection.id, inputOf(opts));
         if (jsonRequested(opts)) return outJson(channel);
@@ -126,6 +130,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
     .command("set <connection>")
     .description("Change a channel's chats, config or allowed actions")
     .option("--repo <name...>", "GitHub: listen only to these owner/repo names or organizations")
+    .option("--mailbox <address...>", "Feishu: replace the mailbox scope")
     .option("--chat <id...>", "Only these chats, threads or servers")
     .option("--all-chats", "Every chat no other Space's channel names")
     .option("--config <json>", "Config keys to merge in (commands replace the whole list), or null to clear the config")
@@ -137,6 +142,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
         const input = inputOf(opts);
         if (Object.keys(input).length === 0) error("Nothing to change", "Pass --repo, --chat, --all-chats, --config, --action or --no-actions");
         const { channels, channel: current } = await bound(ref);
+        if (opts.mailbox && current.connection.connector !== "feishu") error("--mailbox requires a Feishu connection");
         if (opts.repo && current.connection.connector !== "github") error("--repo requires a GitHub connection");
         const channel = await channels.update(current.connectionId, input);
         if (jsonRequested(opts)) return outJson(channel);

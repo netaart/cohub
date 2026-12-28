@@ -11,6 +11,7 @@ import { getSpacePresenceSnapshot } from "../../space-presence.js";
 import { Hono } from "hono";
 import { handleInboundEvent, resolveChannelInboundForEventWithLock } from "../../channels.js";
 import { syncListeners } from "../../channel-listeners.js";
+import { mailTargets, syncMailSubscriptions } from "../../feishu-mail.js";
 import { connections } from "../../connections.js";
 import { notSuspended, type Permission } from "@cohub/core/permissions";
 import { hasPermission } from "../../permissions.js";
@@ -127,6 +128,22 @@ router.post("/reconcile-channels", async (c) => {
   } finally {
     span.end();
   }
+});
+
+router.post("/mail-subscriptions", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const { id } = await c.req.json<{ id: string }>();
+  if (!requireValidId(id)) return c.json({ error: "Invalid connection" }, 400);
+  return c.json({ error: await syncMailSubscriptions(id) });
+});
+
+router.post("/mail-targets", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const { botId, mailbox, subscribers } = await c.req.json<{ botId: string; mailbox: string; subscribers: string[] }>();
+  if (!requireValidId(botId) || !mailbox || !Array.isArray(subscribers)) return c.json([], 400);
+  return c.json(await mailTargets(botId, mailbox, subscribers));
 });
 
 router.post("/repository-access", async (c) => {

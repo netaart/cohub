@@ -74,10 +74,13 @@ let scopeField = $state<ReturnType<typeof ChatScopePicker> | null>(null);
 const panelId = $derived(`channel-${channel.id}`);
 const active = $derived(channel.connection.status === "active");
 const name = $derived(connectorName(channel.connection.connector, locale));
+const mailboxes = $derived(channel.connection.connector === "feishu");
 const repositories = $derived(channel.connection.connector === "github");
 const mention = $derived(mentionKey(channel.connection.connector));
 const actions = $derived(
-	connector?.actions.filter((action) => !action.ownerOnly) ?? [],
+	connector?.actions.filter(
+		(action) => !action.ownerOnly && (!mailboxes || action.channelAllowed),
+	) ?? [],
 );
 const ownerEditable = $derived(canManage && owner);
 const pending = $derived(
@@ -184,11 +187,11 @@ async function unbind() {
 		<ConnectionAvatar connector={channel.connection.connector} name={title} avatarUrl={channel.connection.avatarUrl} seed={channel.connection.id} size="md" />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate text-[13px] font-medium text-text-primary">{title}</span>
-			<span class="block truncate text-[12px] text-text-tertiary">{name} · {scopeSummary(channel.scope, locale, repositories)}</span>
+			<span class="block truncate text-[12px] text-text-tertiary">{name} · {mailboxes ? channel.scope?.join(", ") : scopeSummary(channel.scope, locale, repositories)}</span>
 		</span>
 		{#if waiting}
 			<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-soft ring-1 ring-warning-soft/25">
-				{repositories ? m.connections_waiting_event({}, { locale }) : m.connections_status_waiting({}, { locale })}
+				{mailboxes || repositories ? m.connections_waiting_event({}, { locale }) : m.connections_status_waiting({}, { locale })}
 			</span>
 		{:else if active}
 			<span class={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${channelHealthClass(channel.health.state)}`}>
@@ -212,7 +215,7 @@ async function unbind() {
 				<a href={fixUrl} target="_blank" rel="noopener noreferrer" class="ml-1 inline-flex items-center gap-0.5 text-text-primary underline underline-offset-2">{m.connections_fix_permission({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
 			{/if}
 		</p>
-	{:else if waiting && !repositories}
+	{:else if waiting && !repositories && !mailboxes}
 		<p class="px-3 pb-2.5 text-[12px] leading-5 text-text-tertiary sm:pl-14">
 			{channel.connection.connector === "feishu_bot" ? m.space_channel_waiting_feishu({}, { locale }) : m.space_channel_waiting({}, { locale })}
 			{#if owner}
@@ -223,7 +226,9 @@ async function unbind() {
 
 	{#if open && draft}
 		<form id={panelId} class="space-y-4 border-t border-border-subtle bg-bg-code px-3 py-4 sm:pl-14" aria-label={channel.connection.label} oninput={touched} onsubmit={save}>
-			{#if repositories}
+			{#if mailboxes}
+				<p class="text-[12px] leading-5 text-text-secondary">{m.connections_mail_events({}, { locale })}</p>
+			{:else if repositories}
 				<p class="text-[12px] leading-5 text-text-secondary">{m.connections_github_events({}, { locale })}</p>
 			{:else}
 				<div role="group" aria-labelledby="{panelId}-model">
@@ -242,7 +247,7 @@ async function unbind() {
 			{/if}
 
 			{#if ownerEditable}
-				<ChatScopePicker {repositories} bind:this={scopeField} id={panelId} connectionId={channel.connectionId} {spaceId} bind:scope={draft.scope} problem={scopeProblem} disabled={saving} {locale} />
+				<ChatScopePicker {repositories} {mailboxes} bind:this={scopeField} id={panelId} connectionId={channel.connectionId} {spaceId} bind:scope={draft.scope} problem={scopeProblem} disabled={saving} {locale} />
 				{#if actions.length > 0}
 					<fieldset disabled={saving} class="min-w-0">
 						<legend class="text-[13px] text-text-primary">{m.space_channel_actions({}, { locale })}</legend>
@@ -265,7 +270,7 @@ async function unbind() {
 				{/if}
 			{:else}
 				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-[12px] leading-5">
-					<dt class="text-text-tertiary">{repositories ? m.connections_repos({}, { locale }) : m.space_channel_chats({}, { locale })}</dt>
+					<dt class="text-text-tertiary">{mailboxes ? m.connections_mailboxes({}, { locale }) : repositories ? m.connections_repos({}, { locale }) : m.space_channel_chats({}, { locale })}</dt>
 					<dd class="min-w-0 break-words text-text-primary">
 						{#if channel.scope}<span class="font-mono">{channel.scope.join(", ")}</span>{:else}{scopeSummary(null, locale, repositories)}{/if}
 					</dd>

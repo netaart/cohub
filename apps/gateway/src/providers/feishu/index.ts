@@ -17,6 +17,7 @@ import {
   filterFeishuProviderEvent,
   resolveFeishuMessageRelations,
 } from "./utils.js";
+import { receiveMail } from "./mail.js";
 import { FEISHU_EVENT_MAPPERS, feishuListenerEvent } from "./events.js";
 import { parseFeishuMessageContent, type FeishuParsedMessageBlock, type FeishuInboundResource } from "./parse.js";
 import {
@@ -253,6 +254,11 @@ export class FeishuListener implements ConnectorListener {
 
   private setupListeners() {
     const handlers: Record<string, (data: unknown) => unknown> = {
+      "mail.user_mailbox.event.message_received_v1": (data) => {
+        const appId = (data as { app_id?: unknown } | null)?.app_id;
+        if (appId !== this.appId) return;
+        return receiveMail(this.id, data as Parameters<typeof receiveMail>[1]);
+      },
       "im.message.receive_v1": (data: unknown) => {
         this.handleMessageEvent(data).catch((err) => {
           logger.error(`[Feishu:${this.id}] Handle message error:`, err);

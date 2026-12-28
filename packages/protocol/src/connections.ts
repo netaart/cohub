@@ -13,6 +13,7 @@ export const isConnectorId = (value: unknown): value is ConnectorId =>
 export const CONNECTOR_CHANNELS = {
   dingtalk_bot: "dingtalk",
   discord_bot: "discord",
+  feishu: "feishu",
   feishu_bot: "feishu",
   github: "github",
   qq_bot: "qq",
@@ -32,6 +33,7 @@ export const isChannelConnectorId = (value: unknown): value is ChannelConnectorI
 export const CONNECTION_EVENT_TYPES = {
   dingtalk_bot: ["message"],
   discord_bot: ["message", "message.deleted", "reaction.added", "reaction.removed", "interaction", "command", "bot.added", "bot.removed", "member.joined", "member.left"],
+  feishu: ["mail.received"],
   feishu_bot: [
     "message",
     "message.deleted",
@@ -69,6 +71,7 @@ export type ConnectorAction = {
   description: string;
   effect: ConnectorActionEffect;
   ownerOnly?: boolean;
+  channelAllowed?: boolean;
   scopes: string[];
   input: Record<string, unknown>;
   file: ConnectorActionFile | null;
@@ -104,7 +107,7 @@ export function capabilityAccess(capability: CapabilityScopes, granted: readonly
 
 export function feishuScopeImport(connectors: readonly Pick<Connector, "id" | "scopes">[], requested: readonly string[] = []) {
   const supported = (id: ConnectorId) => connectors.find((connector) => connector.id === id)?.scopes.supported
-    .filter((scope) => !scope.startsWith("approval:") || requested.includes(scope)) ?? [];
+    .filter((scope) => !/^(approval|mail):/.test(scope) || requested.includes(scope)) ?? [];
   return { scopes: { tenant: supported("feishu_bot"), user: supported("feishu") } };
 }
 

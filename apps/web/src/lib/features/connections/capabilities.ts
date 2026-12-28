@@ -13,6 +13,9 @@ import { m } from "#lib/paraglide/messages.js";
 export type Access = Record<string, ConnectorAccessLevel | null>;
 
 const NAMES: Record<string, (locale: Locale) => string> = {
+	mail: (locale) => m.connections_capability_mail({}, { locale }),
+	mail_send: (locale) => m.connections_capability_mail_send({}, { locale }),
+	mail_events: (locale) => m.connections_capability_mail_events({}, { locale }),
 	gmail: (locale) => m.connections_capability_gmail({}, { locale }),
 	gmail_send: (locale) => m.connections_capability_gmail_send({}, { locale }),
 	gmail_drafts: (locale) =>
@@ -127,6 +130,20 @@ export function accessFor(
 ): Access {
 	const access: Access = {};
 	for (const capability of capabilities) {
+		if (
+			capability.id === "mail_send" &&
+			!scopes.includes("mail:user_mailbox.message:send")
+		)
+			continue;
+		if (
+			capability.id === "mail_events" &&
+			!scopes.some(
+				(scope) =>
+					scope === "mail:event" ||
+					scope.startsWith("mail:user_mailbox.event."),
+			)
+		)
+			continue;
 		const theirs = scopes.filter(
 			(scope) =>
 				!(

@@ -73,6 +73,69 @@ export function channelProblemText(
 }
 
 const ACTION_LABELS: Record<string, (locale: Locale) => string> = {
+	list_mailboxes: (locale) =>
+		m.connections_action_list_mailboxes({}, { locale }),
+	list_emails: (locale) => m.connections_action_list_emails({}, { locale }),
+	search_emails: (locale) => m.connections_action_search_emails({}, { locale }),
+	get_email: (locale) => m.connections_action_get_email({}, { locale }),
+	download_attachment: (locale) =>
+		m.connections_action_download_attachment({}, { locale }),
+	get_email_send_status: (locale) =>
+		m.connections_action_get_email_send_status({}, { locale }),
+	get_email_recall_status: (locale) =>
+		m.connections_action_get_email_recall_status({}, { locale }),
+	create_draft: (locale) => m.connections_action_create_draft({}, { locale }),
+	create_draft_with_attachment: (locale) =>
+		m.connections_action_create_draft_with_attachment({}, { locale }),
+	list_drafts: (locale) => m.connections_action_list_drafts({}, { locale }),
+	get_draft: (locale) => m.connections_action_get_draft({}, { locale }),
+	update_draft: (locale) => m.connections_action_update_draft({}, { locale }),
+	delete_draft: (locale) => m.connections_action_delete_draft({}, { locale }),
+	list_mail_folders: (locale) =>
+		m.connections_action_list_mail_folders({}, { locale }),
+	list_mail_labels: (locale) =>
+		m.connections_action_list_mail_labels({}, { locale }),
+	list_mail_signatures: (locale) =>
+		m.connections_action_list_mail_signatures({}, { locale }),
+	list_mail_templates: (locale) =>
+		m.connections_action_list_mail_templates({}, { locale }),
+	get_mail_template: (locale) =>
+		m.connections_action_get_mail_template({}, { locale }),
+	create_mail_folder: (locale) =>
+		m.connections_action_create_mail_folder({}, { locale }),
+	update_mail_folder: (locale) =>
+		m.connections_action_update_mail_folder({}, { locale }),
+	delete_mail_folder: (locale) =>
+		m.connections_action_delete_mail_folder({}, { locale }),
+	create_mail_label: (locale) =>
+		m.connections_action_create_mail_label({}, { locale }),
+	update_mail_label: (locale) =>
+		m.connections_action_update_mail_label({}, { locale }),
+	delete_mail_label: (locale) =>
+		m.connections_action_delete_mail_label({}, { locale }),
+	create_mail_template: (locale) =>
+		m.connections_action_create_mail_template({}, { locale }),
+	update_mail_template: (locale) =>
+		m.connections_action_update_mail_template({}, { locale }),
+	delete_mail_template: (locale) =>
+		m.connections_action_delete_mail_template({}, { locale }),
+	trash_emails: (locale) => m.connections_action_trash_emails({}, { locale }),
+	modify_emails: (locale) => m.connections_action_modify_emails({}, { locale }),
+	create_reply_draft: (locale) =>
+		m.connections_action_create_reply_draft({}, { locale }),
+	create_reply_draft_with_attachment: (locale) =>
+		m.connections_action_create_reply_draft_with_attachment({}, { locale }),
+	respond_read_receipt: (locale) =>
+		m.connections_action_respond_read_receipt({}, { locale }),
+	send_email: (locale) => m.connections_action_send_email({}, { locale }),
+	send_email_with_attachment: (locale) =>
+		m.connections_action_send_email_with_attachment({}, { locale }),
+	send_draft: (locale) => m.connections_action_send_draft({}, { locale }),
+	reply_email: (locale) => m.connections_action_reply_email({}, { locale }),
+	forward_email: (locale) => m.connections_action_forward_email({}, { locale }),
+	cancel_scheduled_email: (locale) =>
+		m.connections_action_cancel_scheduled_email({}, { locale }),
+	recall_email: (locale) => m.connections_action_recall_email({}, { locale }),
 	list_repositories: (locale) =>
 		m.connections_action_list_repositories({}, { locale }),
 	get_repository: (locale) =>

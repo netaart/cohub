@@ -31,6 +31,9 @@ const store = new Map<string, string>();
 const routing = new Map<string, string>();
 const streams = new Map<string, Array<Record<string, string>>>();
 const redis = {
+  smembers: async () => [] as string[],
+  sadd: async () => 1,
+  expire: async () => 1,
   pipeline: () => ({ hgetall() {}, exec: async () => [] }),
   hget: async (key: string, field: string) => (key === "gateway:listener_routing" ? routing.get(field) ?? null : null),
   eval: async (_script: string, _n: number, _route: string, seen: string, id: string, prefix: string, suffix: string, payload: string) => {
@@ -160,6 +163,14 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         return ok({ access_token: `u-access-${feishu.userRefreshes + 1}`, refresh_token: `u-refresh-${feishu.userRefreshes + 1}`, expires_in: 7200, refresh_token_expires_in: 604800, scope: FEISHU_SCOPES, token_type: "Bearer" });
       case "/authen/v1/user_info":
         return ok({ data: { name: "Dana", open_id: "ou_dana", union_id: "on_dana", avatar_url: "https://img.test/dana.png" } });
+      case "/mail/v1/user_mailboxes/me/accessible_mailboxes":
+        return ok({ data: { accessible_mailboxes: [{ email_address: "support@example.com", email_type: "public" }, { email_address: "private@example.com", email_type: "user" }] } });
+      case "/mail/v1/user_mailboxes/support%40example.com/event/subscription":
+        return ok({ data: { event_types: [] } });
+      case "/mail/v1/user_mailboxes/support%40example.com/event/subscribe":
+        return ok({});
+      case "/mail/v1/user_mailboxes/support%40example.com/messages/m1":
+        return ok({ data: { message: { message_id: "m1", body_plain_text: Buffer.from("Hello").toString("base64url") } } });
       case "/wiki/v2/spaces/get_node":
         return ok({ data: { node: { obj_token: "doxcnPlan", obj_type: "docx", title: "Plan" } } });
       case "/docx/v1/documents/doxcnPlan":
@@ -283,7 +294,7 @@ test("only the browser the service redirected, signed in as the starter, complet
   assert.ok(list.connectors.every((item) => item.available));
   assert.deepEqual(
     list.connectors.map((item) => [item.id, item.connect, item.channel]),
-    [["dingtalk_bot", "credentials", "dingtalk"], ["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", null], ["feishu_bot", "credentials", "feishu"], ["github", "oauth", "github"], ["google", "oauth", null], ["qq_bot", "credentials", "qq"], ["slack_bot", "oauth", "slack"], ["telegram_bot", "credentials", "telegram"], ["wechat", "qr", "wechat"]],
+    [["dingtalk_bot", "credentials", "dingtalk"], ["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", "feishu"], ["feishu_bot", "credentials", "feishu"], ["github", "oauth", "github"], ["google", "oauth", null], ["qq_bot", "credentials", "qq"], ["slack_bot", "oauth", "slack"], ["telegram_bot", "credentials", "telegram"], ["wechat", "qr", "wechat"]],
   );
   assert.equal(list.redirectUri, "https://api.test/api/connections/oauth/callback");
 
@@ -499,6 +510,35 @@ test("a Space runs on a bot only the actions its owner allows, as hooks for its 
   assert.equal((await widen.json() as { code: string }).code, "connection_access_denied");
   const direct = await call(hook, "POST", `/api/me/connections/${bot.id}/actions/send_message`, { input: { receiveId: "oc_1", text: "hi" } });
   assert.equal((await direct.json() as { code: string }).code, "connection_access_denied");
+});
+
+test("mail hooks can use only granted mailboxes and never inherit other Feishu actions", async () => {
+  const userId = "user-s";
+  const { completion } = await consent(userId, undefined, { connector: "feishu", fields: { appId: APP_ID, appSecret: APP_SECRET } });
+  const { id } = await (await complete(userId, completion)).json() as { id: string };
+  const { CONNECTORS } = await import("@cohub/core/connections");
+  const { mailTargets, syncMailSubscriptions } = await import("../src/feishu-mail.js");
+  const scopes = ["get_email", "subscribe_mail_events"].flatMap((name) => CONNECTORS.feishu.actions[name]?.scopes ?? []);
+  await client.query("update v2.user_connections set scopes = $2::jsonb where id = $1", [id, JSON.stringify(scopes)]);
+  const spaceId = (await client.query<{ id: string }>("insert into v2.spaces (user_uuid, name) values ('user-s', 'Mail') returning id")).rows[0]?.id as string;
+  const bot = await (await call(asUser(userId), "POST", "/api/me/connections", { connector: "feishu_bot", fields: { appId: APP_ID, appSecret: APP_SECRET } })).json() as { id: string };
+  await bindSpaceChannel({ userId, spaceId, connectionId: bot.id, scope: ["oc_mail"], config: null });
+  const bind = { userId, spaceId, connectionId: id, config: null, scope: ["Support@example.com"], actions: ["get_email", "list_mailboxes"] };
+  await assert.rejects(bindSpaceChannel({ ...bind, scope: null }), { status: 400 });
+  await assert.rejects(bindSpaceChannel({ ...bind, actions: ["get_me"] }), { status: 400 });
+  await bindSpaceChannel(bind);
+  assert.equal(await syncMailSubscriptions(id), null);
+  assert.deepEqual(feishuCalls.at(-1)?.body, { event_type: 1 });
+  assert.deepEqual(await mailTargets(bot.id, "support@example.com", ["ou_dana"]), [{ id, spaceId }]);
+  assert.deepEqual(await mailTargets(bot.id, "support@example.com", ["ou_other"]), []);
+  assert.deepEqual(await mailTargets(bot.id, "private@example.com", ["ou_dana"]), []);
+  const run = (action: string, input = {}) => connections.run({ id, userId, channelSpace: spaceId, action, input });
+  assert.equal((await run("get_email", { messageId: "m1" }) as { text: string }).text, "Hello");
+  await assert.rejects(run("get_email", { mailbox: "private@example.com", messageId: "m1" }), { status: 403 });
+  await assert.rejects(run("get_me"), { status: 403 });
+  assert.deepEqual(await run("list_mailboxes"), { mailboxes: [{ address: "support@example.com", type: "public", name: undefined }] });
+  await updateSpaceChannel({ ...bind, patch: { scope: [...bind.scope, "private@example.com"] } });
+  await assert.rejects(run("get_email", { messageId: "m1" }), { status: 403 });
 });
 
 test("bots connect from their credentials, and a refused credential says so", async () => {

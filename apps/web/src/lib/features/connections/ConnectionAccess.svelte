@@ -85,7 +85,7 @@ const turnedOff = $derived(
 			),
 		),
 	].filter(
-		(scope) => !scope.startsWith("approval:") && !turnedOn?.includes(scope),
+		(scope) => !/^(approval|mail):/.test(scope) && !turnedOn?.includes(scope),
 	),
 );
 

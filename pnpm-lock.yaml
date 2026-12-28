@@ -1218,6 +1218,9 @@ importers:
       ignore:
         specifier: ^7.0.16
         version: 7.0.16
+      nodemailer:
+        specifier: ^10.6.1
+        version: 10.6.1
       picomatch:
         specifier: ^4.0.7
         version: 4.0.7

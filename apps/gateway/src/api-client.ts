@@ -146,6 +146,19 @@ const internalPost = (path: string, body: unknown) => fetch(`${gatewayConfig.api
   body: JSON.stringify(body),
 });
 
+export async function syncMailSubscriptions(id: string) {
+  const response = await internalPost("/internal/gateway/mail-subscriptions", { id });
+  if (!response.ok) throw new Error(`Could not sync mailbox subscriptions (${response.status})`);
+  const { error } = await response.json() as { error: string | null };
+  if (error) throw new Error(error);
+}
+
+export async function mailTargets(botId: string, mailbox: string, subscribers: string[]) {
+  const response = await internalPost("/internal/gateway/mail-targets", { botId, mailbox, subscribers });
+  if (!response.ok) throw new Error(`Could not verify mailbox access (${response.status})`);
+  return await response.json() as { id: string; spaceId: string }[];
+}
+
 export async function mayHearRepository(connectionId: string, repo: string, repositoryId: number) {
   const response = await internalPost("/internal/gateway/repository-access", { connectionId, repo, repositoryId });
   if (!response.ok) throw new Error(`Could not verify repository access (${response.status})`);

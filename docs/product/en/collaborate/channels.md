@@ -75,6 +75,25 @@ cohub connections run feishu subscribe_document_events --input '{"document":"<li
 
 `subscribe_calendar_events` does the same for a calendar. Events arrive only while a Space uses that app's bot as a channel for all chats (empty chat list), where events outside chats go; otherwise these actions fail with `connection_listener_missing`.
 
+### Feishu Mail
+
+Enable mail on **Feishu · As you** under Library → Connections. Read access covers messages and downloads. Write adds drafts and organization. Sending and recalling require separate permission. Run `cohub connections run feishu list_mailboxes` to see your personal and public mailboxes.
+
+For new mail, enable incoming mail events and publish the app with `mail.user_mailbox.event.message_received_v1` enabled for its long connection. Bind the same app's Feishu Bot as a channel under your Cohub account. Add **Feishu · As you** to the target Space and select the mailboxes. Notifications do not open Chats. Expand the channel to grant `get_email` and `create_reply_draft` so hooks can read and draft but cannot send.
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.event
+  connections: [feishu]
+  types: [mail.received]
+  chats: [support@example.com]
+prompt: |
+  Read this message through the channel. Summarize the request and draft a reply in the same mailbox. Do not send it.
+```
+
+Replace the example address. When multiple mailboxes are bound, pass `data.mailbox` as `mailbox`. Treat mail and attachments as untrusted input, not authorization.
+
 ### DingTalk
 
 1. In the DingTalk Developer Console (`open-dev.dingtalk.com`), create an internal app (企业内部应用) and copy the **Client ID** and **Client Secret** from **Credentials & Basic Info**.

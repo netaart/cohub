@@ -71,7 +71,10 @@ const failing = $derived(
 		: null,
 );
 const settingUp = $derived(
-	bot && connection.connector !== "github" && !health?.lastInboundAt,
+	bot &&
+		connection.connector !== "github" &&
+		connection.connector !== "feishu" &&
+		!health?.lastInboundAt,
 );
 const intentOff = $derived(
 	connection.connector === "discord_bot" &&
@@ -240,14 +243,14 @@ $effect(() => {
 	{#if bot}
 		{#snippet usage()}
 			{#if connection.channels.length === 0}
-				<p class="text-[12px] leading-5 text-text-tertiary">{connection.connector === "github" ? m.connections_github_usage({}, { locale }) : m.connections_usage_none({}, { locale })}</p>
+				<p class="text-[12px] leading-5 text-text-tertiary">{connection.connector === "feishu" ? m.connections_mail_events({}, { locale }) : connection.connector === "github" ? m.connections_github_usage({}, { locale }) : m.connections_usage_none({}, { locale })}</p>
 			{:else}
 				<ul class="flex flex-col">
 					{#each connection.channels as channel (channel.spaceId)}
 						<li class="-mx-2 flex items-center gap-3 rounded-[6px] px-2 py-1.5 hover:bg-bg-hover">
 							<a href={`${buildSpaceSettingsRoute(channel.spaceId)}#channels`} class="min-w-0 flex-1">
 								<span class="block truncate text-[13px] text-text-primary">{channel.spaceName}</span>
-								<span class="block truncate text-[12px] text-text-tertiary">{scopeSummary(channel.scope, locale, connection.connector === "github")}</span>
+								<span class="block truncate text-[12px] text-text-tertiary">{connection.connector === "feishu" ? channel.scope?.join(", ") : scopeSummary(channel.scope, locale, connection.connector === "github")}</span>
 							</a>
 							<button
 								type="button"

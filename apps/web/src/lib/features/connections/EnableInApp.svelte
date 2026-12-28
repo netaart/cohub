@@ -63,7 +63,7 @@ function open() {
 />
 
 <div class="flex flex-col gap-2 rounded-md border border-border-subtle px-3 py-2.5 text-[12px] leading-[18px]">
-	<p class="text-text-secondary">{m.connections_enable_first({ access: accessSummary(capabilities, accessFor(capabilities, scopes), locale) }, { locale })}</p>
+	<p class="text-text-secondary">{m.connections_enable_first({ access: accessSummary(capabilities, accessFor(capabilities, scopes), locale) || scopes.join(", ") }, { locale })}</p>
 	<ol class="flex flex-col gap-1 text-text-tertiary">
 		<li class="flex min-h-8 items-center gap-2">
 			<span class="step">{#if copied}<Check class="h-3 w-3 text-success-soft" />{:else}1{/if}</span>

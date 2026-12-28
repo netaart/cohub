@@ -7,6 +7,9 @@ import { calendarActions } from "./calendar.js";
 import { docsActions } from "./docs.js";
 import { messagesActions } from "./im.js";
 import { driveActions } from "./drive.js";
+import { mailboxes, mailEvent, mailEvents, mailRead } from "./mail.js";
+import { drafts, replyDraft, sending } from "./mail-compose.js";
+import { manage, sharing } from "./mail-manage.js";
 import { minutesActions } from "./minutes.js";
 import { sheetsActions } from "./sheets.js";
 import { tasksActions } from "./tasks.js";
@@ -24,7 +27,13 @@ type FeishuUser = {
 
 const REQUIRED_SCOPES = ["offline_access"];
 
+const mail = { ...mailRead, ...drafts, ...manage, create_reply_draft: replyDraft(false), create_reply_draft_with_attachment: replyDraft(true) };
+export const mailChannelActions = new Set([...Object.keys(mail), ...Object.keys(sending)]);
+
 const CAPABILITY_ACTIONS: Record<string, Record<string, ConnectorActionDefinition>> = {
+  mail,
+  mail_send: sending,
+  mail_events: mailEvents,
   messages: messagesActions,
   docs: docsActions,
   wiki: wikiActions,
@@ -39,9 +48,15 @@ const CAPABILITY_ACTIONS: Record<string, Record<string, ConnectorActionDefinitio
   approval_tasks: approvalTasks,
 };
 
-const capabilities = Object.entries(CAPABILITY_ACTIONS).map(([id, actions]) => capabilityOf(id, actions));
+export const actionBelongsToMailCapability = (action: string, id: string) =>
+  action === "share_email_to_chat" ? id === "mail" : Object.hasOwn(CAPABILITY_ACTIONS[id] ?? {}, action);
+
+const capabilities = Object.entries(CAPABILITY_ACTIONS).map(([id, actions]) =>
+  id === "mail_events" ? { id, read: null, write: mailEvent.scopes } : capabilityOf(id, actions),
+);
 
 const actions: Record<string, ConnectorActionDefinition> = {
+  share_email_to_chat: sharing,
   get_me: defineAction({
     description: "The connected Feishu user. `email` is present when the user has one and the app may read it.",
     effect: "read",
@@ -66,9 +81,16 @@ const actions: Record<string, ConnectorActionDefinition> = {
 export const feishuConnector: ConnectorDefinition = {
   id: "feishu",
   name: "Feishu",
+  events: { "mail.received": mailEvent },
+  async chats(context) {
+    return (await mailboxes(context)).map(({ address, name }) => ({ id: address, name: name ? `${name} · ${address}` : address, direct: false }));
+  },
   fields: FEISHU_APP_FIELDS,
   auth: {
     type: "oauth",
+    grantScopes: (granted, allowed) => (granted.length ? granted : allowed).filter((scope) =>
+      !scope.startsWith("mail:") || (granted.length > 0 && allowed.includes(scope)),
+    ),
     endpoints: (settings) => {
       const hosts = feishuHosts(settings);
       return { authorizeUrl: `${hosts.accounts}/authen/v1/authorize`, tokenUrl: `${hosts.open}/authen/v2/oauth/token` };

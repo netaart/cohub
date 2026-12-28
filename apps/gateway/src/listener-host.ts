@@ -76,7 +76,7 @@ const RECEIVED_RESOLUTION_MS = 60_000;
 const RECEIVED_TTL_SECONDS = 60 * 60 * 24 * 30;
 const receivedAt = new Map<string, number>();
 
-function rememberReceived(connectionId: string, type: string) {
+export function rememberReceived(connectionId: string, type: string) {
   const now = Date.now();
   const key = `${connectionId}\0${type}`;
   if ((receivedAt.get(key) ?? 0) > now - RECEIVED_RESOLUTION_MS) return;

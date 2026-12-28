@@ -41,9 +41,10 @@ const needsDetails = $derived(access.approval_tasks === "write");
 	{#each capabilities as capability (capability.id)}
 		{@const choices = ["off", ...capabilityLevels(capability)] as Choice[]}
 		{@const held = capabilityAccess(capability, granted)}
-		{@const required = needsDetails && capability.id === "approval_instances"}
-		{@const selected = access[capability.id] ?? (required ? "read" : null)}
-		{@const lowest = Math.max(choices.indexOf(held ?? "off"), required ? 1 : 0)}
+		{@const required = capability.id === "mail" && access.mail_send ? "write" : needsDetails && capability.id === "approval_instances" ? "read" : null}
+		{@const lowest = Math.max(choices.indexOf(held ?? "off"), choices.indexOf(required ?? "off"))}
+		{@const requested = access[capability.id] ?? null}
+		{@const selected = choices.indexOf(requested ?? "off") < lowest ? choices[lowest] : requested}
 		{@const name = capabilityName(capability.id, locale)}
 		{@const changed = stale.has(capability.id) || (granted.length > 0 && selected !== held)}
 		<li class="flex min-h-10 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
@@ -68,6 +69,9 @@ const needsDetails = $derived(access.approval_tasks === "write");
 		</li>
 	{/each}
 </ul>
+{#if access.mail_send}
+	<p class="mt-1 text-[12px] leading-[18px] text-text-secondary">{m.connections_mail_send_hint({}, { locale })}</p>
+{/if}
 {#if access.gmail_drafts && !access.gmail_send}
 	<p class="mt-1 text-[12px] leading-[18px] text-text-secondary">{m.connections_google_drafts({}, { locale })}</p>
 {/if}

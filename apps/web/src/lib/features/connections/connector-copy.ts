@@ -93,9 +93,13 @@ export function connectionCaption(connection: Connection, locale: Locale) {
 export type ConnectorKind = "bot" | "account";
 
 export const connectorKind = (
-	connector: Pick<Connector, "channel">,
+	connector: Pick<Connector, "channel" | "id">,
 ): ConnectorKind =>
-	connector.channel && connector.channel !== "github" ? "bot" : "account";
+	connector.channel &&
+	connector.channel !== "github" &&
+	connector.id !== "feishu"
+		? "bot"
+		: "account";
 
 export const connectorKindLabel = (kind: ConnectorKind, locale: Locale) =>
 	kind === "bot"
@@ -109,6 +113,8 @@ export function brandName(brand: string, locale: Locale) {
 }
 
 const EVENT_LABELS: Record<ConnectionEventType, (locale: Locale) => string> = {
+	"mail.received": (locale) =>
+		m.connections_event_mail_received({}, { locale }),
 	"pull_request.opened": (locale) =>
 		m.connections_event_pull_request_opened({}, { locale }),
 	"pull_request.updated": (locale) =>

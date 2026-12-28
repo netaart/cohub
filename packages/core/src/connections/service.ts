@@ -35,6 +35,7 @@ import {
   type QrScan,
 } from "./connector.js";
 import { ConnectionError } from "./errors.js";
+import { actionBelongsToMailCapability, mailChannelActions } from "./feishu/user.js";
 import { repository } from "./github/api.js";
 import {
   OAuthGrantError,
@@ -136,6 +137,7 @@ async function inPool<T>(items: T[], size: number, run: (item: T) => Promise<voi
 
 function missingScopesMessage(connector: ConnectorDefinition, connectionId: string, action: string, missing: readonly string[]) {
   const access = (connector.capabilities ?? []).flatMap((capability) => {
+    if (connector.id === "feishu" && capability.id.startsWith("mail") && !actionBelongsToMailCapability(action, capability.id)) return [];
     const theirs = missing.filter((scope) => capabilityScopes(capability, "write").includes(scope));
     const level = capabilityLevels(capability).find((candidate) => theirs.every((scope) => capabilityScopes(capability, candidate).includes(scope)));
     return theirs.length > 0 && level ? [`${capability.id}:${level}`] : [];
@@ -719,6 +721,19 @@ export function createConnections(options: ConnectionsOptions) {
       }
       if (action.heardBy) await requireListener(row, connector, action.heardBy);
       let grant = {};
+      if (input.channelSpace && connector.id === "feishu") {
+        const [own] = await db.select({ scope: spaceChannels.scope, actions: spaceChannels.actions }).from(spaceChannels)
+          .where(and(eq(spaceChannels.connectionId, row.id), eq(spaceChannels.spaceId, input.channelSpace)));
+        if (!own?.scope?.length || !mailChannelActions.has(input.action) || !own.actions.includes(input.action)) {
+          throw new ConnectionError(403, CODES.accessDenied, "Mailbox action not granted");
+        }
+        if (input.action !== "list_mailboxes") {
+          const data = parsed.data as { mailbox?: string };
+          if (!data.mailbox && own.scope.length === 1) data.mailbox = own.scope[0];
+          if (!data.mailbox || !own.scope.includes(data.mailbox)) throw new ConnectionError(403, CODES.accessDenied, "Select a mailbox granted to this channel");
+        }
+        grant = { channelScope: own.scope };
+      }
       if (input.channelSpace && connector.id === "github") {
         const channels = await db.select({ spaceId: spaceChannels.spaceId, scope: spaceChannels.scope, actions: spaceChannels.actions })
           .from(spaceChannels).where(eq(spaceChannels.connectionId, row.id));
@@ -741,6 +756,7 @@ export function createConnections(options: ConnectionsOptions) {
       const connector = connectorOf(row.connector);
       const list = connector.chats;
       if (!list || row.status !== "active") return [];
+      if (connector.id === "feishu" && !row.scopes.includes("mail:user_mailbox:readonly")) return [];
       return call(row, connector, list);
     },
 
@@ -769,7 +785,7 @@ export function createConnections(options: ConnectionsOptions) {
     /** What the gateway's listener signs in with. Only for connectors it can listen on. */
     async listenerSignIn(id: string): Promise<ListenerSignIn | null> {
       const [row] = await db.select().from(userConnections).where(eq(userConnections.id, id)).limit(1);
-      if (row?.status !== "active" || !isChannelConnectorId(row.connector) || row.connector === "github") return null;
+      if (row?.status !== "active" || !isChannelConnectorId(row.connector) || row.connector === "github" || row.connector === "feishu") return null;
       const sealed = open(row);
       return {
         userId: row.userId,

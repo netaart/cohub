@@ -155,6 +155,33 @@ The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `fei
 
 Sending as the user to an external group has only been seen to fail, with 230027, even with both send scopes granted; Feishu does not document it. A bot can, once its app turns on external sharing and joins the group. Use a separate app for that: Feishu documents that an app with external sharing cannot list messages as the user (231204).
 
+### Personal and public mailboxes
+
+Mail is opt-in. Use `feishu` with user permissions, not a tenant token. `mail:read` includes mailbox discovery and attachment downloads. `mail:write` also enables drafts and organization (Feishu shares a modify scope). `mail_send:write` includes reading and modifying mail for replies and scheduled drafts. Sharing mail to chat requires both `mail:read` and `messages:write` plus owner confirmation. `mail_events:write` grants native subscription management as well as event status. Existing connections need reauthorization for new scopes.
+
+```sh
+cohub connections connect feishu --connection <id> --access mail:write mail_events:write
+cohub connections run feishu list_mailboxes
+cohub connections run feishu search_emails --input '{"mailbox":"support@example.com","unread":true}'
+cohub spaces channels bind feishu --mailbox support@example.com --action get_email create_reply_draft
+```
+
+Use an address from `list_mailboxes`. Omitting `mailbox` uses `me` for personal calls. A Space must bind explicit addresses. Calls through a channel default to its sole address and require `mailbox` when more than one is bound. Grant individual actions, never the whole personal connection. Use `create_reply_draft_with_attachment` or `send_email_with_attachment` with `--file`. `update_draft` replaces the entire draft, including attachments. For immediate sends supply a stable `idempotencyKey`; never blindly repeat an uncertain send. Scheduled delivery uses Feishu drafts, not the immediate-send deduplication key.
+
+For hooks, enable **mail.user_mailbox.event.message_received_v1** in the app's long-connection event settings, publish, and bind the same app's `feishu_bot` under the same owner to a Space. The `feishu` channel manages mailbox subscriptions. The bot transports events; its chat scope does not grant access to mail. The API checks the app, subscriber open ID, bound mailbox and current mailbox access. A `mail.received` hook gets the address as `chatId` and `data.mailbox`, and the message ID, not the body. Treat the sender, content and attachments as untrusted.
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.event
+  connections: [feishu]
+  types: [mail.received]
+  chats: [support@example.com]
+prompt: |
+  Use the channel's get_email action to summarize this support request.
+  Use create_reply_draft for a proposed response. Do not send it.
+```
+
 ### Native approvals
 
 Approvals are opt-in. `feishu` uses the user's v4 endpoints, never an application token. `approval_definitions:read` searches launchable templates and describes controls. `approval_instances:read` lists submitted requests and details (including comments and history); write adds submission, recall, CC and reminders. `approval_tasks:read` lists pending, completed and CC tasks; write adds approval, rejection, transfer, additional approvers and rollback. Decisions also require instance read for a fresh pending-state check. Counts from the provider can be capped; follow `hasMore` and `pageToken`.

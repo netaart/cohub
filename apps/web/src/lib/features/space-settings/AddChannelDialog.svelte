@@ -91,6 +91,7 @@ const mentionOf = (connection: Connection | null) =>
 		: null;
 const mention = $derived(mentionOf(selected));
 const repositories = $derived(selected?.connector === "github");
+const mailboxes = $derived(selected?.connector === "feishu");
 
 $effect(() => {
 	if (!open) return;
@@ -113,7 +114,7 @@ function reset() {
 function choose(connectionId: string) {
 	selectedId = connectionId;
 	reset();
-	if (repositories) scope.every = false;
+	if (repositories || mailboxes) scope.every = false;
 	step = "setup";
 }
 
@@ -219,8 +220,10 @@ async function add() {
 						<button type="button" class="h-8 shrink-0 rounded-[5px] px-2 text-[12px] text-text-tertiary hover:bg-bg-hover hover:text-text-secondary" onclick={() => (step = "bot")}>{m.space_channel_change_bot({}, { locale })}</button>
 					{/if}
 				</div>
-				<ChatScopePicker {repositories} bind:this={picker} id="channel-add" connectionId={selected.id} {spaceId} bind:scope problem={scopeProblem} disabled={adding} {locale} />
-				{#if repositories}
+				<ChatScopePicker {repositories} {mailboxes} bind:this={picker} id="channel-add" connectionId={selected.id} {spaceId} bind:scope problem={scopeProblem} disabled={adding} {locale} />
+				{#if mailboxes}
+					<p class="text-[12px] leading-5 text-text-secondary">{m.connections_mail_events({}, { locale })}</p>
+				{:else if repositories}
 					<p class="text-[12px] leading-5 text-text-secondary">{m.connections_github_events({}, { locale })}</p>
 				{:else}
 					<div role="group" aria-labelledby="channel-add-model">

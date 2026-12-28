@@ -1,4 +1,5 @@
-import { CONNECTORS } from "@cohub/core/connections";
+import { CONNECTORS, mailChannelActions } from "@cohub/core/connections";
+import * as z from "zod";
 import { spaceChannels, userConnections } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import { isChannelConnectorId, SPACE_CHANNEL_ERROR_CODES as CODES, type SpaceChannelErrorCode } from "@cohub/protocol";
@@ -45,7 +46,7 @@ export function parseChannelActions(value: unknown): string[] {
 
 function assertActions(connector: string, actions: string[]) {
   const known = isChannelConnectorId(connector)
-    ? Object.entries(CONNECTORS[connector].actions).filter(([, action]) => !action.ownerOnly).map(([name]) => name)
+    ? Object.entries(CONNECTORS[connector].actions).filter(([name, action]) => !action.ownerOnly && (connector !== "feishu" || mailChannelActions.has(name))).map(([name]) => name)
     : [];
   const unknown = actions.filter((action) => !known.includes(action));
   if (unknown.length > 0) throw new SpaceChannelError(400, CODES.inputInvalid, `${connector} has no action ${unknown.join(", ")}. Actions: ${known.join(", ") || "none"}`);
@@ -104,6 +105,12 @@ async function lockConnection(tx: Tx, userId: string, connectionId: string) {
 }
 
 function normalizedScope(connection: typeof userConnections.$inferSelect, scope: string[] | null) {
+  if (connection.connector === "feishu") {
+    if (!scope?.length || !scope.every((id) => z.email().safeParse(id).success)) {
+      throw new SpaceChannelError(400, CODES.inputInvalid, "Choose one or more mailbox addresses");
+    }
+    return [...new Set(scope.map((id) => id.toLowerCase()))];
+  }
   if (connection.connector !== "github" || !scope) return scope;
   const owner = connection.settings.owner?.toLowerCase();
   const ids = [...new Set(scope.map((id) => id.toLowerCase()))];
@@ -127,7 +134,7 @@ export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceI
   if (existing) throw new SpaceChannelError(409, CODES.alreadyBound, "This connection is already a channel of the Space");
   const scope = normalizedScope(connection, input.scope);
   await assertScopeFree(tx, { ...input, scope });
-  const config = connection.connector === "github" ? { inbound: { chat: false } } : input.config as ChannelConfig | null;
+  const config = connection.connector === "github" || connection.connector === "feishu" ? { inbound: { chat: false } } : input.config as ChannelConfig | null;
   await assertCommands(tx, { ...input, config }, connection.connector);
   const [channel] = await tx.insert(spaceChannels)
     .values({ spaceId: input.spaceId, connectionId: input.connectionId, config, scope, actions: input.actions ?? [] })

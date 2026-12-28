@@ -7,6 +7,7 @@ import { DiscordListener } from "../providers/discord/index.js";
 import { FeishuListener } from "../providers/feishu/index.js";
 import { WeChatListener } from "../providers/wechat/index.js";
 import { QQListener } from "../providers/qq/index.js";
+import { mailListener } from "../providers/feishu/mail.js";
 import { githubListener } from "../providers/github.js";
 import { SlackListener } from "../providers/slack/index.js";
 import { TelegramListener } from "../providers/telegram/index.js";
@@ -33,6 +34,7 @@ const listenerFactories: Record<ChannelConnectorId, ListenerFactory> = {
   feishu_bot: (context) => new FeishuListener(context),
   wechat: (context) => new WeChatListener(context),
   qq_bot: (context) => new QQListener(context),
+  feishu: mailListener,
   github: githubListener,
   slack_bot: (context) => new SlackListener(context),
   telegram_bot: (context) => new TelegramListener(context),
@@ -178,7 +180,7 @@ export class GatewayManager {
     try {
       const factory = listenerFactories[task.connector];
       if (!factory) throw new Error(`No listener for connector ${task.connector}`);
-      const signIn = task.connector === "github" ? { credentials: {} } : await requestListenerSignIn(connectionId);
+      const signIn = task.connector === "github" || task.connector === "feishu" ? { credentials: {} } : await requestListenerSignIn(connectionId);
       this.listeners.set(connectionId, { rev: task.rev, channels: task.channels, listener: factory(createListenerContext(connectionId, task, signIn.credentials)) });
     } catch (error) {
       // Left out of the map, so the next sync tries again.

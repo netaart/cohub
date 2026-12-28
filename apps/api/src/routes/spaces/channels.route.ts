@@ -126,6 +126,7 @@ router.patch("/:id/channels/:connectionId", async (c) => {
   if (patch.config !== undefined) {
     const [current] = await listSpaceChannels(spaceId, connectionId);
     if (!current) return notBound(c);
+    if (current.connection.connector === "feishu") return invalid(c, new Error("Mailbox channels only receive events"));
     if (current.connection.connector === "github") return invalid(c, new Error("GitHub channels only receive events"));
     patch.config = mergeChannelConfig(current.config, patch.config);
     if (!(await validateChannelModelConfig(db, spaceId, patch.config?.model ?? null))) return c.json({ message: "model not found" }, 400);

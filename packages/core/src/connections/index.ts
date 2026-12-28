@@ -7,7 +7,7 @@ export * from "./service.js";
 export { dingtalkBotConnector } from "./dingtalk-bot.js";
 export { discordConnector } from "./discord.js";
 export { discordBotConnector } from "./discord-bot.js";
-export { feishuConnector } from "./feishu/user.js";
+export { feishuConnector, mailChannelActions } from "./feishu/user.js";
 export { feishuBotConnector } from "./feishu/bot.js";
 export { githubConnector } from "./github/index.js";
 export { createGoogleConnector, googleConnector } from "./google/index.js";

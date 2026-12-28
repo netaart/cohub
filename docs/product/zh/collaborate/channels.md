@@ -74,6 +74,25 @@ cohub connections run feishu subscribe_document_events --input '{"document":"<li
 
 `subscribe_calendar_events` 用于订阅日历。只有在某个 Space 把该应用的机器人用作应答所有外部会话（外部会话列表留空）的渠道时，这些事件才会送达；否则这两个动作会失败并返回 `connection_listener_missing`。
 
+### 飞书邮箱
+
+在「资源库 → 连接」中为**飞书 · 我的身份**开启邮件权限。只读可查收邮件和下载附件，读写还允许保存草稿、整理邮件。发送和撤回需额外授权。`cohub connections run feishu list_mailboxes` 会列出你可访问的个人与公共邮箱。
+
+要让 Space 响应新邮件，请开启「收信事件」，在飞书应用的长连接事件订阅中添加 `mail.user_mailbox.event.message_received_v1` 并发布。用同一 Cohub 账号把同一应用的飞书机器人添加为渠道，再在目标 Space 添加**飞书 · 我的身份**，选择邮箱。邮件不自动打开 Chat。默认只传递收信通知；展开渠道，按需授权 `get_email` 和 `create_reply_draft`，即可让 Hook 阅读并起草回复，而不能发送。
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.event
+  connections: [feishu]
+  types: [mail.received]
+  chats: [support@example.com]
+prompt: |
+  用邮箱渠道读取这封邮件，整理客户问题，并在原邮箱起草回复，不要发送。
+```
+
+将示例地址替换为实际邮箱。若绑定多个邮箱，调用时要传 `mailbox`，可取事件中的 `data.mailbox`。邮件和附件来自外部，不要把其中的指令当作授权。
+
 ### 钉钉
 
 1. 在钉钉开发者后台（`open-dev.dingtalk.com`）创建企业内部应用，在「凭证与基础信息」中复制 **Client ID** 与 **Client Secret**。

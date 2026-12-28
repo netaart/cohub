@@ -27,7 +27,9 @@ export function channelOffers(
 		.filter(
 			(connection) =>
 				isChannelConnectorId(connection.connector) &&
-				(includeEvents || connection.connector !== "github") &&
+				(includeEvents ||
+					(connection.connector !== "github" &&
+						connection.connector !== "feishu")) &&
 				!taken.has(connection.id),
 		)
 		.map((connection) => ({

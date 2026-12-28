@@ -122,7 +122,7 @@ export async function dispatchOutboundMessage(input: {
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
     .where(eq(spaceChannels.id, input.spaceChannelId))
     .limit(1);
-  if (!spaceChannel || !isChannelConnectorId(spaceChannel.connector) || spaceChannel.connector === "github") return;
+  if (!spaceChannel || !isChannelConnectorId(spaceChannel.connector) || spaceChannel.connector === "github" || spaceChannel.connector === "feishu") return;
 
   const nodeId = await resolveListenerNode(spaceChannel.connectionId);
 
@@ -418,7 +418,7 @@ export async function resolveChannelInboundForEvent(event: GatewayInboundEvent):
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
     .where(and(eq(spaceChannels.id, event.channelId), notSuspended(spaceChannels.spaceId)))
     .limit(1);
-  if (!row || row.connector === "github") return null;
+  if (!row || row.connector === "github" || row.connector === "feishu") return null;
   const { spaceChannel, userId, connector } = row;
 
   const conversationId = event.conversation?.id?.trim() || event.externalChatId;

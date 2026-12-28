@@ -14,7 +14,10 @@ export function connectionStatus(
 			tone: "warning",
 			label: m.connections_status_needs_reauth({}, { locale }),
 		};
-	if (!isChannelConnectorId(connection.connector))
+	if (
+		!isChannelConnectorId(connection.connector) ||
+		(connection.connector === "feishu" && !connection.channels.length)
+	)
 		return { tone: "ok", label: m.connections_status_active({}, { locale }) };
 	if (connection.channels.length === 0)
 		return { tone: "idle", label: m.connections_status_unused({}, { locale }) };
@@ -33,7 +36,8 @@ export function connectionStatus(
 				: {
 						tone: "pending",
 						label:
-							connection.connector === "github"
+							connection.connector === "github" ||
+							connection.connector === "feishu"
 								? m.connections_waiting_event({}, { locale })
 								: m.connections_status_waiting({}, { locale }),
 					};
