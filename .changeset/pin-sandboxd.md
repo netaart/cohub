@@ -1,0 +1,5 @@
+---
+"@neta-art/cohub-cli": patch
+---
+
+Download sandboxd v2.144.1.
