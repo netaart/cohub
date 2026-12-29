@@ -50,6 +50,7 @@ export type {
   NotificationPushMessage,
   PushTargetInput,
   PushTransport,
+  SetNotificationLocaleOptions,
 } from "@cohub/protocol";
 export type { InboxChangedEvent, NotificationSentEvent } from "@cohub/protocol/realtime";
 export { BYOK_LOGIN_METHODS, BYOK_PROVIDER_KINDS, BYOK_PROVIDER_NAME_PATTERN, BYOK_USAGE_WINDOW_DAYS, isByokProviderKind } from "@cohub/protocol";
@@ -333,13 +334,14 @@ export {
   isRequestSourceUuid,
   mergeRequestSourceIntoMeta,
   normalizeRequestSource,
+  normalizeRequestSourceKey,
   parseRequestSourceFromHeaders,
   readRequestSourceFromEnv,
   REQUEST_SOURCE_VIA_MAX_LENGTH,
   requestSourceToHeaders,
   resolveRequestSourceChannel,
 } from "@cohub/protocol/provenance";
-export { canForkTurn, isAgentTurn, normalizeSessionTurnOrigin, readReplyStatus, readSentTurns, readSessionTurnOrigin, readSessionTurnReply } from "@cohub/protocol/model";
+export { canForkTurn, isAgentTurn, normalizeSessionTurnOrigin, readReplyStatus, readSentTurns, readSessionTurnOrigin, readSessionTurnReply, readTurnProduct } from "@cohub/protocol/model";
 export type { SentTurnRef, SessionTurnOrigin, SessionTurnOriginKind, SessionTurnReply, SessionTurnReplyMode, SessionTurnReplyStatus } from "@cohub/protocol/model";
 export {
   APP_SESSION_SOURCES,

@@ -68,16 +68,24 @@ export async function createGenerationSessionExecution(input: {
   count?: number;
   source?: string | null;
   requestSource?: RequestSource | null;
+  oauthClientId?: string | null;
   appId?: string | null;
   attribution?: UsageAttribution | null;
 }) {
+  const oauthClientId = typeof input.oauthClientId === "string" && input.oauthClientId.trim()
+    ? input.oauthClientId.trim()
+    : null;
   const newSession = {
     spaceId: input.spaceId,
     userUuid: input.userId,
     title: null,
     source: input.source ?? "web",
     externalSessionId: null,
-    meta: { createdBy: "direct_generation", ...(input.requestSource ? { requestSource: input.requestSource } : {}) },
+    meta: {
+      createdBy: "direct_generation",
+      ...(input.requestSource ? { requestSource: input.requestSource } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
+    },
   };
   const requestedSessionId = input.sessionId?.trim() || null;
   const requestedClientMessageId = input.clientMessageId?.trim() || null;
@@ -138,9 +146,11 @@ export async function createGenerationSessionExecution(input: {
   const turnProvenance = {
     source: newSession.source,
     ...(input.requestSource ? { requestSource: input.requestSource } : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
     initiator: readTurnInitiator({ source: newSession.source, requestSource: input.requestSource }),
     ...(input.attribution ? { attribution: input.attribution } : {}),
   };
+  const { oauthClientId: _ignoredOAuthClientId, ...callerMeta } = input.meta ?? {};
   const unqueued = new Set(taskRunIds.map((_, index) => index));
   let turnId: string | null = null;
   try {
@@ -148,7 +158,7 @@ export async function createGenerationSessionExecution(input: {
     const request = buildGenerationRequestMessage({ taskId: firstTaskId, model: input.model, provider, parameters, content: input.content, count: taskRunIds.length });
     let turn: Awaited<ReturnType<typeof createSessionTurn>>;
     try {
-      turn = await createSessionTurn({ id: crypto.randomUUID(), sessionId, userUuid: input.userId, userContent: request.content, executionKind: "direct_generation", intent: "followup", meta: { ...(input.meta ?? {}), ...turnProvenance, executionKind: "direct_generation", generationTaskId: firstTaskId, generationTaskIds: taskRunIds, clientMessageId: input.clientMessageId ?? null } });
+      turn = await createSessionTurn({ id: crypto.randomUUID(), sessionId, userUuid: input.userId, userContent: request.content, executionKind: "direct_generation", intent: "followup", meta: { ...callerMeta, ...turnProvenance, executionKind: "direct_generation", generationTaskId: firstTaskId, generationTaskIds: taskRunIds, clientMessageId: input.clientMessageId ?? null } });
     } catch (error) {
       const clientMessageId = input.clientMessageId?.trim();
       if (!clientMessageId || !isPostgresUniqueViolation(error) || getPostgresErrorConstraint(error) !== "v2_uq_session_turns_direct_generation_client_message") throw error;

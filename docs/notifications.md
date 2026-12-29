@@ -124,3 +124,11 @@ refusal is logged as an error and the digest moves on; retrying it cannot help.
 - **CLI**: `cohub inbox [list|read]`, `cohub notifications prefs`.
 - **SDK**: `client.inbox` (list, summary, read) and `client.notifications`
   (preferences, push targets, locale, config).
+
+## Provenance, products and locale
+
+Products built on Cohub can identify themselves through `requestSource` (`product`, `platform`), while the API independently records the verified OAuth `client_id` of user-token requests as `meta.oauthClientId` on Turns and newly created Sessions:
+
+- `requestSource.product` and `requestSource.platform` (`X-Cohub-Source-Product`, `X-Cohub-Source-Platform`) are untrusted self-reported slugs for analytics and fine-grained surface attribution (for example when web and native shells share one OAuth client). Browser clients should only send these headers against an API that includes them in CORS `allowHeaders`.
+- `meta.oauthClientId` is server-recorded from verified user access tokens only. Provenance fields never authorize notification delivery; cross-user notices (such as `mention`) belong to the recipient, who may never have used the sender's product.
+- `PUT /api/me/locale` (`client.notifications.setLocale(locale, { ifUnset })`) stores the account-level fallback locale in `user_profiles.locale`. Clients should call `setLocale(locale)` on explicit user language selection, and `setLocale(locale, { ifUnset: true })` when reporting a detected system/interface default so existing choices are never overwritten. Active push registrations (`push_targets.locale`) take precedence for that device and are refreshed when the interface language changes.

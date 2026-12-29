@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHttpClient } from "../src/http.js";
-import { readSessionTurnOrigin, type ReferenceKind } from "../src/index.js";
+import { readSessionTurnOrigin, readTurnProduct, type ReferenceKind } from "../src/index.js";
 
 const caller = {
   spaceId: "11111111-1111-4111-8111-111111111111",
@@ -60,4 +60,23 @@ test("prompt rejects thresholds that JSON would silently turn into null", async 
     await assert.rejects(client.space(caller.spaceId).prompt({ content: [{ type: "text", text: "hi" }], contextWindow }), /contextWindow must be a positive integer/);
   }
   assert.equal(calls, 0);
+});
+
+test("SDK attaches product/platform headers and forwards ifUnset on setLocale", async () => {
+  const seen: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
+  const client = createHttpClient({
+    baseUrl: "https://api.example.test",
+    requestSource: { via: "web", product: "neta-studio", platform: "ios" },
+    fetch: async (_url, init) => {
+      seen.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  await client.notifications.setLocale("zh-CN", { ifUnset: true });
+  await client.notifications.setLocale("en");
+  assert.equal(seen[0]?.headers.get("X-Cohub-Source-Product"), "neta-studio");
+  assert.equal(seen[0]?.headers.get("X-Cohub-Source-Platform"), "ios");
+  assert.deepEqual(seen[0]?.body, { locale: "zh-CN", ifUnset: true });
+  assert.deepEqual(seen[1]?.body, { locale: "en" });
+  assert.equal(readTurnProduct({ origin: { ...caller, kind: "prompt", product: "neta-studio" } }), "neta-studio");
 });

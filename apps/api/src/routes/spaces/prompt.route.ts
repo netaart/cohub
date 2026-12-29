@@ -40,7 +40,7 @@ import { dispatchTurnUpdated } from "../../session-output.js";
 import { enqueueAgentTurnJob } from "../../agent-turn-queue.js";
 import { requestAgentTurnAbort } from "../../agent-turn-abort.js";
 import { billingBlockedResponse } from "../../lib/billing-blocked.js";
-import { getRequestSource, resolveSessionSourceFromRequest } from "../../lib/request-source.js";
+import { getRequestOAuthClientId, getRequestSource, resolveSessionSourceFromRequest } from "../../lib/request-source.js";
 import { resolvePromptModelCredential } from "../../llm/models.js";
 import { applySessionLabels, resolveLabelRefIds } from "./session-labels.js";
 import { getRequestAttribution } from "../../lib/request-attribution.js";
@@ -93,8 +93,13 @@ async function recordNotePrompt(c: Context, user: AuthUser, spaceId: string, bod
 
   const source = resolveSessionSourceFromRequest(c, typeof body.source === "string" ? body.source : null);
   const requestSource = getRequestSource(c);
+  const oauthClientId = getRequestOAuthClientId(c);
   const origin = await resolveSessionTurnOrigin(db, requestSource, "prompt", (scope) => hasPermission(user, "session.view", scope));
-  const provenance = { ...(requestSource ? { requestSource } : {}), ...(origin ? { origin } : {}) };
+  const provenance = {
+    ...(requestSource ? { requestSource } : {}),
+    ...(origin ? { origin } : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
+  };
   const session = existingSession ?? await createInitialSpaceSession({
     spaceId,
     sessionId: crypto.randomUUID(),
@@ -488,6 +493,7 @@ router.post("/:id/prompt", async (c) => {
         count: count?.data,
         source: resolveSessionSourceFromRequest(c, body.source),
         requestSource: getRequestSource(c),
+        oauthClientId: getRequestOAuthClientId(c),
         appId: getAppSessionAppId(c, spaceId),
         attribution: getRequestAttribution(c),
       });
@@ -620,10 +626,15 @@ router.post("/:id/prompt", async (c) => {
   const clientMessageId = body.clientMessageId?.trim() || crypto.randomUUID();
   const source = resolveSessionSourceFromRequest(c, typeof body.source === "string" ? body.source : null);
   const requestSource = getRequestSource(c);
+  const oauthClientId = getRequestOAuthClientId(c);
   const origin = await resolveSessionTurnOrigin(db, requestSource, mode === "immediate" ? "prompt" : "scheduled_prompt",
     (scope) => hasPermission(user, "session.view", scope));
   if (reply && (mode !== "immediate" || !origin)) return c.json({ message: "reply needs an immediate prompt sent from a Cohub turn" }, 400);
-  const provenance = { ...(requestSource ? { requestSource } : {}), ...(origin ? { origin } : {}) };
+  const provenance = {
+    ...(requestSource ? { requestSource } : {}),
+    ...(origin ? { origin } : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
+  };
 
   const scheduledAuth = await getScheduledPromptAuthContext(c, spaceId, user.uuid);
   const taskData = {
@@ -674,6 +685,7 @@ router.post("/:id/prompt", async (c) => {
         content,
         source,
         requestSource,
+        oauthClientId,
         origin,
         reply,
         sourceClientId: requestSource?.clientId ?? null,

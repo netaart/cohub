@@ -14,6 +14,10 @@ import {
 } from "#lib/notifications/device.ts";
 import { inbox } from "#lib/notifications/inbox.svelte.ts";
 import {
+	createNotificationLocaleSync,
+	type NotificationLocaleSyncOptions,
+} from "#lib/notifications/locale-sync.ts";
+import {
 	devicePush,
 	pushDisabledHere,
 } from "#lib/notifications/push.svelte.ts";
@@ -39,17 +43,15 @@ export type NotificationToast = Sent & {
 
 type PromptState = { promptedAt?: number; dismissals?: number };
 
-export function syncNotificationLocale(locale: string) {
-	const key = `cohub:notification-locale:${authStore.userUuid ?? ""}`;
-	try {
-		if (localStorage.getItem(key) === locale) return;
-	} catch {
-		return;
-	}
-	void sdk.notifications
-		.setLocale(locale)
-		.then(() => localStorage.setItem(key, locale))
-		.catch(() => undefined);
+const syncAccountLocale = createNotificationLocaleSync({
+	setLocale: (locale, options) => sdk.notifications.setLocale(locale, options),
+});
+
+export function syncNotificationLocale(
+	locale: string,
+	options?: NotificationLocaleSyncOptions,
+) {
+	void syncAccountLocale(authStore.userUuid, locale, options);
 }
 
 const promptKey = () =>

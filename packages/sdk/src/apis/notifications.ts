@@ -1,4 +1,4 @@
-import type { NotificationConfig, NotificationPreferences, NotificationPreferencesPatch, PushTargetInput } from "@cohub/protocol";
+import type { NotificationConfig, NotificationPreferences, NotificationPreferencesPatch, PushTargetInput, SetNotificationLocaleOptions } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
 
 const json = (method: string, body: unknown) => ({
@@ -26,8 +26,11 @@ export class NotificationsApi {
     return this.transport.request<{ ok: true }>(`/api/me/push-targets/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
   }
 
-  setLocale(locale: string) {
-    return this.transport.request<{ ok: true }>("/api/me/locale", json("PUT", { locale }));
+  setLocale(locale: string, options?: SetNotificationLocaleOptions) {
+    return this.transport.request<{ ok: true }>(
+      "/api/me/locale",
+      json("PUT", options?.ifUnset ? { locale, ifUnset: true } : { locale }),
+    );
   }
 
   config() {

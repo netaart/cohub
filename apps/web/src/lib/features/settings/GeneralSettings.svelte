@@ -38,6 +38,7 @@ import {
 	localizedThemeLabel,
 } from "#lib/i18n/theme.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
+import { syncNotificationLocale } from "#lib/notifications/alerts.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { uploadUserAvatarImage } from "#lib/public-asset-images.ts";
 import { validateUsernameInput } from "#lib/slug-rules.ts";
@@ -253,6 +254,9 @@ function handleThemeChange(nextMode: ThemeMode, event: MouseEvent) {
 
 function handleLocaleChange(preference: LocalePreference) {
 	setLocalePreference(preference);
+	if (authStore.isAuthenticated && preference !== "system") {
+		syncNotificationLocale(preference, { force: true });
+	}
 }
 
 onMount(() => {

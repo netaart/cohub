@@ -205,7 +205,7 @@ export function createSessionServices(input: {
     });
   }
 
-  async function registerCronjobSession(spaceId: string, options: { source: string; title?: string | null; userUuid: string; origin?: SessionTurnOrigin | null; requestSource?: RequestSource | null }) {
+  async function registerCronjobSession(spaceId: string, options: { source: string; title?: string | null; userUuid: string; origin?: SessionTurnOrigin | null; requestSource?: RequestSource | null; oauthClientId?: string | null }) {
     const userUuid = options.userUuid.trim();
     if (!userUuid) throw new Error("userUuid is required");
     const [space] = await input.db.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
@@ -214,10 +214,14 @@ export function createSessionServices(input: {
     const sessionId = randomUUID();
     const title = normalizeSessionTitle(options.title);
     const requestSource = normalizeRequestSource(options.requestSource);
+    const oauthClientId = typeof options.oauthClientId === "string" && options.oauthClientId.trim()
+      ? options.oauthClientId.trim()
+      : null;
     const participantMeta = initializeSessionParticipantsMeta({
       createdBy: "cronjob",
       ...(options.origin ? { origin: options.origin } : {}),
       ...(requestSource ? { requestSource } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
     }, userUuid);
     const [session] = await input.db.insert(spaceSessions).values({
       id: sessionId,

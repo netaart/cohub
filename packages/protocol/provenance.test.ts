@@ -64,6 +64,7 @@ test("headers round-trip every field under declared names, which CORS allowlists
   for (const [source, header, value] of [
     [{ sandboxVersion: "cohub-sandbox:sha-abc123", via: "cli" }, COHUB_SOURCE_HEADER.sandboxVersion, "cohub-sandbox:sha-abc123"],
     [{ clientId: CLIENT, via: "web" }, COHUB_SOURCE_HEADER.client, CLIENT],
+    [{ product: "neta-studio", platform: "ios", via: "web" }, COHUB_SOURCE_HEADER.product, "neta-studio"],
   ] as const) {
     const headers = requestSourceToHeaders(source);
     assert.equal(headers[header], value);
@@ -78,6 +79,8 @@ test("headers round-trip every field under declared names, which CORS allowlists
     clientId: CLIENT,
     sandboxVersion: "cohub-sandbox:sha-abc123",
     via: "web",
+    product: "neta-studio",
+    platform: "ios",
   });
   for (const name of Object.keys(headers)) {
     assert.ok(COHUB_SOURCE_HEADER_NAMES.includes(name), `${name} is not declared`);
@@ -117,6 +120,13 @@ test("readRequestSourceFromEnv applies default via and prefers the Cohub sandbox
     }),
     { sandboxVersion: "cohub-sandbox:legacy" },
   );
+  assert.deepEqual(
+    readRequestSourceFromEnv({
+      COHUB_SOURCE_PRODUCT: " Neta-Studio ",
+      COHUB_SOURCE_PLATFORM: "iOS",
+    }),
+    { product: "neta-studio", platform: "ios" },
+  );
 });
 
 test("mergeRequestSourceIntoMeta stores identity only", () => {
@@ -153,5 +163,15 @@ test("mergeRequestSourceIntoMeta stores identity only", () => {
   assert.deepEqual(
     mergeRequestSourceIntoMeta({ note: "x" }, { clientId: CLIENT, via: "web" }),
     { note: "x", source: { clientId: CLIENT, via: "web" } },
+  );
+  assert.deepEqual(
+    normalizeRequestSource({ product: " Neta-Studio ", platform: "bad space" }),
+    { product: "neta-studio" },
+  );
+  assert.equal(normalizeRequestSource({ product: "prototype", platform: "constructor" }), null);
+  assert.equal(hasRequestSourceIdentity({ product: "neta-studio", platform: "ios", via: "web" }), false);
+  assert.deepEqual(
+    mergeRequestSourceIntoMeta({ note: "x" }, { product: "neta-studio", platform: "ios", via: "web" }),
+    { note: "x", source: { product: "neta-studio", platform: "ios", via: "web" } },
   );
 });

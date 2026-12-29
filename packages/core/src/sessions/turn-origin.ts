@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionTurns, spaceSessions } from "@cohub/db";
 import { normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
-import { readSessionTurnOrigin, type SessionTurnOrigin, type SessionTurnOriginKind } from "@cohub/protocol/model";
+import { readSessionTurnOrigin, readTurnProduct, type SessionTurnOrigin, type SessionTurnOriginKind } from "@cohub/protocol/model";
 
 export type OriginTurn = { sessionId: string; spaceId: string; meta: unknown };
 type CanViewOrigin = (scope: Pick<OriginTurn, "spaceId" | "sessionId">) => Promise<boolean>;
@@ -20,12 +20,14 @@ export async function resolveTurnOrigin(
   if (!parent || (source.sessionId && source.sessionId !== parent.sessionId) || (source.spaceId && source.spaceId !== parent.spaceId)) return null;
   if (canViewOrigin && !(await canViewOrigin({ spaceId: parent.spaceId, sessionId: parent.sessionId }))) return null;
   const ancestor = readSessionTurnOrigin(parent.meta, parent.spaceId);
+  const product = readTurnProduct(parent.meta);
   return {
     kind,
     spaceId: parent.spaceId,
     sessionId: parent.sessionId,
     turnId: source.turnId,
     ...(source.toolCallId ? { toolCallId: source.toolCallId } : {}),
+    ...(product ? { product } : {}),
     ...(!ancestor ? { depth: 1 } : ancestor.depth != null && ancestor.depth < Number.MAX_SAFE_INTEGER ? { depth: ancestor.depth + 1 } : {}),
   };
 }

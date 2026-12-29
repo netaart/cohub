@@ -41,10 +41,14 @@ describe("preserveCronPayloadServerFields", () => {
   it("keeps creation provenance when changing a cron prompt", () => {
     const origin = { kind: "scheduled_prompt", turnId: "creator-turn" };
     const requestSource = { turnId: "creator-turn", via: "cli" };
-    const original = { origin, requestSource, auth: serverAuth };
-    const updated = preserveCronPayloadServerFields({ content: ["new"], origin: null, requestSource: { turnId: "editor-turn" } }, original);
+    const oauthClientId = "studio-oauth-client";
+    const original = { origin, requestSource, oauthClientId, auth: serverAuth };
+    const updated = preserveCronPayloadServerFields(
+      { content: ["new"], origin: null, oauthClientId: "forged-client", requestSource: { turnId: "editor-turn" } },
+      original,
+    );
     assert.deepEqual(updated, { content: ["new"], ...original });
-    assert.deepEqual(original, { origin, requestSource, auth: serverAuth });
-    assert.deepEqual(preserveCronPayloadServerFields({ origin, requestSource }, {}), {});
+    assert.deepEqual(original, { origin, requestSource, oauthClientId, auth: serverAuth });
+    assert.deepEqual(preserveCronPayloadServerFields({ origin, requestSource, oauthClientId }, {}), {});
   });
 });

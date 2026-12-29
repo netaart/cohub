@@ -41,7 +41,7 @@ const client = createCohubClient({
 | `websocket` | `WebsocketClientOptions` | 实时地址、自动重连、超时、`WebSocketImpl` |
 | `voice` | `VoiceInputCreateOptions` | 语音输入地址、超时、`WebSocketImpl` |
 | `app` | `AppRuntimeModeConfig` | App runtime 模式（`bridge` 或 `broker`）；`work` 是已弃用别名 |
-| `requestSource` | `RequestSource \| (() => RequestSource \| null)` | 请求附带的 `X-Cohub-Source-*` 头 |
+| `requestSource` | `RequestSource \| (() => RequestSource \| null)` | 请求附带的 `X-Cohub-Source-*` 头（含可选的 `product` 与 `platform` 标识） |
 | `localWorkspace` | `LocalWorkspaceResolver` | 本机正在服务的 Space 直连本机，不走 API |
 
 `createHttpClient(options?)` 返回 `CohubHttpClient`：HTTP 模块相同，但没有实时传输。需要直接 new 时可以用 `new CohubClient` / `new CohubHttpClient`。
@@ -119,7 +119,7 @@ await demo.prompt({
 | `search` | 搜索 Space、Chat 与标签条目 |
 | `references` | fork、提及、工具调用与文件访问 |
 | `inbox` | 留给稍后读的通知 |
-| `notifications` | 偏好设置、推送目标、语言 |
+| `notifications` | 偏好设置、推送目标、账号语言（`setLocale(locale, { ifUnset })`） |
 | `byok` | 自己的模型订阅与共享 |
 | `tasks` | Task run |
 | `boards` | 按 id 读取 Board，以及 Board client |

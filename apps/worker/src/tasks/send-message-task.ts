@@ -41,6 +41,9 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
   const payload = job.data as TaskPayload;
   const requestSource = normalizeRequestSource(payload.data?.requestSource);
   const origin = normalizeSessionTurnOrigin(payload.data?.origin);
+  const oauthClientId = typeof payload.data?.oauthClientId === "string" && payload.data.oauthClientId.trim()
+    ? payload.data.oauthClientId.trim()
+    : null;
   const spaceId = payload.spaceId;
   const data = (payload.data ?? {}) as {
     content?: ContentBlock[];
@@ -100,7 +103,7 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
     { spaceId, userId, promptPermission },
     (reference) => resolveDelegatedAppScopesAtUseTime({ db, ...reference }),
   );
-  const createdSession = targetSessionId ? null : await sessionPromptService.registerCronjobSession(spaceId, { source, title: title ?? null, userUuid: userId, origin, requestSource });
+  const createdSession = targetSessionId ? null : await sessionPromptService.registerCronjobSession(spaceId, { source, title: title ?? null, userUuid: userId, origin, requestSource, oauthClientId });
   const promptSessionId = targetSessionId ?? createdSession?.id;
   if (!promptSessionId) throw new Error("sessionId is required for send_message task");
   const promptClientMessageId = payload.cronJobId?.trim()
@@ -127,6 +130,7 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
     source,
     origin,
     requestSource,
+    oauthClientId,
     sourceClientId: requestSource?.clientId,
     harness,
     model: model ?? null,

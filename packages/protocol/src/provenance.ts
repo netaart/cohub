@@ -10,6 +10,8 @@ export const COHUB_SOURCE_HEADER = {
   client: "X-Cohub-Source-Client",
   sandboxVersion: "X-Cohub-Source-Sandbox",
   via: "X-Cohub-Source-Via",
+  product: "X-Cohub-Source-Product",
+  platform: "X-Cohub-Source-Platform",
 } as const;
 
 export type CohubSourceHeaderName =
@@ -33,6 +35,10 @@ export type RequestSource = {
   /** Untrusted provenance hint derived from the Sandbox runtime environment. */
   sandboxVersion?: string;
   via?: RequestSourceVia;
+  /** Self-reported product built on Cohub (e.g. `neta-studio`). Never an authorization input. */
+  product?: string;
+  /** Self-reported runtime surface (e.g. `web`, `ios`, `android`, `macos`, `windows`, `linux`). */
+  platform?: string;
 };
 
 export const isRequestSourceUuid = (value: unknown): value is string =>
@@ -83,6 +89,16 @@ export const SANDBOX_VERSION_MAX_LENGTH = 128;
 const asSandboxVersion = (value: unknown): string | undefined =>
   asNonEmpty(value)?.slice(0, SANDBOX_VERSION_MAX_LENGTH);
 
+const SOURCE_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+/** Product and platform keys are open sets of short lowercase slugs. */
+export const normalizeRequestSourceKey = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const key = value.trim().toLowerCase();
+  if (key === "constructor" || key === "prototype") return undefined;
+  return SOURCE_KEY_RE.test(key) ? key : undefined;
+};
+
 export const isRequestSourceEmpty = (
   source: RequestSource | null | undefined,
 ): boolean => {
@@ -94,7 +110,9 @@ export const isRequestSourceEmpty = (
     !source.toolCallId &&
     !source.clientId &&
     !source.sandboxVersion &&
-    !source.via
+    !source.via &&
+    !source.product &&
+    !source.platform
   );
 };
 
@@ -122,6 +140,8 @@ export const normalizeRequestSource = (
   const clientId = asClientId(record.clientId);
   const sandboxVersion = asSandboxVersion(record.sandboxVersion);
   const via = asVia(record.via);
+  const product = normalizeRequestSourceKey(record.product);
+  const platform = normalizeRequestSourceKey(record.platform);
   const source: RequestSource = {
     ...(spaceId ? { spaceId } : {}),
     ...(sessionId ? { sessionId } : {}),
@@ -130,6 +150,8 @@ export const normalizeRequestSource = (
     ...(clientId ? { clientId } : {}),
     ...(sandboxVersion ? { sandboxVersion } : {}),
     ...(via ? { via } : {}),
+    ...(product ? { product } : {}),
+    ...(platform ? { platform } : {}),
   };
   return isRequestSourceEmpty(source) ? null : source;
 };
@@ -145,6 +167,8 @@ export const parseRequestSourceFromHeaders = (
     clientId: getHeader(COHUB_SOURCE_HEADER.client),
     sandboxVersion: getHeader(COHUB_SOURCE_HEADER.sandboxVersion),
     via: getHeader(COHUB_SOURCE_HEADER.via),
+    product: getHeader(COHUB_SOURCE_HEADER.product),
+    platform: getHeader(COHUB_SOURCE_HEADER.platform),
   });
 
 export const requestSourceToHeaders = (
@@ -162,6 +186,8 @@ export const requestSourceToHeaders = (
     headers[COHUB_SOURCE_HEADER.sandboxVersion] = normalized.sandboxVersion;
   }
   if (normalized.via) headers[COHUB_SOURCE_HEADER.via] = normalized.via;
+  if (normalized.product) headers[COHUB_SOURCE_HEADER.product] = normalized.product;
+  if (normalized.platform) headers[COHUB_SOURCE_HEADER.platform] = normalized.platform;
   return headers;
 };
 
@@ -178,6 +204,8 @@ export const readRequestSourceFromEnv = (
     clientId: env.COHUB_SOURCE_CLIENT_ID,
     sandboxVersion: asNonEmpty(env.COHUB_SANDBOX_VERSION) ?? env.IMAGE_VERSION,
     via: env.COHUB_SOURCE_VIA ?? defaults?.via,
+    product: env.COHUB_SOURCE_PRODUCT,
+    platform: env.COHUB_SOURCE_PLATFORM,
   });
 
 export const resolveRequestSourceChannel = (
@@ -189,14 +217,16 @@ export const resolveRequestSourceChannel = (
   return asVia(fallback) ?? "public_api";
 };
 
-/** Put identity under meta.source; strip body source. Via-only is skipped. */
+/** Put identity or client provenance under meta.source; strip body source. Via-only is skipped. */
 export const mergeRequestSourceIntoMeta = (
   meta: Record<string, unknown> | null | undefined,
   headerSource: RequestSource | null | undefined,
 ): Record<string, unknown> | null => {
   const fromHeader = normalizeRequestSource(headerSource);
   const identity =
-    fromHeader && hasRequestSourceIdentity(fromHeader) ? fromHeader : null;
+    fromHeader && (hasRequestSourceIdentity(fromHeader) || Boolean(fromHeader.product || fromHeader.platform))
+      ? fromHeader
+      : null;
 
   if (!identity) {
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) return meta ?? null;

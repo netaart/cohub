@@ -53,6 +53,23 @@ test("depth follows the actual caller, with unknown legacy ancestry left unknown
   assert.equal((await resolveTurnOrigin(async () => ({ ...parent, meta: { origin: legacy } }), source, "prompt"))?.depth, undefined);
 });
 
+test("origin inherits product across hops while oauthClientId stays on the authenticated Turn", async () => {
+  const child = await resolveTurnOrigin(
+    async () => ({ ...parent, meta: { oauthClientId: "studio-oauth-client", requestSource: { product: "neta-studio", platform: "ios" } } }),
+    source,
+    "prompt",
+  );
+  assert.equal(child?.product, "neta-studio");
+  assert.equal("oauthClientId" in (child ?? {}), false);
+  const grandchild = await resolveTurnOrigin(async () => ({ ...parent, meta: { origin: child } }), source, "prompt");
+  assert.equal(grandchild?.product, "neta-studio");
+
+  const { deps, input, created } = fixture();
+  await submitSessionPrompt(deps, { ...input, oauthClientId: "studio-oauth-client", requestSource: { product: "neta-studio", platform: "web" } });
+  assert.equal(created[0]?.meta.oauthClientId, "studio-oauth-client");
+  assert.deepEqual(created[0]?.meta.requestSource, { product: "neta-studio", platform: "web" });
+});
+
 function fixture() {
   const created: Array<{ id: string; sessionId: string; spaceId: string; meta: Record<string, unknown> }> = [];
   const deps: SessionPromptDependencies = {

@@ -5,7 +5,7 @@ import NotificationAvatar from "#lib/components/notifications/NotificationAvatar
 import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import { swipeDismiss } from "#lib/gestures/swipe-dismiss.ts";
 import { syncHostBadge } from "#lib/host-bridge.ts";
-import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { getLocale, getLocalePreference } from "#lib/i18n/locale.svelte.ts";
 import { overlay } from "#lib/motion.ts";
 import {
 	type NotificationToast,
@@ -13,17 +13,21 @@ import {
 	syncNotificationLocale,
 } from "#lib/notifications/alerts.svelte.ts";
 import { notificationCopy, notificationHref } from "#lib/notifications/copy.ts";
+import { devicePush } from "#lib/notifications/push.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { page } from "$app/state";
 
 const locale = $derived(getLocale());
+const localePreference = $derived(getLocalePreference());
 const toasts = $derived(notificationAlerts.toasts);
 
 $effect(() => syncHostBadge(toasts.length));
 
 $effect(() => {
-	if (authStore.isAuthenticated) syncNotificationLocale(locale);
+	if (!authStore.isAuthenticated || !authStore.userUuid) return;
+	syncNotificationLocale(locale, { system: localePreference === "system" });
+	devicePush.syncLocale(locale);
 });
 
 $effect(() => {

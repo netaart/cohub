@@ -12,6 +12,8 @@ export type SessionTurnOrigin = {
   sessionId: string;
   turnId: string;
   toolCallId?: string;
+  /** Product the caller Turn belonged to when this Turn was triggered. */
+  product?: string;
   /** Delegation nesting; a reply returns to its caller's depth. Omitted for legacy records. */
   depth?: number;
 };
@@ -30,6 +32,7 @@ export const normalizeSessionTurnOrigin = (value: unknown): SessionTurnOrigin | 
     sessionId: source.sessionId,
     turnId: source.turnId,
     ...(source.toolCallId ? { toolCallId: source.toolCallId } : {}),
+    ...(source.product ? { product: source.product } : {}),
     ...(typeof input.depth === "number" && Number.isSafeInteger(input.depth) && input.depth >= 0 ? { depth: input.depth } : {}),
   };
 };
@@ -43,6 +46,12 @@ export const readSessionTurnOrigin = (meta: unknown, spaceId?: string): SessionT
   if (context?.kind !== "background_bash_task" || !isUuidLike(spaceId)) return null;
   const legacy = record(context.origin);
   return normalizeSessionTurnOrigin({ ...legacy, spaceId, kind: "background_task" });
+};
+
+/** Direct caller's self-reported product, or the product inherited through `meta.origin`. */
+export const readTurnProduct = (meta: unknown): string | null => {
+  const input = record(meta);
+  return normalizeRequestSource(input?.requestSource)?.product ?? normalizeSessionTurnOrigin(input?.origin)?.product ?? null;
 };
 
 /** Turn-finalized hooks have an explicit event Turn; other events must not invent one. */

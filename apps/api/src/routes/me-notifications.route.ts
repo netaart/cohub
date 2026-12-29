@@ -13,10 +13,11 @@ import {
 } from "@cohub/core/notifications";
 import { isPushTransport, isWebPushEndpoint, type InboxListResponse, type PushTargetInput } from "@cohub/protocol";
 import { userProfiles } from "@cohub/db";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../db/index.js";
 import type { AuthUser, RequestPrincipal } from "../lib/middleware.js";
 import { notifier } from "../notifications.js";
+import { ensureCurrentUserProfile } from "../user-profiles.js";
 
 const router = new Hono();
 const PAGE_SIZE = 30;
@@ -108,9 +109,38 @@ router.delete("/push-targets/:deviceId", async (c) => {
 router.put("/locale", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
-  const body = await c.req.json<{ locale?: unknown }>().catch(() => null);
-  if (typeof body?.locale !== "string" || !LOCALE.test(body.locale) || body.locale.length > 16) return c.json({ message: "invalid locale" }, 400);
-  await db.update(userProfiles).set({ locale: body.locale }).where(eq(userProfiles.userUuid, user.uuid));
+  const body = await c.req.json<{ locale?: unknown; ifUnset?: unknown }>().catch(() => null);
+  if (
+    typeof body?.locale !== "string" ||
+    !LOCALE.test(body.locale) ||
+    body.locale.length > 16 ||
+    (body.ifUnset !== undefined && typeof body.ifUnset !== "boolean")
+  ) {
+    return c.json({ message: "invalid locale" }, 400);
+  }
+  const activeOwner = and(eq(userProfiles.userUuid, user.uuid), isNull(userProfiles.deactivatedAt));
+  const where = body.ifUnset ? and(activeOwner, isNull(userProfiles.locale)) : activeOwner;
+  const writeLocale = () =>
+    db.update(userProfiles).set({ locale: body.locale as string }).where(where).returning({ userUuid: userProfiles.userUuid });
+
+  const [updated] = await writeLocale();
+  if (updated) return c.json({ ok: true });
+
+  const [existing] = await db
+    .select({ userUuid: userProfiles.userUuid })
+    .from(userProfiles)
+    .where(activeOwner)
+    .limit(1);
+  if (existing) return c.json({ ok: true });
+
+  await ensureCurrentUserProfile(user);
+  const [provisioned] = await db
+    .select({ userUuid: userProfiles.userUuid })
+    .from(userProfiles)
+    .where(activeOwner)
+    .limit(1);
+  if (!provisioned) return c.json({ message: "profile not found" }, 404);
+  await writeLocale();
   return c.json({ ok: true });
 });
 

@@ -41,7 +41,7 @@ const client = createCohubClient({
 | `websocket` | `WebsocketClientOptions` | Realtime URL, auto-reconnect, timings, `WebSocketImpl` |
 | `voice` | `VoiceInputCreateOptions` | Voice input URL, timings, `WebSocketImpl` |
 | `app` | `AppRuntimeModeConfig` | App runtime mode (`bridge` or `broker`); `work` is the deprecated alias |
-| `requestSource` | `RequestSource \| (() => RequestSource \| null)` | `X-Cohub-Source-*` headers attached to requests |
+| `requestSource` | `RequestSource \| (() => RequestSource \| null)` | `X-Cohub-Source-*` headers attached to requests (including optional `product` and `platform` slugs) |
 | `localWorkspace` | `LocalWorkspaceResolver` | Serves a Space this machine runs directly instead of through the API |
 
 `createHttpClient(options?)` returns a `CohubHttpClient` with the same HTTP modules but no realtime transport, and `new CohubClient` / `new CohubHttpClient` are available if you prefer classes.
@@ -119,7 +119,7 @@ Every module below is a property on the `CohubClient` object built in `packages/
 | `search` | Search Spaces, Chats and label items |
 | `references` | Forks, mentions, tool calls and file access |
 | `inbox` | Notifications kept for later |
-| `notifications` | Preferences, push targets, locale |
+| `notifications` | Preferences, push targets, account locale (`setLocale(locale, { ifUnset })`) |
 | `byok` | Your own model subscriptions and shares |
 | `tasks` | Task runs |
 | `boards` | Boards by id, plus Board clients |
