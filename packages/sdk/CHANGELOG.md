@@ -1,5 +1,20 @@
 # @neta-art/cohub
 
+## 13.59.0
+
+### Minor Changes
+
+- efc67b0: Prefill Ask answers with `defaults` and request live feedback from `onChange` hooks using `session.changeAsk()` or `cohub ask change`. Generation hooks can modify the request before admission; `generationEstimateRequest()` prepares a media-safe cost estimate. Ask 支持预填答案与提交前的动态反馈，生成 Hook 可调整请求并通过 SDK 预估费用。
+- d508b66: User-token requests record the verified OAuth `client_id` as `meta.oauthClientId` on Turns and newly created or forked Sessions, and causal child Turns and replies inherit `meta.origin.oauthClientId` (read via `readTurnOAuthClientId(meta)`). `client.notifications.setLocale(locale, { ifUnset })` initializes an unset account locale without overwriting an existing user choice. 用户令牌请求在 Turn 与新建或 Fork 的 Session 上记录服务端验签的 `meta.oauthClientId`，派生子 Turn 与 reply 自动通过 `meta.origin.oauthClientId` 继承（可通过 `readTurnOAuthClientId(meta)` 读取）。`client.notifications.setLocale(locale, { ifUnset })` 支持仅在账号未设置语言时初始化语言偏好。
+- 9948eba: Add Feishu approval capabilities and mark owner-only actions in the connection catalog. `feishuScopeImport` includes approval permissions only when explicitly requested.
+
+### Patch Changes
+
+- fb620e8: Keep fast scrolling on machine displays sharp and tear-free by encoding whole frames in a single slice, giving direct connections an 8 Mbps ceiling, and pacing post-idle bursts smoothly.
+- 10cb573: Keep machine displays sharp: a brief delay spike on a still screen no longer drops the stream to the lowest bitrate for half a minute.
+- 7d0a11c: Keep machine remote desktop streams steady at 60 fps and sharp across rapid UI clicks by measuring TWCC packet loss over a sliding reorder-aware window, filtering idle-diluted GCC rate clamps when RTT is unbloated, waiting for WebRTC connection readiness before forwarding the initial keyframe, and encoding all frame rates with `superfast` CRF 21.
+- b6691cf: Keep shell output streaming when a Chat subscribes after the command has started and restores its output from a snapshot.
+
 ## 13.58.0
 
 ### Minor Changes
