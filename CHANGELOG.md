@@ -4,6 +4,23 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.145 — 2026-12-29
+
+- **Namespaced user metadata**: store public and private JSON fields per namespace on the account — `GET/PATCH /api/me/metadata/:namespace`, `user.getMetadata`/`updateMetadata` and `cohub profile metadata` — and read only the requested namespace on public profiles via `users.getByUsername(…, { metadata })`, with per-namespace and per-account size limits, serialized writes, and cached web reads that never hold metadata locally that the server didn't return.
+- **Live Ask feedback and hook-rewritten generations**: hooks can declare `onChange` to re-query an Ask as the person edits their answers, Awaited questions can prefill from `defaults`, and `generation.submit` hooks can return a `request` to change model, count, parameters, meta or content and reprice before admission (`generationEstimateRequest()`, `session.changeAsk()`, `cohub ask change`).
+- **Feishu mailboxes and approvals**: Feishu · As you now covers personal and public mailboxes with mail reads, drafts, sends, attachments, mailbox channels and `mail.received` hook events, plus native approval templates, instances, tasks and approval webhooks verified by a hashed secret, with owner-only decisions restricted to user credentials.
+- **Verified client attribution and locale sync**: requests authenticated with an OAuth user token record their verified `client_id` on turns, new or forked sessions, Spaces and published App versions, and inherit it on child turns and replies through `meta.origin.oauthClientId`; locale sync accepts `ifUnset` so a detected system locale never overwrites an explicit language choice.
+- **Sharper machine display streaming**: a reorder-aware TWCC loss estimator, a burst-capped token-bucket pacer, single-slice zero-latency x264 encoding and an 8 Mbps ceiling keep fast scrolling sharp and tear-free, and still screens no longer collapse to a blurry bitrate after a single delay spike.
+
+### Bug Fixes
+
+- Shell output in the web app stays visible while a command is still running instead of clearing, and SDK output streaming resumes after a snapshot recovery.
+- Local executions upload media through public OSS URLs so providers can fetch it.
+- Workspace usage measurement handles paths beyond `PATH_MAX`, unreadable subdirectories, and cloud workspaces stuck in transient sandbox states.
+- `cohub machine up` installs a sandboxd service that inherits the login shell environment and puts `cohub` on `PATH`.
+- Label session listings return sessions in the order they were assigned.
+- Web deployments retain immutable assets so open tabs and cached app shells keep loading across releases.
+
 ## v2.144 — 2026-12-28
 
 - **Direct machine displays**: the viewer now sends its connectivity checks first, so more networks—including phones behind strict NAT—connect straight to the machine instead of falling back to the relay.
