@@ -9,9 +9,15 @@ import {
 } from "./session-meta.js";
 
 test("forks inherit settings but not their parent's creation provenance", () => {
-  const parent = { origin: { turnId: "creator" }, requestSource: { turnId: "creator" }, setting: "keep" };
+  const parent = {
+    origin: { turnId: "creator" },
+    requestSource: { turnId: "creator" },
+    oauthClientId: "parent-oauth-client",
+    setting: "keep",
+  };
   assert.deepEqual(inheritSessionMetaForFork(parent), { setting: "keep" });
   assert.deepEqual(parent.origin, { turnId: "creator" });
+  assert.equal(parent.oauthClientId, "parent-oauth-client");
   assert.deepEqual(inheritSessionMetaForFork(null), {});
 });
 

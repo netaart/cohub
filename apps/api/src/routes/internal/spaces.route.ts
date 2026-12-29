@@ -588,6 +588,7 @@ router.post("/:spaceId/sessions/:sessionId/prompt", async (c) => {
       clientMessageId,
       content: await hostPromptImages(content, { userUuid: userId, spaceId, sessionId }),
       source: body.source?.trim() || "scheduled_task",
+      oauthClientId: caller.oauthClientId,
       model: body.model ?? null,
       provider: body.provider ?? null,
       harness: body.harness ?? null,

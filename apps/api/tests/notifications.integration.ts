@@ -178,5 +178,42 @@ test("PUT /me/locale initializes unset accounts with ifUnset, preserves explicit
 
   assert.equal((await putLocale({ locale: "ja", ifUnset: true }, { "x-user": "newcomer", "x-sub": "logto-new" })).status, 200);
   assert.equal(await storedLocale("newcomer"), "ja");
+  assert.equal((await putLocale({ locale: "ko" }, { "x-user": "explicit-newcomer", "x-sub": "logto-explicit" })).status, 200);
+  assert.equal(await storedLocale("explicit-newcomer"), "ko");
   assert.equal((await putLocale({ locale: "ja" }, { "x-user": "ghost" })).status, 404);
+
+  const deviceId = "device_locale_refresh_1";
+  assert.equal(
+    (await app.request("/me/push-targets", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId, transport: "fcm", token: "fcm-locale-refresh-token", locale: "en" }),
+    })).status,
+    200,
+  );
+  assert.equal(
+    (await app.request(`/me/push-targets/${deviceId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locale: "zh-CN" }),
+    })).status,
+    200,
+  );
+  assert.equal(
+    (await query<{ locale: string | null }>(`SELECT locale FROM v2.push_targets WHERE user_id = 'alice' AND device_id = $1`, [deviceId]))[0]?.locale,
+    "zh-CN",
+  );
+  assert.equal((await app.request(`/me/push-targets/${deviceId}`, { method: "DELETE" })).status, 200);
+  assert.equal(
+    (await app.request(`/me/push-targets/${deviceId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locale: "en" }),
+    })).status,
+    200,
+  );
+  assert.equal(
+    (await query<{ id: string }>(`SELECT id FROM v2.push_targets WHERE user_id = 'alice' AND device_id = $1`, [deviceId])).length,
+    0,
+  );
 });

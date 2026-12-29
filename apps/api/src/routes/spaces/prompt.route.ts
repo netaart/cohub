@@ -635,10 +635,14 @@ router.post("/:id/prompt", async (c) => {
     ...(origin ? { origin } : {}),
     ...(oauthClientId ? { oauthClientId } : {}),
   };
+  const scheduledRequestSource = requestSource || oauthClientId
+    ? { ...(requestSource ?? {}), ...(oauthClientId ? { oauthClientId } : {}) }
+    : undefined;
 
   const scheduledAuth = await getScheduledPromptAuthContext(c, spaceId, user.uuid);
   const taskData = {
-    ...provenance,
+    ...(scheduledRequestSource ? { requestSource: scheduledRequestSource } : {}),
+    ...(origin ? { origin } : {}),
     content,
     clientMessageId,
     ...(generationPolicy && !chat ? { generationPolicy } : {}),

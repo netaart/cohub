@@ -10,6 +10,7 @@ import {
   toInboxItems,
   unregisterPushTarget,
   updateNotificationPreferences,
+  updatePushTargetLocale,
 } from "@cohub/core/notifications";
 import { isPushTransport, isWebPushEndpoint, type InboxListResponse, type PushTargetInput } from "@cohub/protocol";
 import { userProfiles } from "@cohub/db";
@@ -97,6 +98,19 @@ router.put("/push-targets", async (c) => {
   return c.json({ ok: true });
 });
 
+router.patch("/push-targets/:deviceId", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const deviceId = c.req.param("deviceId");
+  if (!DEVICE_ID.test(deviceId)) return c.json({ message: "invalid deviceId" }, 400);
+  const body = await c.req.json<{ locale?: unknown }>().catch(() => null);
+  if (typeof body?.locale !== "string" || !LOCALE.test(body.locale) || body.locale.length > 16) {
+    return c.json({ message: "invalid locale" }, 400);
+  }
+  await updatePushTargetLocale(db, user.uuid, deviceId, body.locale);
+  return c.json({ ok: true });
+});
+
 router.delete("/push-targets/:deviceId", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
@@ -126,21 +140,20 @@ router.put("/locale", async (c) => {
   const [updated] = await writeLocale();
   if (updated) return c.json({ ok: true });
 
-  const [existing] = await db
-    .select({ userUuid: userProfiles.userUuid })
-    .from(userProfiles)
-    .where(activeOwner)
-    .limit(1);
-  if (existing) return c.json({ ok: true });
+  const readOwner = () =>
+    db
+      .select({ locale: userProfiles.locale })
+      .from(userProfiles)
+      .where(activeOwner)
+      .limit(1);
 
-  await ensureCurrentUserProfile(user);
-  const [provisioned] = await db
-    .select({ userUuid: userProfiles.userUuid })
-    .from(userProfiles)
-    .where(activeOwner)
-    .limit(1);
-  if (!provisioned) return c.json({ message: "profile not found" }, 404);
-  await writeLocale();
+  let [existing] = await readOwner();
+  if (!existing) {
+    await ensureCurrentUserProfile(user);
+    [existing] = await readOwner();
+  }
+  if (!existing) return c.json({ message: "profile not found" }, 404);
+  if (!body.ifUnset || existing.locale === null) await writeLocale();
   return c.json({ ok: true });
 });
 

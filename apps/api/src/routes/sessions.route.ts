@@ -30,7 +30,7 @@ import { changeSessionArchive } from "../session-archive.js";
 import { canForkTurn, isNativeClientTurn, NATIVE_STOP_CONFIRMATION_REQUIRED, SESSION_TURN_SIGNED_URL_LIMIT, type SpeakTurnResponse } from "@cohub/protocol";
 import { BillingAccessBlockedError } from "@cohub/billing";
 import { billingBlockedResponse } from "../lib/billing-blocked.js";
-import { getRequestSource } from "../lib/request-source.js";
+import { getRequestOAuthClientId, getRequestSource } from "../lib/request-source.js";
 import { GenerationRequestError } from "../generations/enqueue.js";
 import { speakTurn, SpeechError } from "../speech.js";
 import type { SessionFilesResponse } from "@cohub/protocol/model";
@@ -88,6 +88,8 @@ router.post("/:id/turns/:turnId/fork", async (c) => {
       sequence: sourceTurn.sequence,
       title: body.title,
       createdBy: user.uuid,
+      requestSource: getRequestSource(c),
+      oauthClientId: getRequestOAuthClientId(c),
     });
     // Notify clients so they proactively cache the inherited labels.
     dispatchLabelAssignmentsUpdated({

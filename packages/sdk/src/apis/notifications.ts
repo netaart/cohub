@@ -22,6 +22,13 @@ export class NotificationsApi {
     return this.transport.request<{ ok: true }>("/api/me/push-targets", json("PUT", target));
   }
 
+  updatePushTargetLocale(deviceId: string, locale: string) {
+    return this.transport.request<{ ok: true }>(
+      `/api/me/push-targets/${encodeURIComponent(deviceId)}`,
+      json("PATCH", { locale }),
+    );
+  }
+
   unregisterPushTarget(deviceId: string) {
     return this.transport.request<{ ok: true }>(`/api/me/push-targets/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
   }

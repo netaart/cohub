@@ -38,17 +38,16 @@ describe("preserveCronPayloadServerFields", () => {
     assert.deepEqual(deleted.auth, serverAuth);
   });
 
-  it("keeps creation provenance when changing a cron prompt", () => {
+  it("keeps creation provenance when changing a cron prompt and strips legacy top-level oauthClientId", () => {
     const origin = { kind: "scheduled_prompt", turnId: "creator-turn" };
-    const requestSource = { turnId: "creator-turn", via: "cli" };
-    const oauthClientId = "studio-oauth-client";
-    const original = { origin, requestSource, oauthClientId, auth: serverAuth };
+    const requestSource = { turnId: "creator-turn", via: "cli", oauthClientId: "studio-oauth-client" };
+    const original = { origin, requestSource, auth: serverAuth };
     const updated = preserveCronPayloadServerFields(
-      { content: ["new"], origin: null, oauthClientId: "forged-client", requestSource: { turnId: "editor-turn" } },
-      original,
+      { content: ["new"], origin: null, oauthClientId: "forged-client", requestSource: { turnId: "editor-turn", oauthClientId: "forged-client" } },
+      { ...original, oauthClientId: "legacy-unverified-client" },
     );
     assert.deepEqual(updated, { content: ["new"], ...original });
-    assert.deepEqual(original, { origin, requestSource, oauthClientId, auth: serverAuth });
-    assert.deepEqual(preserveCronPayloadServerFields({ origin, requestSource, oauthClientId }, {}), {});
+    assert.equal("oauthClientId" in updated, false);
+    assert.deepEqual(preserveCronPayloadServerFields({ origin, requestSource, oauthClientId: "forged" }, {}), {});
   });
 });

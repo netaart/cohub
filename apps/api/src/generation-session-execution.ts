@@ -150,7 +150,16 @@ export async function createGenerationSessionExecution(input: {
     initiator: readTurnInitiator({ source: newSession.source, requestSource: input.requestSource }),
     ...(input.attribution ? { attribution: input.attribution } : {}),
   };
-  const { oauthClientId: _ignoredOAuthClientId, ...callerMeta } = input.meta ?? {};
+  const rawCallerMeta = input.meta && typeof input.meta === "object" && !Array.isArray(input.meta)
+    ? (input.meta as Record<string, unknown>)
+    : {};
+  const {
+    oauthClientId: _ignoredOAuthClientId,
+    requestSource: _ignoredRequestSource,
+    origin: _ignoredOrigin,
+    attribution: _ignoredAttribution,
+    ...callerMeta
+  } = rawCallerMeta;
   const unqueued = new Set(taskRunIds.map((_, index) => index));
   let turnId: string | null = null;
   try {

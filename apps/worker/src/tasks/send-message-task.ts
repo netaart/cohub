@@ -39,11 +39,17 @@ const sessionPromptService = getSessionDomainServices({
 
 const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRunId: string }) => {
   const payload = job.data as TaskPayload;
-  const requestSource = normalizeRequestSource(payload.data?.requestSource);
+  const rawRequestSource = payload.data?.requestSource;
+  const requestSource = normalizeRequestSource(rawRequestSource);
   const origin = normalizeSessionTurnOrigin(payload.data?.origin);
-  const oauthClientId = typeof payload.data?.oauthClientId === "string" && payload.data.oauthClientId.trim()
-    ? payload.data.oauthClientId.trim()
-    : null;
+  const rawOAuthClientId =
+    rawRequestSource && typeof rawRequestSource === "object" && !Array.isArray(rawRequestSource)
+      ? (rawRequestSource as { oauthClientId?: unknown }).oauthClientId
+      : null;
+  const oauthClientId =
+    typeof rawOAuthClientId === "string" && rawOAuthClientId.trim()
+      ? rawOAuthClientId.trim()
+      : null;
   const spaceId = payload.spaceId;
   const data = (payload.data ?? {}) as {
     content?: ContentBlock[];

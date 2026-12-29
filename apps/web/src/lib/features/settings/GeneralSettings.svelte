@@ -254,8 +254,11 @@ function handleThemeChange(nextMode: ThemeMode, event: MouseEvent) {
 
 function handleLocaleChange(preference: LocalePreference) {
 	setLocalePreference(preference);
-	if (authStore.isAuthenticated && preference !== "system") {
-		syncNotificationLocale(preference, { force: true });
+	if (authStore.isAuthenticated) {
+		syncNotificationLocale(getLocale(), {
+			system: preference === "system",
+			force: true,
+		});
 	}
 }
 

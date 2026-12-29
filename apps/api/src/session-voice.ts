@@ -105,6 +105,7 @@ export async function recordVoiceCallTurn(input: SessionTarget & {
     provider: input.provider,
     model: input.model,
     attribution: internalCallerAttribution(input.caller),
+    oauthClientId: input.caller.oauthClientId,
   });
   return { turnId: turn.id };
 }
