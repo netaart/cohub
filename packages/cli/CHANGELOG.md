@@ -1,5 +1,24 @@
 # @neta-art/cohub-cli
 
+## 10.62.0
+
+### Minor Changes
+
+- efc67b0: Prefill Ask answers with `defaults` and request live feedback from `onChange` hooks using `session.changeAsk()` or `cohub ask change`. Generation hooks can modify the request before admission; `generationEstimateRequest()` prepares a media-safe cost estimate. Ask 支持预填答案与提交前的动态反馈，生成 Hook 可调整请求并通过 SDK 预估费用。
+- 9948eba: Add Feishu approval capabilities and mark owner-only actions in the connection catalog. `feishuScopeImport` includes approval permissions only when explicitly requested.
+
+### Patch Changes
+
+- 47dce3a: Inherit the user's login shell environment and put `cohub` on `PATH` when starting a machine's `sandboxd` service, so commands run on a machine see the same tools and environment variables as a local terminal.
+- Updated dependencies [efc67b0]
+- Updated dependencies [d508b66]
+- Updated dependencies [fb620e8]
+- Updated dependencies [9948eba]
+- Updated dependencies [10cb573]
+- Updated dependencies [7d0a11c]
+- Updated dependencies [b6691cf]
+  - @neta-art/cohub@13.59.0
+
 ## 10.61.0
 
 ### Minor Changes
