@@ -7,6 +7,7 @@ import (
 
 	"github.com/cohub/apps/sandbox/display"
 	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 )
 
@@ -121,5 +122,68 @@ func TestBucketPacerHonorsEncoderFloorWhenEstimateCollapses(t *testing.T) {
 		}
 	case <-time.After(300 * time.Millisecond):
 		t.Fatal("collapsed raw BWE choked packets below the encoder floor")
+	}
+}
+
+func TestPacedEstimatorIgnoresReorderedAndSparseTWCCLossAndExpiresStaleLoss(t *testing.T) {
+	var e pacedEstimator
+	now := time.Unix(10_000, 0)
+
+	e.observeRTCP([]rtcp.Packet{&rtcp.TransportLayerCC{
+		BaseSequenceNumber: 1,
+		PacketStatusCount:  3,
+		PacketChunks: []rtcp.PacketStatusChunk{&rtcp.StatusVectorChunk{
+			SymbolSize: rtcp.TypeTCCSymbolSizeOneBit,
+			SymbolList: []uint16{rtcp.TypeTCCPacketReceivedSmallDelta, rtcp.TypeTCCPacketNotReceived, rtcp.TypeTCCPacketReceivedSmallDelta},
+		}},
+	}}, now)
+	if got := e.lossRate(now); got != 0 {
+		t.Fatalf("sparse idle packet loss reported %v, want 0", got)
+	}
+
+	now = now.Add(time.Second)
+	symbols := make([]uint16, 20)
+	for i := range symbols {
+		symbols[i] = rtcp.TypeTCCPacketReceivedSmallDelta
+	}
+	for _, idx := range []int{4, 7, 11, 15} {
+		symbols[idx] = rtcp.TypeTCCPacketNotReceived
+	}
+	e.observeRTCP([]rtcp.Packet{&rtcp.TransportLayerCC{
+		BaseSequenceNumber: 100,
+		PacketStatusCount:  20,
+		PacketChunks:       []rtcp.PacketStatusChunk{&rtcp.StatusVectorChunk{SymbolSize: rtcp.TypeTCCSymbolSizeOneBit, SymbolList: symbols}},
+	}}, now)
+	if got := e.lossRate(now); got != 0.2 {
+		t.Fatalf("loss before reorder recovery = %v, want 0.2", got)
+	}
+
+	now = now.Add(40 * time.Millisecond)
+	e.observeRTCP([]rtcp.Packet{&rtcp.TransportLayerCC{
+		BaseSequenceNumber: 100,
+		PacketStatusCount:  20,
+		PacketChunks: []rtcp.PacketStatusChunk{&rtcp.RunLengthChunk{
+			PacketStatusSymbol: rtcp.TypeTCCPacketReceivedSmallDelta,
+			RunLength:          20,
+		}},
+	}}, now)
+	if got := e.lossRate(now); got != 0 {
+		t.Fatalf("reordered packets healed in next TWCC report still showed loss %v", got)
+	}
+
+	now = now.Add(time.Second)
+	e.observeRTCP([]rtcp.Packet{&rtcp.TransportLayerCC{
+		BaseSequenceNumber: 200,
+		PacketStatusCount:  20,
+		PacketChunks: []rtcp.PacketStatusChunk{
+			&rtcp.RunLengthChunk{PacketStatusSymbol: rtcp.TypeTCCPacketReceivedSmallDelta, RunLength: 15},
+			&rtcp.RunLengthChunk{PacketStatusSymbol: rtcp.TypeTCCPacketNotReceived, RunLength: 5},
+		},
+	}}, now)
+	if got := e.lossRate(now); got != 0.25 {
+		t.Fatalf("sustained TWCC loss = %v, want 0.25", got)
+	}
+	if got := e.lossRate(now.Add(twccLossWindow + 10*time.Millisecond)); got != 0 {
+		t.Fatalf("expired TWCC loss lingered at %v", got)
 	}
 }

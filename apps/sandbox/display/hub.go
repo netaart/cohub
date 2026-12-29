@@ -25,7 +25,7 @@ const (
 	keyframeDebounce = 250 * time.Millisecond
 	keyframeRetry    = time.Second
 	updateInterval   = 500 * time.Millisecond
-	subscriberBuffer = 8
+	subscriberBuffer = 64
 	liveGrace        = 2 * time.Second
 
 	DefaultBitrate = 8_000_000
@@ -1139,8 +1139,16 @@ func (h *Hub) scheduleUpdateLocked(current *stream) {
 				h.scheduleUpdateLocked(current)
 			})
 		}
+		prevPicture, prevQuality, prevBitrate := current.picture, current.quality, current.bitrate
 		current.bitrate, current.picture, current.quality, current.updateSentAt = targets.bitrate, targets.picture, targets.quality, time.Now()
 		h.mu.Unlock()
+		if targets.picture != prevPicture || targets.quality != prevQuality || targets.bitrate < prevBitrate*2/3 || targets.bitrate > prevBitrate*4/3 {
+			h.logger.Info("display stream target",
+				slog.String("display", current.display), slog.Uint64("stream", uint64(current.id)),
+				slog.String("quality", string(targets.quality)), slog.Int("bitrate", targets.bitrate),
+				slog.Int("fps", targets.picture.fps), slog.Int("maxSize", targets.picture.edge),
+			)
+		}
 		_ = current.conn.notify("stream.update", update)
 	})
 }

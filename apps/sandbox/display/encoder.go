@@ -99,18 +99,13 @@ func (f *ffmpeg) encodeArgs(source []string, filter string, fps, bitrate, maxSiz
 	if f.codec == "h264_videotoolbox" {
 		args = append(args, "-realtime", "1", "-allow_sw", "1", "-profile:v", "baseline", "-b:v", rate)
 	} else {
-		preset := "superfast"
-		if fps > DefaultFPS {
-			preset = "ultrafast"
-		}
-		args = append(args, "-preset", preset, "-tune", "zerolatency", "-threads", "1", "-profile:v", "baseline", "-crf", "23", "-qmin", "18")
+		args = append(args, "-preset", "superfast", "-tune", "zerolatency", "-threads", "1", "-profile:v", "baseline", "-crf", "21", "-qmin", "16")
 	}
 	return append(args,
 		"-g", strconv.Itoa(fps*keyframeSeconds*5), "-bf", "0",
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", keyframeSeconds),
-		"-maxrate", rate, "-bufsize", strconv.Itoa(bitrate/2),
-		// Keeps the first key frame from filling the link's queue.
-		"-rc_init_occupancy", strconv.Itoa(bitrate/5),
+		"-maxrate", rate, "-bufsize", rate,
+		"-rc_init_occupancy", strconv.Itoa(bitrate*3/4),
 		"-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1",
 	)
 }
@@ -121,7 +116,7 @@ const (
 	// for one that got faster.
 	restartBelow  = 0.65
 	restartAbove  = 1.35
-	raiseInterval = 10 * time.Second
+	raiseInterval = 4 * time.Second
 	keyPatience   = 2 * time.Second
 	stderrLimit   = 4 << 10
 	// An encoder that ends sooner than this fails.
