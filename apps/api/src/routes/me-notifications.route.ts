@@ -10,7 +10,6 @@ import {
   toInboxItems,
   unregisterPushTarget,
   updateNotificationPreferences,
-  updatePushTargetLocale,
 } from "@cohub/core/notifications";
 import { isPushTransport, isWebPushEndpoint, type InboxListResponse, type PushTargetInput } from "@cohub/protocol";
 import { userProfiles } from "@cohub/db";
@@ -95,19 +94,6 @@ router.put("/push-targets", async (c) => {
   const target = parsePushTarget(await c.req.json().catch(() => null));
   if (!target) return c.json({ message: "invalid push target" }, 400);
   await registerPushTarget(db, user.uuid, target);
-  return c.json({ ok: true });
-});
-
-router.patch("/push-targets/:deviceId", async (c) => {
-  const user = owner(c);
-  if (user instanceof Response) return user;
-  const deviceId = c.req.param("deviceId");
-  if (!DEVICE_ID.test(deviceId)) return c.json({ message: "invalid deviceId" }, 400);
-  const body = await c.req.json<{ locale?: unknown }>().catch(() => null);
-  if (typeof body?.locale !== "string" || !LOCALE.test(body.locale) || body.locale.length > 16) {
-    return c.json({ message: "invalid locale" }, 400);
-  }
-  await updatePushTargetLocale(db, user.uuid, deviceId, body.locale);
   return c.json({ ok: true });
 });
 

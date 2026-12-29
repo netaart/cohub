@@ -62,7 +62,7 @@ test("prompt rejects thresholds that JSON would silently turn into null", async 
   assert.equal(calls, 0);
 });
 
-test("SDK forwards ifUnset on setLocale, patches push target locale, and exports readTurnOAuthClientId", async () => {
+test("SDK forwards ifUnset on setLocale and exports readTurnOAuthClientId", async () => {
   const seen: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
   const client = createHttpClient({
     baseUrl: "https://api.example.test",
@@ -77,11 +77,9 @@ test("SDK forwards ifUnset on setLocale, patches push target locale, and exports
   });
   await client.notifications.setLocale("zh-CN", { ifUnset: true });
   await client.notifications.setLocale("en");
-  await client.notifications.updatePushTargetLocale("device_12345678", "zh-CN");
   assert.deepEqual(seen, [
     { method: "PUT", path: "/api/me/locale", body: { locale: "zh-CN", ifUnset: true } },
     { method: "PUT", path: "/api/me/locale", body: { locale: "en" } },
-    { method: "PATCH", path: "/api/me/push-targets/device_12345678", body: { locale: "zh-CN" } },
   ]);
   assert.equal(readTurnOAuthClientId({ origin: { ...caller, kind: "prompt", oauthClientId: "slh760tjdf0aactm96700" } }), "slh760tjdf0aactm96700");
 });

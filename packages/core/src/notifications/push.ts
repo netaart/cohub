@@ -29,13 +29,6 @@ export async function unregisterPushTarget(db: NotificationDb, userId: string, d
   await db.delete(pushTargets).where(and(eq(pushTargets.userId, userId), eq(pushTargets.deviceId, deviceId)));
 }
 
-export async function updatePushTargetLocale(db: NotificationDb, userId: string, deviceId: string, locale: string) {
-  await db
-    .update(pushTargets)
-    .set({ locale })
-    .where(and(eq(pushTargets.userId, userId), eq(pushTargets.deviceId, deviceId), isNull(pushTargets.disabledAt)));
-}
-
 export type PushDeliveryDeps = {
   db: NotificationDb;
   senders: Partial<Record<PushTransport, PushSender>>;

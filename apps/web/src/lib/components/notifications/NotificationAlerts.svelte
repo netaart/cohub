@@ -13,7 +13,6 @@ import {
 	syncNotificationLocale,
 } from "#lib/notifications/alerts.svelte.ts";
 import { notificationCopy, notificationHref } from "#lib/notifications/copy.ts";
-import { devicePush } from "#lib/notifications/push.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { page } from "$app/state";
@@ -27,7 +26,6 @@ $effect(() => syncHostBadge(toasts.length));
 $effect(() => {
 	if (!authStore.isAuthenticated || !authStore.userUuid) return;
 	syncNotificationLocale(locale, { ifUnset: localePreference === "system" });
-	devicePush.syncLocale(locale);
 });
 
 $effect(() => {
