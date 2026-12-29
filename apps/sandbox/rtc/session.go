@@ -24,10 +24,11 @@ const (
 
 	relayMaxBitrate   = 6_000_000
 	maxChannelMessage = 256 << 10
-	// A direct path this close is a LAN: it gets the full frame rate, and
-	// keeps it until the round trip is well past, so the rate never flaps.
-	lanRoundTrip = 15 * time.Millisecond
-	lanLeaveTrip = 40 * time.Millisecond
+	// A direct path this close gets the full frame rate, and keeps it across
+	// single jitter samples until sustained delay says otherwise.
+	lanRoundTrip  = 35 * time.Millisecond
+	lanLeaveTrip  = 80 * time.Millisecond
+	lanLeaveCount = 2
 	// Some NATs block a path for good when the far side sends on it first, so
 	// the machine waits for the answer to arrive and the viewer to send.
 	viewerHeadStart = time.Second
@@ -80,6 +81,7 @@ type session struct {
 	fps      atomic.Int64
 
 	connected atomic.Bool
+	ready     chan struct{}
 	relayed   atomic.Bool
 	path      atomic.Pointer[string]
 	link      link
@@ -88,7 +90,9 @@ type session struct {
 	channelMu sync.Mutex
 	channel   *webrtc.DataChannel
 	input     *inputLane
+	wakeWatch chan struct{}
 	lan       bool // touched by watch only
+	slowTrips int  // touched by watch only
 	closeOnce sync.Once
 }
 
@@ -123,6 +127,7 @@ func openSession(ctx context.Context, manager *Manager, params OpenParams, serve
 		id: params.SessionID, display: params.Display, userID: params.UserID, control: params.Control,
 		manager: manager, logger: logger, pc: pc, track: track, sender: sender,
 		ctx: sessionCtx, cancel: cancel, openedAt: time.Now(), candidates: candidates,
+		ready: make(chan struct{}), wakeWatch: make(chan struct{}, 1),
 	}
 	current.input = newInputLane(manager.hub, params.Display, current.send)
 	fail := func(err error) (*session, string, error) {
@@ -246,13 +251,26 @@ func gatheredWithin(pc *webrtc.PeerConnection, wait time.Duration) <-chan struct
 // a relayed one stays below relayMaxBitrate.
 func (s *session) followEstimate(estimator cc.BandwidthEstimator) {
 	initial := estimator.GetTargetBitrate()
-	if paced, ok := estimator.(*pacedEstimator); ok {
+	paced, _ := estimator.(*pacedEstimator)
+	if paced != nil {
 		s.paced.Store(paced)
 		initial = paced.rawTargetBitrate()
 	}
 	follow := func(bitrate int) {
-		loss, _ := estimator.GetStats()["averageLoss"].(float64)
-		s.link.estimated(bitrate, loss)
+		if !s.connected.Load() && bitrate < initial {
+			return
+		}
+		now := time.Now()
+		stats := estimator.GetStats()
+		loss, _ := stats["averageLoss"].(float64)
+		if paced != nil {
+			loss = paced.lossRate(now)
+		}
+		if usage, ok := stats["usage"].(string); ok {
+			s.link.estimatedUsage(bitrate, loss, usage == "over")
+		} else {
+			s.link.estimated(bitrate, loss)
+		}
 		s.applyBitrate()
 	}
 	follow(initial)
@@ -278,12 +296,16 @@ func (s *session) applyBitrate() {
 func (s *session) onPath(local, remote webrtc.ICECandidateType) {
 	path := local.String() + "/" + remote.String()
 	if previous := s.path.Swap(&path); previous == nil || *previous != path {
+		if previous != nil {
+			s.link.resetPath()
+		}
 		s.logger.Info("rtc session path", slog.String("path", path), slog.Duration("after", time.Since(s.openedAt)))
 	}
 	relayed := local == webrtc.ICECandidateTypeRelay || remote == webrtc.ICECandidateTypeRelay
 	if s.relayed.Swap(relayed) != relayed {
 		s.applyBitrate()
 	}
+	s.nudgeWatch()
 }
 
 func (s *session) run() {
@@ -339,6 +361,19 @@ func (s *session) attach() error {
 }
 
 func (s *session) forward(sub *display.Subscriber) {
+	select {
+	case <-s.ctx.Done():
+		return
+	case <-sub.Done():
+		if sub.Err() != nil {
+			s.close(ReasonDisplayEnded)
+		}
+		return
+	case <-s.ready:
+	}
+	if len(sub.Samples()) > 4 {
+		sub.Resync()
+	}
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -349,7 +384,11 @@ func (s *session) forward(sub *display.Subscriber) {
 			}
 			return
 		case sample := <-sub.Samples():
-			if s.link.sent(len(sample.Data), time.Now()) {
+			now := time.Now()
+			if s.link.sent(len(sample.Data), now) {
+				if paced := s.paced.Load(); paced != nil {
+					s.link.refreshLoss(paced.lossRate(now))
+				}
 				s.applyBitrate()
 			}
 			if err := s.track.WriteFrame(sample.Data, sample.PTS, sample.Key); err != nil && !errors.Is(err, context.Canceled) {
@@ -432,13 +471,24 @@ func (s *session) readRTCP() {
 	}
 }
 
+func (s *session) nudgeWatch() {
+	select {
+	case s.wakeWatch <- struct{}{}:
+	default:
+	}
+}
+
 func (s *session) watch() {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
+		case <-s.wakeWatch:
+			if s.connected.Load() {
+				s.followRoundTrip()
+			}
 		case <-ticker.C:
 			if s.connected.Load() {
 				s.followRoundTrip()
@@ -457,20 +507,41 @@ func (s *session) watch() {
 }
 
 func (s *session) followRoundTrip() {
-	rtt, ok := s.roundTrip()
-	if !ok {
+	rtt, hasRTT := s.roundTrip()
+	if hasRTT {
+		s.link.observeRTT(rtt)
+	}
+	if s.relayed.Load() {
+		s.lan, s.slowTrips = false, 0
+		s.setTargetFPS(display.DefaultFPS)
 		return
 	}
-	limit := lanRoundTrip
-	if s.lan {
-		limit = lanLeaveTrip
+	if !hasRTT {
+		return
 	}
-	s.lan = !s.relayed.Load() && rtt <= limit
+	if s.lan {
+		if rtt > lanLeaveTrip {
+			s.slowTrips++
+			if s.slowTrips >= lanLeaveCount {
+				s.lan, s.slowTrips = false, 0
+			}
+		} else {
+			s.slowTrips = 0
+		}
+	} else if rtt <= lanRoundTrip {
+		s.lan, s.slowTrips = true, 0
+	}
 	fps := display.DefaultFPS
 	if s.lan {
 		fps = display.MaxFPS
 	}
-	s.fps.Store(int64(fps))
+	s.setTargetFPS(fps)
+}
+
+func (s *session) setTargetFPS(fps int) {
+	if s.fps.Swap(int64(fps)) == int64(fps) {
+		return
+	}
 	if sub := s.subscription(); sub != nil {
 		sub.SetFPS(fps)
 	}
@@ -489,8 +560,10 @@ func (s *session) onConnectionState(state webrtc.PeerConnectionState) {
 	switch state {
 	case webrtc.PeerConnectionStateConnected:
 		if !s.connected.Swap(true) {
+			close(s.ready)
 			s.lastPing.Store(time.Now().UnixMilli())
 			s.logger.Info("rtc session connected", slog.String("path", s.currentPath()), slog.Duration("after", time.Since(s.openedAt)))
+			s.nudgeWatch()
 		}
 	case webrtc.PeerConnectionStateFailed:
 		// Pion may hold its own locks while calling back; close off this stack.

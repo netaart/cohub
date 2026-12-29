@@ -26,7 +26,7 @@ const (
 	// A better picture has to fit with this much to spare, so that it lasts.
 	qualityHeadroom = 1.6
 	// After it got worse, it stays that way at least this long.
-	pictureHold = 10 * time.Second
+	pictureHold = 5 * time.Second
 )
 
 var (

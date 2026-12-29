@@ -11,6 +11,7 @@ import (
 
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 )
 
@@ -18,6 +19,12 @@ const (
 	pacingInterval = 5 * time.Millisecond
 	pacingFactor   = 1.5
 	pacingBurst    = 15 * time.Millisecond
+
+	twccHistorySize = 2048
+	twccLossWindow  = 750 * time.Millisecond
+	twccStaleAfter  = 5 * time.Second
+	twccMinSample   = 10
+	twccMinLost     = 3
 )
 
 type pacedPacket struct {
@@ -26,13 +33,26 @@ type pacedPacket struct {
 	attributes interceptor.Attributes
 }
 
+type twccPacket struct {
+	seq      uint16
+	at       time.Time
+	valid    bool
+	received bool
+}
+
 // pacedEstimator keeps pacer and NACK retransmission budgets at least as high
 // as the bitrate link allows the encoder to send when a still-screen delay
-// blip lowers the raw BWE target.
+// blip lowers the raw BWE target, and measures fresh TWCC packet loss directly
+// so single-packet idle noise, packet reordering, and frozen GCC hold states
+// do not look like sustained congestion.
 type pacedEstimator struct {
 	cc.BandwidthEstimator
 	pacer *bucketPacer
 	floor atomic.Int64
+
+	lossMu  sync.Mutex
+	sawTWCC bool
+	twcc    [twccHistorySize]twccPacket
 }
 
 func (e *pacedEstimator) rawTargetBitrate() int {
@@ -46,6 +66,84 @@ func (e *pacedEstimator) GetTargetBitrate() int {
 func (e *pacedEstimator) setFloor(bitrate int) {
 	e.floor.Store(int64(bitrate))
 	e.pacer.SetFloor(bitrate)
+}
+
+func (e *pacedEstimator) WriteRTCP(pkts []rtcp.Packet, attributes interceptor.Attributes) error {
+	e.observeRTCP(pkts, time.Now())
+	return e.BandwidthEstimator.WriteRTCP(pkts, attributes)
+}
+
+func (e *pacedEstimator) observeRTCP(pkts []rtcp.Packet, now time.Time) {
+	for _, pkt := range pkts {
+		fb, ok := pkt.(*rtcp.TransportLayerCC)
+		if !ok || fb.PacketStatusCount == 0 {
+			continue
+		}
+		e.lossMu.Lock()
+		e.sawTWCC = true
+		seq := fb.BaseSequenceNumber
+		remaining := fb.PacketStatusCount
+		for _, raw := range fb.PacketChunks {
+			if remaining == 0 {
+				break
+			}
+			switch chunk := raw.(type) {
+			case *rtcp.RunLengthChunk:
+				count := min(chunk.RunLength, remaining)
+				received := chunk.PacketStatusSymbol != rtcp.TypeTCCPacketNotReceived
+				for i := range count {
+					e.recordTWCCLocked(seq+i, received, now)
+				}
+				seq += count
+				remaining -= count
+			case *rtcp.StatusVectorChunk:
+				count := min(uint16(len(chunk.SymbolList)), remaining)
+				for i := range count {
+					received := chunk.SymbolList[i] != rtcp.TypeTCCPacketNotReceived
+					e.recordTWCCLocked(seq+i, received, now)
+				}
+				seq += count
+				remaining -= count
+			}
+		}
+		e.lossMu.Unlock()
+	}
+}
+
+func (e *pacedEstimator) recordTWCCLocked(seq uint16, received bool, now time.Time) {
+	slot := &e.twcc[seq%twccHistorySize]
+	if slot.valid && slot.seq == seq && now.Sub(slot.at) <= twccStaleAfter {
+		if received {
+			slot.received = true
+		}
+		return
+	}
+	*slot = twccPacket{seq: seq, at: now, valid: true, received: received}
+}
+
+func (e *pacedEstimator) lossRate(now time.Time) float64 {
+	e.lossMu.Lock()
+	if !e.sawTWCC {
+		e.lossMu.Unlock()
+		loss, _ := e.GetStats()["averageLoss"].(float64)
+		return loss
+	}
+	var total, lost int
+	for i := range e.twcc {
+		pkt := &e.twcc[i]
+		if !pkt.valid || now.Sub(pkt.at) > twccLossWindow {
+			continue
+		}
+		total++
+		if !pkt.received {
+			lost++
+		}
+	}
+	e.lossMu.Unlock()
+	if total < twccMinSample || lost < twccMinLost {
+		return 0
+	}
+	return float64(lost) / float64(total)
 }
 
 // bucketPacer paces outgoing RTP packets while capping how much credit an idle
