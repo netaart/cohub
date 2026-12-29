@@ -66,16 +66,17 @@ RUN if [ "$COHUB_REQUIRE_BILLING_SDK" = 1 ]; then \
   fi
 
 # Workspace usage scanner. A fork of pdu 0.24.0 that counts hardlinks by inode
-# instead of keeping their paths, which bounds memory on hardlink-heavy workspaces:
-# https://github.com/markbang/parallel-disk-usage/releases/tag/0.24.0-cohub.1
+# instead of keeping their paths (bounding memory on hardlink-heavy workspaces)
+# and walks paths past PATH_MAX via dirfd syscalls:
+# https://github.com/markbang/parallel-disk-usage/releases/tag/0.24.0-cohub.2
 # It still reports version 0.24.0. Only amd64 binaries are published; other
 # architectures get no pdu and the worker disables workspace usage at startup.
 FROM node:26-slim AS pdu
 ARG TARGETARCH
 RUN mkdir -p /out && if [ "$TARGETARCH" = "amd64" ] || [ -z "$TARGETARCH" ]; then \
     apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
-    curl -fsSL --retry 3 https://github.com/markbang/parallel-disk-usage/releases/download/0.24.0-cohub.1/pdu-x86_64-unknown-linux-musl -o /out/pdu && \
-    echo 'f3ce039bb321c5613fff29780946ed21163919074cb6a0f676517c2143717b88  /out/pdu' | sha256sum -c - && \
+    curl -fsSL --retry 3 https://github.com/markbang/parallel-disk-usage/releases/download/0.24.0-cohub.2/pdu-x86_64-unknown-linux-musl -o /out/pdu && \
+    echo 'e20eee81a957dc2f573e2e5a8ecff23a415c4c4da327239463989414ee947430  /out/pdu' | sha256sum -c - && \
     chmod 755 /out/pdu; \
   fi
 

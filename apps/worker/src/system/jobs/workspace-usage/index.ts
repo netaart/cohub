@@ -95,9 +95,17 @@ async function scanWorkspace(spaceId: string, deadline: number) {
   let result: Record<string, unknown>;
   try {
     const path = await withDeadline(resolveWorkspacePath(config.spaceStorageRoot, spaceId), deadline);
-    const bytes = await runPdu({ path, threads: PDU_THREADS, deadline });
-    const owned = await finishScan(db, spaceId, attemptedAt, { bytes });
-    result = { spaceId, bytes, owned, priority: due.priority, durationMs: Date.now() - attemptedAt.getTime() };
+    const { bytes, error } = await runPdu({ path, threads: PDU_THREADS, deadline });
+    const owned = await finishScan(db, spaceId, attemptedAt, { bytes, error });
+    if (error) logger.warn(`[WorkspaceUsage] scan partial spaceId=${spaceId} bytes=${bytes}: ${error}`);
+    result = {
+      spaceId,
+      bytes,
+      ...(error ? { error } : {}),
+      owned,
+      priority: due.priority,
+      durationMs: Date.now() - attemptedAt.getTime(),
+    };
   } catch (error) {
     // The last complete measurement stays; the sweep retries with backoff.
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
