@@ -41,7 +41,7 @@ const client = createCohubClient({
 | `websocket` | `WebsocketClientOptions` | Realtime URL, auto-reconnect, timings, `WebSocketImpl` |
 | `voice` | `VoiceInputCreateOptions` | Voice input URL, timings, `WebSocketImpl` |
 | `app` | `AppRuntimeModeConfig` | App runtime mode (`bridge` or `broker`); `work` is the deprecated alias |
-| `requestSource` | `RequestSource \| (() => RequestSource \| null)` | `X-Cohub-Source-*` headers attached to requests (including optional `product` and `platform` slugs) |
+| `requestSource` | `RequestSource \| (() => RequestSource \| null)` | `X-Cohub-Source-*` headers attached to requests |
 | `localWorkspace` | `LocalWorkspaceResolver` | Serves a Space this machine runs directly instead of through the API |
 
 `createHttpClient(options?)` returns a `CohubHttpClient` with the same HTTP modules but no realtime transport, and `new CohubClient` / `new CohubHttpClient` are available if you prefer classes.

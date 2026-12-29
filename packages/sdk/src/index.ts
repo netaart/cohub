@@ -334,14 +334,13 @@ export {
   isRequestSourceUuid,
   mergeRequestSourceIntoMeta,
   normalizeRequestSource,
-  normalizeRequestSourceKey,
   parseRequestSourceFromHeaders,
   readRequestSourceFromEnv,
   REQUEST_SOURCE_VIA_MAX_LENGTH,
   requestSourceToHeaders,
   resolveRequestSourceChannel,
 } from "@cohub/protocol/provenance";
-export { canForkTurn, isAgentTurn, normalizeSessionTurnOrigin, readReplyStatus, readSentTurns, readSessionTurnOrigin, readSessionTurnReply, readTurnProduct } from "@cohub/protocol/model";
+export { canForkTurn, isAgentTurn, normalizeSessionTurnOrigin, readReplyStatus, readSentTurns, readSessionTurnOrigin, readSessionTurnReply, readTurnOAuthClientId } from "@cohub/protocol/model";
 export type { SentTurnRef, SessionTurnOrigin, SessionTurnOriginKind, SessionTurnReply, SessionTurnReplyMode, SessionTurnReplyStatus } from "@cohub/protocol/model";
 export {
   APP_SESSION_SOURCES,

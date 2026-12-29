@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHttpClient } from "../src/http.js";
-import { readSessionTurnOrigin, readTurnProduct, type ReferenceKind } from "../src/index.js";
+import { readSessionTurnOrigin, readTurnOAuthClientId, type ReferenceKind } from "../src/index.js";
 
 const caller = {
   spaceId: "11111111-1111-4111-8111-111111111111",
@@ -62,21 +62,26 @@ test("prompt rejects thresholds that JSON would silently turn into null", async 
   assert.equal(calls, 0);
 });
 
-test("SDK attaches product/platform headers and forwards ifUnset on setLocale", async () => {
-  const seen: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
+test("SDK forwards ifUnset on setLocale, patches push target locale, and exports readTurnOAuthClientId", async () => {
+  const seen: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
   const client = createHttpClient({
     baseUrl: "https://api.example.test",
-    requestSource: { via: "web", product: "neta-studio", platform: "ios" },
-    fetch: async (_url, init) => {
-      seen.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+    fetch: async (url, init) => {
+      seen.push({
+        method: init?.method ?? "GET",
+        path: new URL(String(url)).pathname,
+        body: JSON.parse(String(init?.body)),
+      });
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     },
   });
   await client.notifications.setLocale("zh-CN", { ifUnset: true });
   await client.notifications.setLocale("en");
-  assert.equal(seen[0]?.headers.get("X-Cohub-Source-Product"), "neta-studio");
-  assert.equal(seen[0]?.headers.get("X-Cohub-Source-Platform"), "ios");
-  assert.deepEqual(seen[0]?.body, { locale: "zh-CN", ifUnset: true });
-  assert.deepEqual(seen[1]?.body, { locale: "en" });
-  assert.equal(readTurnProduct({ origin: { ...caller, kind: "prompt", product: "neta-studio" } }), "neta-studio");
+  await client.notifications.updatePushTargetLocale("device_12345678", "zh-CN");
+  assert.deepEqual(seen, [
+    { method: "PUT", path: "/api/me/locale", body: { locale: "zh-CN", ifUnset: true } },
+    { method: "PUT", path: "/api/me/locale", body: { locale: "en" } },
+    { method: "PATCH", path: "/api/me/push-targets/device_12345678", body: { locale: "zh-CN" } },
+  ]);
+  assert.equal(readTurnOAuthClientId({ origin: { ...caller, kind: "prompt", oauthClientId: "slh760tjdf0aactm96700" } }), "slh760tjdf0aactm96700");
 });

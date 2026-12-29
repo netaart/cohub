@@ -3,7 +3,7 @@ export * from "./session.js";
 export * from "./chat.js";
 export { canForkTurn, continuesSessionRequest, isAgentTurn, isRecordOnlyTurn, readTurnSuspension, RECORD_ONLY_TURN_KINDS, SETTLED_TURN_STATUSES } from "./turn.js";
 export type { TurnSuspension } from "./turn.js";
-export { normalizeSessionTurnOrigin, readSessionTurnOrigin, readTurnProduct, turnEventRequestSource } from "../turn-origin.js";
+export { normalizeSessionTurnOrigin, readSessionTurnOrigin, readTurnOAuthClientId, turnEventRequestSource } from "../turn-origin.js";
 export type { SessionTurnOrigin, SessionTurnOriginKind } from "../turn-origin.js";
 export { normalizeSentTurnRef, readSentTurns } from "../sent-turns.js";
 export type { SentTurnRef } from "../sent-turns.js";

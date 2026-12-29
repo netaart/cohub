@@ -8,9 +8,9 @@ Prompt-created Turns record their immediate caller in `session_turns.meta.origin
   spaceId: "caller-space-id",
   sessionId: "caller-session-id",
   turnId: "caller-turn-id",
-  toolCallId: "call_review", // optional opaque harness ID
-  product: "neta-studio",   // optional product inherited from the caller Turn
-  depth: 1                  // optional when historical ancestry is unknown
+  toolCallId: "call_review",              // optional opaque harness ID
+  oauthClientId: "slh760tjdf0aactm96700", // optional verified OAuth client_id inherited from the caller Turn
+  depth: 1                                // optional when historical ancestry is unknown
 }
 ```
 
@@ -29,8 +29,8 @@ next prompt, that later Turn becomes the caller.
   recording an HTTP origin. Unauthorized sources are not enriched or indexed.
   Internal events and scheduled snapshots use the trusted execution path. Ordinary
   prompts without a source Turn perform no extra lookup or permission check.
-- `meta.requestSource` retains normalized request provenance (`product`, `platform`, `via`, `clientId`, and caller IDs), including partial identities that cannot be resolved. Unknown callers do not produce fabricated edges.
-- Requests authenticated directly with a verified user access token also record `meta.oauthClientId` on the Turn and on any newly created Session (and snapshot it onto scheduled prompts, protected across `PATCH /api/cron-jobs/:id`). Child Turns inherit `origin.product` (read via `readTurnProduct(meta)`, preferring `meta.requestSource.product` over `meta.origin.product`) for attribution, and never inherit `oauthClientId`.
+- `meta.requestSource` retains normalized request provenance (`via`, `clientId`, and caller IDs), including partial identities that cannot be resolved. Unknown callers do not produce fabricated edges.
+- Requests authenticated directly with a verified user access token record `meta.oauthClientId` on the Turn and on any newly created or forked Session (and snapshot it inside the protected `requestSource` envelope of scheduled prompts across `PATCH /api/cron-jobs/:id`). Causal child Turns and replies running under execution tokens do not set top-level `meta.oauthClientId`; instead they inherit `meta.origin.oauthClientId` (read via `readTurnOAuthClientId(meta)`, preferring `meta.oauthClientId` over `meta.origin.oauthClientId`).
 - Origin is saved with the Turn before execution is queued. Failure to dispatch the
   Turn does not erase its provenance. `meta.source` remains the channel string.
 - Sessions created by the prompt or explicit Session-creation endpoint retain their
@@ -64,8 +64,8 @@ The existing incoming reference query matches the exact target resource; a Sessi
 incoming query does not roll up all of its Turns. Use the Turn query or Session's
 creation metadata for that distinction.
 
-The SDK exports `SessionTurnOrigin`, `readSessionTurnOrigin(meta, spaceId?)` and
-`normalizeSessionTurnOrigin`. The reader also supports historical background-task
+The SDK exports `SessionTurnOrigin`, `readSessionTurnOrigin(meta, spaceId?)`,
+`readTurnOAuthClientId(meta)` and `normalizeSessionTurnOrigin`. The reader also supports historical background-task
 origins when supplied their owning Space. Existing Turn HTTP/realtime payloads and
 Web caches retain origin inside `meta`, without new fetches, subscriptions or loading
 states. Direct-generation executions are outside this prompt-origin path.

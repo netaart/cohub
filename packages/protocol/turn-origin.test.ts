@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeSessionTurnOrigin, readSessionTurnOrigin, readTurnProduct, turnEventRequestSource } from "./dist/model/index.js";
+import { normalizeSessionTurnOrigin, readSessionTurnOrigin, readTurnOAuthClientId, turnEventRequestSource } from "./dist/model/index.js";
 import { normalizeRequestSource, parseRequestSourceFromHeaders, readRequestSourceFromEnv, requestSourceToHeaders } from "./dist/provenance.js";
 
 const source = {
@@ -48,10 +48,11 @@ test("only turn-finalized hooks name a causal Turn", () => {
   assert.equal(turnEventRequestSource({ ...event, payload: {} }), null);
 });
 
-test("origin retains normalized product snapshot and readTurnProduct prefers direct caller", () => {
-  const origin = normalizeSessionTurnOrigin({ ...source, kind: "prompt", product: " Neta-Studio ", depth: 1 });
-  assert.equal(origin?.product, "neta-studio");
-  assert.equal(readTurnProduct({ origin, requestSource: { via: "cli" } }), "neta-studio");
-  assert.equal(readTurnProduct({ origin, requestSource: { product: "cohub" } }), "cohub");
-  assert.equal(readTurnProduct({ source: "web" }), null);
+test("origin retains normalized oauthClientId snapshot and readTurnOAuthClientId prefers direct caller", () => {
+  const origin = normalizeSessionTurnOrigin({ ...source, kind: "prompt", oauthClientId: "  slh760tjdf0aactm96700\r\n ", depth: 1 });
+  assert.equal(origin?.oauthClientId, "slh760tjdf0aactm96700");
+  assert.equal(normalizeSessionTurnOrigin({ ...source, kind: "prompt", oauthClientId: "x".repeat(129) })?.oauthClientId, undefined);
+  assert.equal(readTurnOAuthClientId({ origin, requestSource: { via: "cli" } }), "slh760tjdf0aactm96700");
+  assert.equal(readTurnOAuthClientId({ origin, oauthClientId: "16ai0wao2mud3xqkbzqo0" }), "16ai0wao2mud3xqkbzqo0");
+  assert.equal(readTurnOAuthClientId({ source: "web" }), null);
 });

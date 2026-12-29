@@ -11,7 +11,7 @@ import {
   readExecutionBatchTurnIds,
   readSessionTurnOrigin,
   readSessionTurnReply,
-  readTurnProduct,
+  readTurnOAuthClientId,
   type SessionTurnOrigin,
   type SessionTurnReply,
   type SessionTurnReplyMode,
@@ -104,7 +104,7 @@ async function deliverReply(
 ): Promise<SessionTurnReplyMode | null> {
   const { child, origin } = input;
   if (!child.userUuid) return null;
-  const product = readTurnProduct(child.meta);
+  const oauthClientId = readTurnOAuthClientId(child.meta);
   const delivery: ResumeSessionInput = {
     spaceId: origin.spaceId,
     sessionId: origin.sessionId,
@@ -118,7 +118,7 @@ async function deliverReply(
       spaceId: input.spaceId,
       sessionId: child.sessionId,
       turnId: child.id,
-      ...(product ? { product } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
       depth: Math.max(0, (origin.depth ?? 1) - 1),
     },
     wake: !failedBeforeRun(child) && input.reply.mode === "prompt" && (origin.depth ?? 1) <= MAX_REPLY_WAKE_DEPTH,
