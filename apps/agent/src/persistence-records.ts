@@ -1,5 +1,5 @@
 import type { ContentBlock, Usage } from "@cohub/protocol/core";
-import type { MessageRecord, PersistMessageInput, SessionTurnRecord } from "@cohub/protocol/model";
+import { sanitizeTurnRequestMetricsMeta, type MessageRecord, type PersistMessageInput, type SessionTurnRecord } from "@cohub/protocol/model";
 import { isModelThinkingLevel, type ModelThinkingLevel } from "@cohub/protocol";
 import type { sessionMessages, sessionTurns } from "@cohub/db";
 
@@ -123,7 +123,7 @@ export const toTurnRecord = (row: typeof sessionTurns.$inferSelect): SessionTurn
   intermediateIndex: row.intermediateIndex ?? null,
   intermediateSummary: row.intermediateSummary ?? null,
   harnessIndex: row.harnessIndex ?? null,
-  meta: normalizeRecord(row.meta),
+  meta: sanitizeTurnRequestMetricsMeta(normalizeRecord(row.meta)),
   thinkingLevel: extractThinkingLevel(row.meta),
   startedAt: toIsoOrNull(row.startedAt),
   completedAt: toIsoOrNull(row.completedAt),

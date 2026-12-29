@@ -1,7 +1,7 @@
 import { listSpaceAudienceUserIds } from "@cohub/core/permissions";
 import { createSessionSnapshotScheduler, publishSessionSnapshot, publishSessionTurnStates } from "@cohub/core/sessions";
 import { isGenerationTaskType } from "@cohub/protocol/generation";
-import { isSettledStatsTurn } from "@cohub/protocol/model";
+import { isSettledStatsTurn, sanitizeTurnRequestMetricsMeta } from "@cohub/protocol/model";
 import { db } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { getRealtimeUserRoom, REALTIME_OUTBOUND_CHANNEL, type RealtimeTaskRecord } from "@cohub/protocol/realtime";
@@ -152,7 +152,7 @@ async function dispatchTurnEvent(input: {
       type: input.type,
       spaceId: input.spaceId,
       sessionId: input.turn.sessionId,
-      payload: { turn: input.turn },
+      payload: { turn: { ...input.turn, meta: sanitizeTurnRequestMetricsMeta(input.turn.meta) } },
     }),
   );
   await publishSessionTurnStates(db, input.spaceId, [input.turn], (event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)))

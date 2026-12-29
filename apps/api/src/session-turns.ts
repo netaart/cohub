@@ -12,7 +12,7 @@ import type {
   StoredToolCall,
   TurnIntermediateMessagesFile,
 } from "@cohub/protocol/model";
-import { readRecordedTurnInitiator } from "@cohub/protocol/model";
+import { readRecordedTurnInitiator, sanitizeTurnRequestMetricsMeta } from "@cohub/protocol/model";
 import { isModelThinkingLevel, type ModelThinkingLevel, resolveHarness } from "@cohub/protocol";
 import { db } from "./db/index.js";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
@@ -199,7 +199,7 @@ const toTurnRecord = (row: typeof sessionTurns.$inferSelect): SessionTurnRecord 
   intermediateIndex: row.intermediateIndex ?? null,
   intermediateSummary: row.intermediateSummary ?? null,
   harnessIndex: row.harnessIndex ?? null,
-  meta: normalizeRecord(row.meta),
+  meta: sanitizeTurnRequestMetricsMeta(normalizeRecord(row.meta)),
   thinkingLevel: extractThinkingLevel(row.meta),
   startedAt: row.startedAt ? toIso(row.startedAt) : null,
   completedAt: row.completedAt ? toIso(row.completedAt) : null,

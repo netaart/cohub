@@ -35,7 +35,7 @@ mock.module("../src/space-sandboxes.js", { namedExports: { getSpaceSandboxBySpac
 mock.module("../src/user-profiles.js", { namedExports: { fallbackPublicUserProfile: () => null, getProfilesByUuids: async () => new Map() } });
 mock.module("@cohub/core/labels/session-user", { namedExports: { assignSessionParticipantSystemLabels: async () => [] } });
 
-const { createSessionTurn } = await import("../src/session-turns.js");
+const { createSessionTurn, getSessionTurnById } = await import("../src/session-turns.js");
 const { listSpaceTurns } = await import("../src/space-turns.js");
 const { backfillSessionTurnSpaceIds } = await import("../src/db/backfill-session-turn-space-ids.js");
 
@@ -96,4 +96,15 @@ test("Space Turns carry their Space, backfill safely, and page by keyset", async
     [newer.id, "human"], [automated.id, "automation"], [legacy.id, null],
   ]));
   assert.equal(caughtUp.turns.some((turn) => "meta" in turn), false);
+});
+
+test("Session Turn reads keep request timing but omit gateway log IDs", async () => {
+  const [session] = await db.insert(schema.spaceSessions).values({ spaceId: crypto.randomUUID(), userUuid: "me", meta: {} }).returning();
+  assert.ok(session);
+  const call = { id: "call", provider: "cohub", model: "m", status: "completed", startedAt: 1, durationMs: 20 };
+  const stored = { metrics: { version: 1, requests: { call: { ...call, gatewayRequestId: "gateway-log-id" } } } };
+  const [row] = await db.insert(schema.sessionTurns).values({ sessionId: session.id, sequence: 1, userContent: [], meta: stored }).returning();
+  assert.ok(row);
+  const visible = await getSessionTurnById(session.id, row.id);
+  assert.deepEqual(visible?.meta?.metrics, { version: 1, requests: { call } });
 });

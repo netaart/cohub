@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ContentBlock } from "./src/core/content.js";
 import {
   collectImageToTextTiming, collectToolMetrics, emptyExecutionStats, mergeExecutionStats, readSessionStats,
-  readStatsUsage, readTurnMetrics, readTurnStats, sumStatsUsage,
+  readStatsUsage, readTurnMetrics, readTurnStats, sanitizeTurnRequestMetricsMeta, sumStatsUsage, turnRequestsSchema,
   type RequestMetric, type SessionStats, type StatsTurn,
 } from "./src/model/metrics.js";
 
@@ -169,4 +169,16 @@ test("tools started while the model still streams count only their time outside 
   assert.deepEqual([overlapping.modelMs, overlapping.toolMs], [4000, 2000]);
   const untimedTools = readTurnStats(turn({ meta: { metrics: { version: 1, tools: { ...tools, intervals: undefined }, requests: { r1: request({ startedAt: 0, completedAt: 4000 }) } } } }));
   assert.equal(untimedTools.toolMs, 3000, "without intervals nothing says where tools ran");
+});
+
+test("gateway IDs are retained by stored metrics but not accepted from native clients or projected to clients", () => {
+  const legacy = request();
+  const gateway = request({ id: "r2", provider: "cohub" });
+  const receipt = { ...gateway, gatewayRequestId: "gateway-123" };
+  const stored = { mode: "chat", metrics: { version: 1, retryCount: 1, requests: { r1: legacy, r2: receipt } } };
+  assert.deepEqual(turnRequestsSchema.parse([receipt, legacy]), [gateway, legacy]);
+  const projected = sanitizeTurnRequestMetricsMeta(stored);
+  assert.deepEqual(projected, { ...stored, metrics: { ...stored.metrics, requests: { r1: legacy, r2: gateway } } });
+  assert.equal(sanitizeTurnRequestMetricsMeta(projected), projected);
+  assert.equal(readTurnMetrics(stored)?.requests?.r2?.gatewayRequestId, "gateway-123");
 });

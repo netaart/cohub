@@ -261,7 +261,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
         const gemini = !chatTurn && (model.api === "google-generative-ai" || model.api === "google-vertex")
           ? createGeminiParts(requestContext.messages, options) : undefined;
-        const requestOptions = {
+        const requestOptions: NonNullable<Parameters<typeof streamSimpleWithModels>[3]> = {
           ...options,
           ...gemini?.hooks,
           ...runtime.sampling,
@@ -286,6 +286,27 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
               })
             : streamHeaders,
         };
+        let gatewayRequestId: string | undefined;
+        if (model.provider === "cohub") {
+          // A receipt represents the last observed HTTP response, even if it has no ID.
+          const headerName = "x-oneapi-request-id";
+          if (model.api === "google-generative-ai" || model.api === "google-vertex") {
+            // Pi's Google adapters do not report successful headers via onResponse.
+            const fetchUpstream = requestOptions.fetch ?? globalThis.fetch;
+            requestOptions.fetch = async (...args) => {
+              const response = await fetchUpstream(...args);
+              gatewayRequestId = response.headers.get(headerName)?.trim() || undefined;
+              return response;
+            };
+          } else {
+            const onResponse = requestOptions.onResponse;
+            requestOptions.onResponse = (response, target) => {
+              const header = Object.entries(response.headers).find(([name]) => name.toLowerCase() === headerName);
+              gatewayRequestId = header?.[1].trim() || undefined;
+              return onResponse?.(response, target);
+            };
+          }
+        }
         const receipt = createRequestMetric(model.provider, model.id);
         if (prepared.calls.length) receipt.imageToText = {
           calls: prepared.calls.length,
@@ -294,6 +315,11 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           unknownUsageCalls: prepared.calls.filter((call) => call.usage == null).length,
         };
         await persistRequestMetric(toolCtx?.turnId, receipt);
+        // Store the gateway ID only in turn receipts, never in assistant message metadata.
+        const persistFinalReceipt = () => persistRequestMetric(
+          toolCtx?.turnId,
+          gatewayRequestId ? { ...receipt, gatewayRequestId } : receipt,
+        );
         receipt.startedAt = Date.now();
         const requestStarted = performance.now();
         let ended = false;
@@ -310,7 +336,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           const record = message as unknown as Record<string, unknown>;
           record.meta = { ...((record.meta as Record<string, unknown>) ?? {}), llmTiming: receipt,
             ...(gemini && status === "completed" ? { credential: model.credential } : {}) };
-          await persistRequestMetric(toolCtx?.turnId, receipt);
+          await persistFinalReceipt();
         };
         let stream: ReturnType<typeof streamSimpleWithModels>;
         try {
@@ -319,7 +345,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           receipt.completedAt = Date.now();
           receipt.durationMs = Math.max(0, performance.now() - requestStarted);
           receipt.status = options?.signal?.aborted ? "interrupted" : "failed";
-          await persistRequestMetric(toolCtx?.turnId, receipt);
+          await persistFinalReceipt();
           throw error;
         }
 

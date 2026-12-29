@@ -3,7 +3,7 @@ import { accessPolicies, type sessionMessages } from "@cohub/db";
 import { and, eq } from "drizzle-orm";
 import type { RealtimeMessageRecord, RealtimeSessionFork, RealtimeTaskRecord, RealtimeTurnRecord, SpacePresenceSnapshot } from "@cohub/protocol/realtime";
 import { getRealtimeSpaceRoom } from "@cohub/protocol/realtime";
-import type { MessageRecord, SessionTurnRecord } from "@cohub/protocol/model";
+import { sanitizeTurnRequestMetricsMeta, type MessageRecord, type SessionTurnRecord } from "@cohub/protocol/model";
 import type { TaskRunStatus } from "@cohub/protocol/task";
 import { syncSessionBoardsLater } from "./board-session-sync.js";
 import { dispatchRealtimeEvent } from "./channels.js";
@@ -100,7 +100,7 @@ export const toRealtimeTurnRecord = (turn: SessionTurnRecord): RealtimeTurnRecor
   intermediateIndex: turn.intermediateIndex,
   intermediateSummary: turn.intermediateSummary,
   harnessIndex: turn.harnessIndex ?? null,
-  meta: turn.meta,
+  meta: sanitizeTurnRequestMetricsMeta(turn.meta),
   thinkingLevel: turn.thinkingLevel ?? null,
   startedAt: turn.startedAt,
   completedAt: turn.completedAt,

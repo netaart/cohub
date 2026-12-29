@@ -14,6 +14,8 @@ const usageSchema = z.object({
 /** One provider attempt, independent of whether its response becomes a chat message. */
 export const requestMetricSchema = z.object({
   id: z.string(), provider: z.string(), model: z.string(),
+  /** Internal: new-api logs.request_id from X-Oneapi-Request-Id on the Cohub gateway path. */
+  gatewayRequestId: z.string().optional(),
   startedAt: count, completedAt: count.optional(), durationMs: count.optional(),
   firstTokenMs: count.optional(), outputDurationMs: count.optional(),
   status: z.enum(["running", "completed", "failed", "interrupted"]),
@@ -23,7 +25,8 @@ export const requestMetricSchema = z.object({
 });
 export type RequestMetric = z.infer<typeof requestMetricSchema>;
 export const TURN_MAX_REQUESTS = 2_000;
-export const turnRequestsSchema = z.array(requestMetricSchema).max(TURN_MAX_REQUESTS).optional().catch(undefined);
+// Native Runtime receipts cannot assert a gateway ID.
+export const turnRequestsSchema = z.array(requestMetricSchema.omit({ gatewayRequestId: true })).max(TURN_MAX_REQUESTS).optional().catch(undefined);
 
 /** Merged wall-clock tool intervals kept for timelines; the closest are coalesced beyond this many on write. */
 const TOOL_TIMELINE_INTERVALS = 64;
@@ -54,6 +57,21 @@ export type TurnMetrics = z.infer<typeof turnMetricsSchema>;
 export function metricsRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
+/** Keep gateway log identifiers server-side while preserving client-visible timing and usage. */
+export function sanitizeTurnRequestMetricsMeta(meta: Record<string, unknown> | null): Record<string, unknown> | null {
+  const metrics = metricsRecord(meta?.metrics);
+  const source = metricsRecord(metrics.requests);
+  let requests: Record<string, unknown> | undefined;
+  for (const [key, raw] of Object.entries(source)) {
+    const receipt = metricsRecord(raw);
+    if (!Object.hasOwn(receipt, "gatewayRequestId")) continue;
+    const { gatewayRequestId: _gatewayRequestId, ...publicReceipt } = receipt;
+    requests ??= { ...source };
+    requests[key] = publicReceipt;
+  }
+  return requests ? { ...meta, metrics: { ...metrics, requests } } : meta;
+}
+
 export function readTurnMetrics(meta: unknown): TurnMetrics | null {
   const result = turnMetricsSchema.safeParse(metricsRecord(meta).metrics);
   return result.success ? result.data : null;
