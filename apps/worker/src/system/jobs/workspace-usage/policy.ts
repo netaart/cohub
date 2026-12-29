@@ -39,13 +39,16 @@ export async function findDueWorkspaces(database: Database, limit: number, space
   const usage = spaceWorkspaceUsage;
   const sandbox = spaceSandboxes;
   const idleSince = sql`coalesce(${sandbox.stoppedAt}, ${sandbox.updatedAt})`;
+  const transientSince = sql`coalesce(${sandbox.lastActivityAt}, ${sandbox.updatedAt})`;
   const backoff = sql`least(${ms(MIN_INTERVAL_MS)} * power(2, greatest(${usage.failures} - 1, 0)), ${ms(MAX_BACKOFF_MS)})`;
   const stopped = sql`(${sandbox.id} is null or ${sandbox.status} in ('stopped', 'terminated'))`;
   const live = sql`${sandbox.status} in ('ready', 'running')`;
+  const transient = sql`(${sandbox.id} is not null and not ${stopped} and not ${live})`;
+  const retryDue = sql`(${usage.measuredAt} is null or ${usage.error} is not null or ${inFlight})`;
   const active = sql`(${usage.measuredAt} is null or ${sandbox.lastActivityAt} > ${usage.measuredAt})`;
   const int = (value: number) => sql.raw(String(Math.trunc(value)));
   const priority = sql<number>`case when ${stopped} then ${int(SCAN_PRIORITY.stopped)}
-    when ${active} then ${int(SCAN_PRIORITY.active)} else ${int(SCAN_PRIORITY.idle)} end`.mapWith(Number);
+    when ${live} and ${active} then ${int(SCAN_PRIORITY.active)} else ${int(SCAN_PRIORITY.idle)} end`.mapWith(Number);
   const rows = await database.select({
     spaceId: spaces.id, priority, attemptedAt: usage.attemptedAt, due: sql<number>`count(*) over ()`.mapWith(Number),
   }).from(spaces)
@@ -59,12 +62,18 @@ export async function findDueWorkspaces(database: Database, limit: number, space
       and ((${stopped}
           and (${sandbox.id} is null or ${idleSince} < now() - ${ms(QUIET_MS)})
           and (${usage.changedAt} is null or ${usage.changedAt} < now() - ${ms(QUIET_MS)})
-          and (${usage.measuredAt} is null
+          and (${retryDue}
             or ${sandbox.stoppedAt} > ${usage.measuredAt}
             or ${usage.changedAt} > ${usage.measuredAt}))
-        or (${live} and (${usage.measuredAt} is null
+        or (${live} and (${retryDue}
           or (${sandbox.lastActivityAt} > ${usage.measuredAt} and ${usage.attemptedAt} < now() - ${ms(MIN_INTERVAL_MS)})
-          or ${usage.measuredAt} < now() - ${ms(IDLE_INTERVAL_MS)})))`)
+          or ${usage.measuredAt} < now() - ${ms(IDLE_INTERVAL_MS)}))
+        or (${transient}
+          and ${transientSince} < now() - ${ms(MIN_INTERVAL_MS)}
+          and (${usage.changedAt} is null or ${usage.changedAt} < now() - ${ms(QUIET_MS)})
+          and (${retryDue}
+            or ${transientSince} > ${usage.measuredAt}
+            or ${usage.changedAt} > ${usage.measuredAt})))`)
     .orderBy(priority, sql`${usage.attemptedAt} asc nulls first`)
     .limit(limit);
   return { candidates: rows.map(({ spaceId, priority, attemptedAt }) => ({ spaceId, priority, attemptedAt })), due: rows[0]?.due ?? 0 };
@@ -93,12 +102,18 @@ export async function claimScan(database: Database, spaceId: string, observedAt:
   return row?.attemptedAt ?? null;
 }
 
+export type ScanOutcome = { bytes: number; error?: string | null } | { error: string };
+
 /** Records the outcome only if this attempt still owns the row; returns whether it did. */
-export async function finishScan(database: Database, spaceId: string, attemptedAt: Date, outcome: { bytes: number } | { error: string }) {
+export async function finishScan(database: Database, spaceId: string, attemptedAt: Date, outcome: ScanOutcome) {
+  const error = outcome.error ?? null;
+  const set = "bytes" in outcome
+    ? error
+      ? { bytes: outcome.bytes, measuredAt: attemptedAt, failures: sql`${spaceWorkspaceUsage.failures} + 1`, error, updatedAt: dbNowMs }
+      : { bytes: outcome.bytes, measuredAt: attemptedAt, failures: 0, error: null, updatedAt: dbNowMs }
+    : { failures: sql`${spaceWorkspaceUsage.failures} + 1`, error: outcome.error, updatedAt: dbNowMs };
   const rows = await database.update(spaceWorkspaceUsage)
-    .set("bytes" in outcome
-      ? { bytes: outcome.bytes, measuredAt: attemptedAt, failures: 0, error: null, updatedAt: dbNowMs }
-      : { failures: sql`${spaceWorkspaceUsage.failures} + 1`, error: outcome.error, updatedAt: dbNowMs })
+    .set(set)
     .where(and(eq(spaceWorkspaceUsage.spaceId, spaceId), eq(spaceWorkspaceUsage.attemptedAt, attemptedAt)))
     .returning({ spaceId: spaceWorkspaceUsage.spaceId });
   return rows.length > 0;
