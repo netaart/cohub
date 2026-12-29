@@ -19,7 +19,7 @@ import { isLocalSpace } from "../../space-fs-backend.js";
 import type { SpaceFsVisibility } from "@cohub/core/space-fs";
 import type { AuthUser } from "../../lib/middleware.js";
 import { redisCommandClient } from "../../redis.js";
-import { getRequestSource } from "../../lib/request-source.js";
+import { getRequestOAuthClientId, getRequestSource } from "../../lib/request-source.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -55,6 +55,7 @@ router.post("/:id/checkpoints", async (c) => {
     return c.json({ message: "Checkpoint save in progress.", reason: "save_checkpoint_lock_busy" }, 409);
   }
 
+  const oauthClientId = getRequestOAuthClientId(c);
   const { taskRunId } = await enqueueTask({
     type: "save_checkpoint",
     spaceId,
@@ -63,6 +64,7 @@ router.post("/:id/checkpoints", async (c) => {
       spaceId,
       description,
       requestSource: getRequestSource(c),
+      ...(oauthClientId ? { oauthClientId } : {}),
     },
   });
 

@@ -146,7 +146,7 @@ test("PUT /me/locale initializes unset accounts with ifUnset, preserves explicit
     },
   });
   const { default: me } = await import("../src/routes/me-notifications.route.js");
-  const { getRequestOAuthClientId } = await import("../src/lib/request-source.js");
+  const { applyRequestSourceToMeta, getRequestOAuthClientId } = await import("../src/lib/request-source.js");
   const app = new Hono();
   app.use(async (c, next) => {
     const kind = c.req.header("x-principal") ?? "user";
@@ -157,15 +157,24 @@ test("PUT /me/locale initializes unset accounts with ifUnset, preserves explicit
     else if (kind === "execution") c.set("principal" as never, { type: "execution", execution: { actorUserId: uuid, spaceId: "s" } } as never);
     await next();
   });
-  app.get("/oauth-client", (c) => c.json({ oauthClientId: getRequestOAuthClientId(c) }));
+  app.get("/oauth-client", (c) => c.json({
+    oauthClientId: getRequestOAuthClientId(c),
+    meta: applyRequestSourceToMeta(c, { oauthClientId: "forged", custom: 1 }),
+  }));
   app.route("/me", me);
 
   const putLocale = (body: unknown, headers: Record<string, string> = {}) =>
     app.request("/me/locale", { method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
   const storedLocale = async (uuid: string) => (await query<{ locale: string | null }>(`SELECT locale FROM v2.user_profiles WHERE user_uuid = $1`, [uuid]))[0]?.locale ?? null;
 
-  assert.equal((await (await app.request("/oauth-client", { headers: { "x-client": "studio-oauth-id" } })).json()).oauthClientId, "studio-oauth-id");
-  assert.equal((await (await app.request("/oauth-client", { headers: { "x-principal": "execution", "x-client": "forged" } })).json()).oauthClientId, null);
+  assert.deepEqual(await (await app.request("/oauth-client", { headers: { "x-client": "studio-oauth-id" } })).json(), {
+    oauthClientId: "studio-oauth-id",
+    meta: { custom: 1, oauthClientId: "studio-oauth-id" },
+  });
+  assert.deepEqual(await (await app.request("/oauth-client", { headers: { "x-principal": "execution", "x-client": "forged" } })).json(), {
+    oauthClientId: null,
+    meta: { custom: 1 },
+  });
 
   assert.equal(await storedLocale("alice"), null);
   assert.equal((await putLocale({ locale: "zh-CN", ifUnset: true })).status, 200);

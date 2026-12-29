@@ -57,7 +57,7 @@ type EnqueueGenerationInput = GenerationRequestInput & {
   sessionId?: string | null;
   turnId?: string | null;
   gate?: { caller: GenerationGateInput["caller"] };
-} & Pick<GenerationTaskData, "requestSource" | "speech" | "appId" | "attribution">;
+} & Pick<GenerationTaskData, "requestSource" | "oauthClientId" | "speech" | "appId" | "attribution">;
 
 export async function enqueueGeneration(input: EnqueueGenerationInput & { taskRunId?: string }): Promise<{
   taskRunId: string;
@@ -124,6 +124,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
       parameters,
       meta: input.meta,
       requestSource: input.requestSource ?? null,
+      ...(input.oauthClientId ? { oauthClientId: input.oauthClientId } : {}),
       ...(input.attribution ? { attribution: input.attribution } : {}),
       pricing,
       ...(hold ? { reserveHold: hold } : {}),

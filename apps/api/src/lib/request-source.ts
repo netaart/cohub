@@ -52,9 +52,17 @@ export const resolveSessionSourceFromRequest = (
   return resolveRequestSourceChannel(getRequestSource(c), fallback);
 };
 
-/** Stamp header identity onto meta.source; drop body source. */
+/** Stamp header identity and verified user OAuth client_id onto meta; drop unverified body provenance. */
 export const applyRequestSourceToMeta = (
   c: Context,
   meta: Record<string, unknown> | null | undefined,
-): Record<string, unknown> | null =>
-  mergeRequestSourceIntoMeta(meta, getRequestSource(c));
+): Record<string, unknown> | null => {
+  const merged = mergeRequestSourceIntoMeta(meta, getRequestSource(c));
+  const oauthClientId = getRequestOAuthClientId(c);
+  if (!oauthClientId) {
+    if (!merged || !("oauthClientId" in merged)) return merged;
+    const { oauthClientId: _drop, ...rest } = merged;
+    return Object.keys(rest).length > 0 ? rest : null;
+  }
+  return { ...(merged ?? {}), oauthClientId };
+};

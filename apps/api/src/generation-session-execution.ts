@@ -208,7 +208,7 @@ export async function createGenerationSessionExecution(input: {
     const enqueuedTurnId = turnId;
     const results = await Promise.allSettled(taskRunIds.map(async (taskRunId, index) => {
       const { hold, pricing } = admissions[index] as GenerationAdmission;
-      await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId: enqueuedSessionId, turnId: enqueuedTurnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention });
+      await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId: enqueuedSessionId, turnId: enqueuedTurnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, ...(oauthClientId ? { oauthClientId } : {}), attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention });
       unqueued.delete(index);
     }));
     if (unqueued.size === taskRunIds.length) {
