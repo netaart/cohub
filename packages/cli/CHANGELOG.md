@@ -1,5 +1,11 @@
 # @neta-art/cohub-cli
 
+## 10.62.1
+
+### Patch Changes
+
+- bc13c92: Download sandboxd v2.145.0.
+
 ## 10.62.0
 
 ### Minor Changes
