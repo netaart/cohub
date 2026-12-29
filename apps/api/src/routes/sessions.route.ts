@@ -145,6 +145,7 @@ router.post("/:id/turns/:turnId/speech", async (c) => {
       sessionId: session.id,
       turn,
       requestSource: getRequestSource(c),
+      oauthClientId: getRequestOAuthClientId(c),
       appId: getAppSessionAppId(c, session.spaceId),
       attribution: getRequestAttribution(c),
     });

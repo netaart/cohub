@@ -57,7 +57,8 @@ export const applyRequestSourceToMeta = (
   c: Context,
   meta: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | null => {
-  const merged = mergeRequestSourceIntoMeta(meta, getRequestSource(c));
+  const base = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : null;
+  const merged = mergeRequestSourceIntoMeta(base, getRequestSource(c));
   const oauthClientId = getRequestOAuthClientId(c);
   if (!oauthClientId) {
     if (!merged || !("oauthClientId" in merged)) return merged;

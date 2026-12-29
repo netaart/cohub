@@ -43,8 +43,11 @@ const OUTPUT_LINK_TTL_SECONDS = 10 * 60;
 export type RunChat = { spaceId: string; sessionId: string | null; turnId: string | null };
 
 /** Who may run and stop commands on machines: the user, or an agent acting for them alone in a Chat, which the run then belongs to. */
-export function machineCaller(principal: RequestPrincipal | null | undefined): { userId: string; chat: RunChat | null; source: string } | null {
-  if (principal?.type === "user") return { userId: principal.user.uuid, chat: null, source: "cli" };
+export function machineCaller(principal: RequestPrincipal | null | undefined): { userId: string; chat: RunChat | null; source: string; oauthClientId?: string | null } | null {
+  if (principal?.type === "user") {
+    const oauthClientId = principal.user.clientId?.trim() || null;
+    return { userId: principal.user.uuid, chat: null, source: "cli", ...(oauthClientId ? { oauthClientId } : {}) };
+  }
   const execution = principal?.type === "execution" ? principal.execution : null;
   if (!execution?.actorUserId || !mayUseMachines(execution)) return null;
   return {
@@ -58,7 +61,7 @@ export function machineCaller(principal: RequestPrincipal | null | undefined): {
  * Run a command on a machine the user owns or was shared. It runs until it ends, whoever waits for it.
  * From a Chat, it is that Chat's Task Run, and with `wake` the Chat hears when it ends.
  */
-export async function runOnMachine(input: { userId: string; name: string; machineId?: string; command: string; source: string; chat: RunChat | null; wake: boolean }): Promise<MachineRunStarted> {
+export async function runOnMachine(input: { userId: string; name: string; machineId?: string; command: string; source: string; chat: RunChat | null; oauthClientId?: string | null; wake: boolean }): Promise<MachineRunStarted> {
   const { machine, owned } = await findMachine(input.userId, input.name);
   if (input.machineId !== undefined && input.machineId !== machine.id) throw new MachineRequestError(409, "Machine changed; select it again");
   if (!machine.connectionId) throw new MachineRequestError(409, `${input.name} is offline`);
@@ -81,7 +84,14 @@ export async function runOnMachine(input: { userId: string; name: string; machin
         ...(chat?.sessionId ? { sessionId: chat.sessionId } : {}),
         ...(chat?.turnId ? { turnId: chat.turnId } : {}),
         userId: input.userId,
-        data: { command: input.command, cwd: MACHINE_RUN_CWD, source: input.source, machine: { id: machine.id, name: input.name }, ...notify },
+        data: {
+          command: input.command,
+          cwd: MACHINE_RUN_CWD,
+          source: input.source,
+          ...(input.oauthClientId ? { oauthClientId: input.oauthClientId } : {}),
+          machine: { id: machine.id, name: input.name },
+          ...notify,
+        },
       }),
       spaceId: chat?.spaceId ?? null,
       sessionId: chat?.sessionId ?? null,

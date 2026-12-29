@@ -157,6 +157,7 @@ export async function createGenerationSessionExecution(input: {
     oauthClientId: _ignoredOAuthClientId,
     requestSource: _ignoredRequestSource,
     origin: _ignoredOrigin,
+    context: _ignoredContext,
     attribution: _ignoredAttribution,
     ...callerMeta
   } = rawCallerMeta;

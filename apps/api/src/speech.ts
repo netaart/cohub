@@ -140,6 +140,7 @@ export async function speakTurn(input: {
   sessionId: string;
   turn: SessionTurnRecord;
   requestSource: RequestSource | null;
+  oauthClientId?: string | null;
   appId?: string | null;
   attribution: UsageAttribution | null;
 }): Promise<TurnSpeech> {
@@ -187,6 +188,7 @@ export async function speakTurn(input: {
             turnId: (turn.sourceSessionId ?? turn.sessionId) === input.sessionId ? turn.id : null,
             taskRunId: segment.taskId,
             requestSource: input.requestSource,
+            oauthClientId: input.oauthClientId ?? null,
             appId: input.appId ?? null,
             attribution: input.attribution,
             speech: target,

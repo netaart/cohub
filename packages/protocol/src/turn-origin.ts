@@ -54,7 +54,7 @@ export const readSessionTurnOrigin = (meta: unknown, spaceId?: string): SessionT
   const context = record(input?.context);
   if (context?.kind !== "background_bash_task" || !isUuidLike(spaceId)) return null;
   const legacy = record(context.origin);
-  return normalizeSessionTurnOrigin({ ...legacy, spaceId, kind: "background_task" });
+  return normalizeSessionTurnOrigin({ ...legacy, oauthClientId: undefined, spaceId, kind: "background_task" });
 };
 
 /** Direct caller's verified `meta.oauthClientId`, or the `oauthClientId` inherited through `meta.origin`. */
