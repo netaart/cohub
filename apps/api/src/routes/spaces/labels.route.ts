@@ -272,7 +272,7 @@ async function hydrateAssignments(spaceId: string, rows: Array<typeof labelAssig
     return [];
   });
 
-  // Keep session/fork payloads aligned with this assignment page, in its order, so clients can
+  // Keep session/fork payloads aligned with this assignment page so clients can
   // render label rows (avatars + fork tree) without N+1 session detail fetches.
   const sessions = items.flatMap((item) =>
     item.resourceType === "session" ? (sessionsById.get(item.resourceRef) ?? []) : [],
