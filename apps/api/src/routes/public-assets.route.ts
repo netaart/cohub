@@ -12,6 +12,7 @@ import {
   type CreatePublicAssetUploadInput,
 } from "../public-asset-storage.js";
 import { UserUploadConfigError } from "../user-upload-storage.js";
+import { resolveUploadEndpoint } from "../upload-endpoint.js";
 import { redisCommandClient } from "../redis.js";
 import { consumeUploadQuota, UploadRateLimitError, uploadRateLimitedResponse } from "../upload-quota.js";
 
@@ -55,7 +56,7 @@ router.post("/uploads", async (c) => {
         userUuid: user.uuid,
         key: body.key,
         file: body.file,
-        endpoint: execution ? "internal" : "public",
+        endpoint: await resolveUploadEndpoint(execution),
       });
       if (!("stored" in preview)) await consumeUploadQuota(redisCommandClient, user.uuid, { entryCount: 1, totalBytes: body.file.size });
       return c.json(preview);
@@ -67,7 +68,7 @@ router.post("/uploads", async (c) => {
       spaceId: body.spaceId,
       sessionId: body.sessionId,
       file: body.file,
-      endpoint: execution ? "internal" : "public",
+      endpoint: body.purpose === "session_image" ? await resolveUploadEndpoint(execution) : "public",
     });
     if (body.purpose !== "session_image") {
       await consumeUploadQuota(redisCommandClient, user.uuid, { entryCount: 1, totalBytes: body.file.size });
