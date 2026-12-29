@@ -170,6 +170,7 @@ function toolCallStatus(
 	fullTool: MessageToolCallsFile["toolCalls"][number] | null,
 ): ToolCallStatus {
 	if (fullTool?.result) return fullTool.result.isError ? "failed" : "done";
+	if (result?._meta?.partial === true) return "running";
 	if (result) return result.is_error ? "failed" : "done";
 	const metaStatus = block._meta?.toolStatus;
 	return metaStatus === "done" ||
@@ -213,7 +214,7 @@ export function buildToolCallViewModels(input: {
 		const status = toolCallStatus(block, result, fullTool);
 		const phase =
 			status === "running"
-				? block._meta?.toolStatus === "running"
+				? result || block._meta?.toolStatus === "running"
 					? "executing"
 					: "drafting"
 				: undefined;
@@ -225,7 +226,10 @@ export function buildToolCallViewModels(input: {
 		const resultImages = toolResultImages(
 			fullTool?.result ? fullTool.result.content : (result?.content ?? null),
 		);
-		const partialResult = stringifyToolValue(block._meta?.partialResult);
+		const partialResult =
+			status === "running"
+				? resultContent || stringifyToolValue(block._meta?.partialResult)
+				: "";
 		const resultPartial = Boolean(partialResult);
 		const durationMs =
 			timingDurationMs(fullTool?.meta?.timing) ??
