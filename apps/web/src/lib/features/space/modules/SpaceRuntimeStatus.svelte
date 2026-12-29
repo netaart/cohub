@@ -60,6 +60,7 @@ import {
 	runtimeTone,
 } from "../runtime-status-view.ts";
 import DisplayViewers from "./DisplayViewers.svelte";
+import MachineChatSync from "./MachineChatSync.svelte";
 
 const RUNTIME_CLIENT_NAMES: Record<string, string> = {
 	cli: "cohub",
@@ -552,6 +553,11 @@ $effect(() => {
 					{#if !machine || status.client}<div class="runtime-row"><dt>{m.runtime_connection({}, { locale })}</dt><dd>{tone === "unknown" ? m.runtime_watcher_unknown({}, { locale }) : status.online ? m.runtime_online({}, { locale }) : m.runtime_offline({}, { locale })}{#if status.online && status.kind === "local"}<span class="runtime-meta block">{clientLabel}</span>{/if}</dd></div>{/if}
 					<div class="runtime-row"><dt>{m.runtime_workspace_bridge({}, { locale })}</dt><dd>{bridgeLabel}{#if served && tone === "offline" && machinePresence(served.machine, locale)}<span class="runtime-meta block">{machinePresence(served.machine, locale)}</span>{/if}</dd></div>
 					{#if served}<div class="runtime-row"><dt>{m.runtime_machine_folder({}, { locale })}</dt><dd>{served.space.root}</dd></div>{/if}
+					{#if machine?.chatSync && tone !== "offline" && tone !== "unknown"}
+						<div class="runtime-row"><dt>{m.runtime_chats_sync({}, { locale })}</dt><dd>
+							{#key spaceId}<MachineChatSync sync={machine.chatSync} canImport={canManage && !!ownMachine} request={() => sdk.space(spaceId).importMachineChats()} />{/key}
+						</dd></div>
+					{/if}
 					{#if !machine}<div class="runtime-row"><dt>{m.runtime_file_watcher({}, { locale })}</dt><dd>{watcherLabel}{#if watcher}<span class="runtime-meta block">{watcher.backend} · {ageLabel(Date.parse(watcher.observedAt))}</span>{/if}</dd></div>{/if}
 					{#if deviceInstances && !machine}<div class="runtime-row"><dt>{m.runtime_this_device({}, { locale })}</dt><dd class:is-failed={device?.state === "error"}>{deviceLabel}{#if device}<span class="runtime-meta block">{device.label}</span>{/if}</dd></div>{/if}
 					{#if phoneControl}<div class="runtime-row"><dt>{m.runtime_phone_control({}, { locale })}</dt><dd>{phoneControlLabel}</dd></div>{/if}

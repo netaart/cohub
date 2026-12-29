@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { WebSocket } from "ws";
 import { createLogger } from "@cohub/infra/logging";
-import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeAskSettled, type RuntimeTurnSettled, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
+import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeChatImport, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeAskSettled, type RuntimeTurnSettled, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
@@ -98,7 +98,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     let queuedBytes = 0;
     let chain = Promise.resolve();
     let updating: Promise<boolean> | null = null;
-    let pendingUpdate: Partial<Pick<RuntimeRegistration, "capabilities" | "limits">> | null = null;
+    let pendingUpdate: Partial<Pick<RuntimeRegistration, "capabilities" | "limits" | "chatSync">> | null = null;
     let draining = false;
     let handingOff = false;
     const release = (spaceId: string, record: RuntimeRegistration) => {
@@ -267,10 +267,11 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
             logger.info("runtime.control.handoff", { spaceId: current.spaceId, runtimeId: current.record.runtimeId, connectionId: current.record.connectionId });
             send(socket, { type: "runtime.handoff" });
           }
-          else if (frame.type === "runtime.capabilities" || frame.type === "runtime.limits") {
+          else if (frame.type === "runtime.capabilities" || frame.type === "runtime.limits" || frame.type === "runtime.chat.sync") {
             const update = deps.update;
             if (!update) throw new RuntimeProtocolError("Runtime registration updates are unavailable");
-            pendingUpdate = { ...pendingUpdate, ...(frame.type === "runtime.capabilities" ? { capabilities: frame.capabilities } : { limits: frame.limits }) };
+            const { type: _, ...fields } = frame;
+            pendingUpdate = { ...pendingUpdate, ...fields };
             if (!draining) {
               draining = true;
               const run = drainUpdates(update);
@@ -490,5 +491,9 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     const registration = registrations.get(frame.spaceId);
     if (registration?.record.connectionId === frame.connectionId && registration.record.client?.catalogRefresh) send(registration.socket, frame);
   }
-  return { control, peer, stop, stopTask, decide, settle, refreshCatalog, closeAll };
+  function importChats(frame: RuntimeChatImport) {
+    const registration = registrations.get(frame.spaceId);
+    if (registration?.record.connectionId === frame.connectionId && registration.record.chatSync) send(registration.socket, frame);
+  }
+  return { control, peer, stop, stopTask, decide, settle, refreshCatalog, importChats, closeAll };
 }

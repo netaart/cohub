@@ -225,11 +225,15 @@ foreground startup prints these automatically. Runtime commands never fall back 
 
 Pair a computer once, then serve its folders as local Spaces: Cohub and the Harnesses installed there
 (Claude Code, Codex, Pi…) work in them, and the web opens their files. The computer accepts no inbound
-connection. Spaces of people you share it with use Cohub only.
+connection. Your Spaces automatically import earlier chats and follow new ones from local Harnesses
+in the folder, excluding subfolders served as separate Spaces. These chats may contain sensitive data
+and are visible to members with chat access. Spaces of people you share the machine with use Cohub only.
 
 ```bash
 cohub machine up                 # pair this computer (signed in); serves in the background, also after a restart
 cohub machine serve ./project    # serve a folder as a new local Space; -s <space> for an existing one
+cohub machine import -s <space>  # retry missing chats; optionally --harness codex --session <native-id>
+cohub runtime status -s <space>  # live chat sync and import status
 cohub machine                    # machines, their Spaces, and machines shared with you
 cohub machine ls                # names and availability, including for authorized Chat agents
 cohub machine logs --follow     # on the computer: what Cohub logged while serving; --level warn, --json

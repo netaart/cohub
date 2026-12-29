@@ -75,8 +75,8 @@ async function workspace() {
   const codexPath = (id: string) => join(root, "codex-home", "sessions", "2026", "01", "01", `rollout-2026-01-01T00-00-00-${id}.jsonl`);
   const claudePath = (cwd: string, id: string) => join(root, "claude", "projects", claudeProjectName(cwd), `${id}.jsonl`);
   const workbuddyPath = (cwd: string, id: string) => join(root, "codebuddy", "projects", workbuddyProjectName(cwd), `${id}.jsonl`);
-  const ingest = (options: { cwd?: string; enabledAt?: string; harnesses?: Synced[]; hooks?: IngestHooks } = {}) => new NativeIngest({
-    spaceId: SPACE, cwd: options.cwd ?? project, harnesses: options.harnesses ?? ["pi", "codex"], enabledAt: options.enabledAt ?? new Date(0).toISOString(),
+  const ingest = (options: { cwd?: string; autoImport?: boolean; enabledAt?: string; harnesses?: Synced[]; hooks?: IngestHooks } = {}) => new NativeIngest({
+    spaceId: SPACE, cwd: options.cwd ?? project, autoImport: options.autoImport, harnesses: options.harnesses ?? ["pi", "codex"], enabledAt: options.enabledAt ?? new Date(0).toISOString(),
     root: join(root, "state"), archives: new RuntimeArchiveStore(join(root, "state", "archives"), null), hooks: options.hooks,
   });
   const write = async (path: string, content: string, mtime?: Date) => {
@@ -105,6 +105,24 @@ test("discovery covers the project and its subdirectories, skips Codex's own thr
     assert(found.some((item) => item.nativeSessionId === user));
     assert.deepEqual(found.filter((item) => item.harness === "pi").map((item) => item.path.endsWith("b.jsonl")), [true, false], "newest first");
   } finally { await w.cleanup(); }
+});
+
+test("machine startup backfills VS Code Codex chats but not a nested Space's history", async () => {
+  const w = await workspace();
+  const ingest = w.ingest({ autoImport: true, enabledAt: new Date().toISOString(), harnesses: ["codex"] });
+  try {
+    const server = fakeServer();
+    const nested = join(w.project, "nested");
+    ingest.exclude([nested]);
+    const chat = randomUUID(), other = randomUUID();
+    await w.write(w.codexPath(chat), codexRollout(chat, w.project, ["video"], { source: "vscode" }), new Date(at));
+    await w.write(w.codexPath(other), codexRollout(other, nested, ["other"]), new Date(at));
+    ingest.connect(server.transport);
+    await until(() => ingest.status().import.state === "done");
+    assert.deepEqual([...server.turns.keys()], [turnIdOf("codex", chat, "video")]);
+    await ingest.importChats({});
+    assert.equal(ingest.chatSync().files, 0);
+  } finally { await ingest.close(AbortSignal.timeout(2_000)); await w.cleanup(); }
 });
 
 test("native scan and import sync root and child sessions while excluding nested bindings", async () => {

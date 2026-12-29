@@ -94,7 +94,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
   }));
   const native = new NativeRuntime({
     spaceId: config.spaceId, root: config.root, stateRoot, harnesses: config.harnesses, executables: config.executables,
-    identity: config.identity, config: await readNativeConfig(stateRoot, config.identity).catch(() => null),
+    machine: config.machine, identity: config.identity, config: await readNativeConfig(stateRoot, config.identity).catch(() => null),
     archives, projectionSource: space, diagnostics,
   });
   let status: RuntimeSummary = {
@@ -434,7 +434,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
     await serveRuntime({
       spaceId: config.spaceId, cwd: config.root, url: url.toString(), capabilities,
       refreshCapabilities: (current, target) => refreshHarnesses(current, config.executables, config.root, (harness, error) => diagnostics.log("warn", "runtime.harness_catalog_failed", { harness, error: serializeDiagnosticError(error) }), { target, cache }),
-      runtimeId: status.runtimeId, diagnostics, token, signal, executor: native.executor, executions, handoff,
+      machine: config.machine, runtimeId: status.runtimeId, diagnostics, token, signal, executor: native.executor, executions, handoff,
       onReady: () => { update({ harnessConnected: true }); retryDisconnectedBridge?.(); },
       onDisconnected: () => { native.connect(null); update({ harnessConnected: false }); retryDisconnectedBridge?.(); },
       onNativeStop: (stop) => { native.stop(stop.sessionId, stop.turnId); },

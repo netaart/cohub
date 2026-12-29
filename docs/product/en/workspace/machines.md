@@ -63,7 +63,8 @@ cohub machine disallow ~/projects              # on the computer: Spaces served 
 A Space on your machine works like any local Space: the Harnesses installed on the computer, such as Claude Code, Codex or Pi, appear in the composer's model picker beside Cohub, with their own login and models. Click the computer icon in the Space to see which ones are connected.
 
 - After you install or sign in to a Harness, run `cohub machine down && cohub machine up` on the computer.
-- To also see the chats you start in the computer's own terminal, run `cohub machine serve <folder>` there and agree to sync them.
+- Your Spaces automatically import earlier local chats and sync new ones in the folder, including chats from VS Code. Subfolders served as separate Spaces are excluded. Members with chat access can see the history, which may contain sensitive information.
+- Click the computer icon in an open Space to see sync status or select **Import history** to retry missing chats. From the CLI, use `cohub machine import -s <space>` (optionally `--harness codex --session <native-id>`) and `cohub runtime status -s <space>`.
 - Spaces of people you share the computer with use Cohub only, so nobody else spends your Claude or Codex quota from the picker. Commands they run on the computer still run as your user.
 - If none appear, update Cohub on the computer: `npm install -g @neta-art/cohub-cli@latest && cohub machine down && cohub machine up`.
 

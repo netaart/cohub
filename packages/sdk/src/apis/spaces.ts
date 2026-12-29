@@ -2337,6 +2337,12 @@ export class SpaceClient {
     );
   }
 
+  importMachineChats(filter: import("@cohub/protocol").ChatImportFilter = {}) {
+    return this.transport.request<{ accepted: boolean }>(`/api/spaces/${this.id}/runtime/chats/import`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(filter),
+    });
+  }
+
   requestRuntimeCatalogRefresh(harness: import("@cohub/protocol").LocalHarness) {
     return this.transport.request<{ accepted: boolean }>(`/api/spaces/${this.id}/runtime/models/${harness}/refresh`, { method: "POST" });
   }

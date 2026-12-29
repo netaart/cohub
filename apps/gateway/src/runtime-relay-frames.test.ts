@@ -87,6 +87,22 @@ test("a bad native request is answered on its channel; the connection stays", as
   assert.equal(unsupported.closeCode, null);
 });
 
+test("chat imports target the connection that reported sync status", async () => {
+  let status: unknown;
+  const relay = relayFixture({ update: async (_, _previous, next) => { status = next.chatSync; return true; } });
+  const socket = await connect(relay);
+  const connectionId = socket.sent[0]?.connectionId;
+  assert.ok(connectionId);
+  const frame = { type: "runtime.chat.import" as const, spaceId, connectionId, filter: {} };
+  relay.importChats(frame);
+  const chatSync = { state: "watching", harnesses: ["pi"], files: 2, done: 2, failed: 0 };
+  await socket.receive({ type: "runtime.chat.sync", chatSync });
+  assert.deepEqual(status, chatSync);
+  relay.importChats({ ...frame, connectionId: requestId });
+  relay.importChats(frame);
+  assert.deepEqual(socket.sent.filter((item) => item.type === frame.type), [frame]);
+});
+
 test("registration keeps the client a Runtime reports; older Runtimes omit it", async () => {
   const records: unknown[] = [];
   const claim = async (_spaceId: string, record: { client?: unknown }) => { records.push(record.client); return true; };

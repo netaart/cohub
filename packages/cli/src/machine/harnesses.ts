@@ -1,5 +1,6 @@
 import { type ChildProcess, fork, spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, watch } from "node:fs";
+import { basename, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Command } from "commander";
 import { AuthRequiredError } from "../auth.js";
@@ -23,17 +24,38 @@ type Worker = Served & { child: ChildProcess | null; startingUntil: number; star
 const log = (level: "INFO" | "WARN" | "ERROR", msg: string, data: Record<string, unknown> = {}) =>
   process.stdout.write(`${JSON.stringify({ time: new Date().toISOString(), level, msg, ...data })}\n`);
 
+const servedSpacesPath = () => machineConfigPath().replace(/\.json$/, "-spaces.json");
+
 /** The folders sandboxd serves, as it records them, that this computer's user still allows. */
 export function servedSpaces(): Served[] {
   const config = readMachineConfig();
   if (!config) return [];
   let served: Served[];
   try {
-    served = JSON.parse(readFileSync(machineConfigPath().replace(/\.json$/, "-spaces.json"), "utf8")) as Served[];
+    served = JSON.parse(readFileSync(servedSpacesPath(), "utf8")) as Served[];
   } catch {
     return [];
   }
   return Array.isArray(served) ? served.filter((item) => machineRootAllowed(config, item.root)) : [];
+}
+
+/** The machine, not runtime-spaces.json, determines which subfolders have their own Space. */
+export function watchMachineScope(current: Served, signal: AbortSignal, exclude: (roots: string[]) => void) {
+  const refresh = () => {
+    const spaces = servedSpaces();
+    if (!spaces.some(({ spaceId, root }) => current.spaceId === spaceId && current.root === root)) return false;
+    exclude(spaces.filter(({ spaceId }) => spaceId !== current.spaceId).map(({ root }) => root));
+    return true;
+  };
+  const path = servedSpacesPath();
+  const watcher = watch(dirname(path), { signal }, (_, name) => {
+    if (!name || name === basename(path)) refresh();
+  });
+  if (!refresh()) {
+    watcher.close();
+    throw new Error("Machine folder no longer served");
+  }
+  return watcher;
 }
 
 function launch(machineId: string, { spaceId, root }: Served, env: NodeJS.ProcessEnv): ChildProcess {

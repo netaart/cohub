@@ -105,6 +105,12 @@ Unbinding a Space also ends its Harness connection.
 Only the owner's own Spaces get local Harnesses, since they use the logins and quota of the user the machine
 runs as. A grantee's Spaces run the Cohub Harness, as do those of a machine whose CLI predates this.
 
+For each owner Space, the worker watches local Harness transcripts and backfills missing chats on
+startup, regardless of how the folder was served. Nested Space roots are excluded. Sync status travels
+with the Runtime registration; a manual `POST /api/spaces/:id/runtime/chats/import` sends an optional
+`harness` and `nativeSessionId` to that connection, not a directory or a command. Acknowledgement means
+the request was published, not that import finished. Inspect `machine.chatSync` on the Runtime status.
+
 ## Machine tools
 
 `cohub machine ls` (`client.machines.discover`) lets an eligible Chat agent choose an online machine without

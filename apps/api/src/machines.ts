@@ -148,7 +148,7 @@ export async function machineRuntimeStatus(sandbox: { machineId: string; status:
     runtimeId: registration?.runtimeId ?? null, capabilities: registration?.capabilities ?? null, client: registration?.client ?? null, limits: registration?.limits ?? null,
     fileWatcher: null, displays: null,
     workspace: { online: serving, observedAt: serving ? observedAt : null },
-    machine: { os: machine?.os ?? "", online: Boolean(machine?.connectionId) },
+    machine: { os: machine?.os ?? "", online: Boolean(machine?.connectionId), ...(serving && registration?.chatSync ? { chatSync: registration.chatSync } : {}) },
     observedAt,
   };
 }
