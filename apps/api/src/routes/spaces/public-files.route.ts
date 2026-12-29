@@ -14,6 +14,7 @@ import {
   PublicFileValidationError,
 } from "../../public-file-storage.js";
 import { consumeUploadQuota, UploadRateLimitError, uploadRateLimitedResponse } from "../../upload-quota.js";
+import { resolveUploadEndpoint } from "../../upload-endpoint.js";
 import { redisCommandClient } from "../../redis.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -55,7 +56,7 @@ router.post("/uploads", uploadBodyLimit, async (c) => {
 
   try {
     const plan = createPublicFileUpload(spaceId, parsed.data, {
-      endpoint: getExecutionPrincipal(c) ? "internal" : "public",
+      endpoint: await resolveUploadEndpoint(getExecutionPrincipal(c)),
     });
     await consumeUploadQuota(redisCommandClient, user.uuid, {
       entryCount: parsed.data.entries.length,
