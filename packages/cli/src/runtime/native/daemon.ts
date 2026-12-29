@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { watchMachineScope } from "../../machine/harnesses.js";
+import { servedSpaces, servedSpacesPath } from "../../machine/harnesses.js";
 import type { NativeRuntimeEvent, NativeTurnProgress, RuntimeExecutionEvent } from "@neta-art/cohub";
 import type { RuntimeArchiveStore } from "../archive-store.js";
 import { serializeDiagnosticError, type RuntimeDiagnostics } from "../diagnostics.js";
@@ -181,15 +181,15 @@ export class NativeRuntime {
     const degraded = (event: string) => (error: unknown) => this.options.diagnostics.log("warn", event, { error: serializeDiagnosticError(error) }, { component: "native" });
     await this.ingest.load().catch(degraded("native.ledger_unreadable"));
     await this.executor.limits.load();
-    if (this.options.machine) {
-      watchMachineScope(this.options, signal, (roots) => this.ingest.exclude(roots)).on("error", degraded("native.bindings_watch_failed"));
-    } else {
-      await this.refreshScope();
-      await watchRuntimeSpaceBindings(() => this.scheduleScopeRefresh()).then((watcher) => {
-        watcher.on("error", degraded("native.bindings_watch_failed"));
-        signal.addEventListener("abort", () => watcher.close(), { once: true });
-      }, degraded("native.bindings_watch_unavailable"));
-    }
+    const path = this.options.machine ? servedSpacesPath() : undefined;
+    await watchRuntimeSpaceBindings(() => this.scheduleScopeRefresh(), path).then((watcher) => {
+      watcher.on("error", degraded("native.bindings_watch_failed"));
+      signal.addEventListener("abort", () => watcher.close(), { once: true });
+    }, (error) => {
+      if (this.options.machine) throw error;
+      degraded("native.bindings_watch_unavailable")(error);
+    });
+    await this.refreshScope(true);
     if (this.options.harnesses.includes("pi")) {
       const version = await harnessVersion(this.options.executables.pi || "pi");
       if (!atLeast(version, PI_MIN_VERSION)) this.pi.unavailable = `Pi ${formatVersion(version)} is older than Cohub supports for live control (${PI_MIN_VERSION.join(".")}+); upgrade Pi, then restart the Runtime`;
@@ -264,15 +264,21 @@ export class NativeRuntime {
     this.scopeTimer.unref?.();
   }
 
-  /** Subdirectories bound to other Spaces are theirs; an unreadable bindings file keeps the current scope. */
-  private refreshScope(): Promise<void> {
+  /** Keep the previous exclusions on a failed refresh, but never start a machine without its binding. */
+  private refreshScope(startup = false): Promise<void> {
+    const { machine, root, spaceId, identity } = this.options;
     this.scope = this.scope.then(async () => {
-      try {
+      if (machine) {
+        const spaces = servedSpaces();
+        if (!spaces.some((space) => space.spaceId === spaceId && space.root === root)) throw new Error("Machine folder no longer served");
+        this.ingest.exclude(spaces.map((space) => space.root));
+      } else {
         const { bindings } = await readRuntimeSpaceBindings();
-        this.ingest.exclude(bindings.filter((binding) => binding.key === this.options.identity && binding.spaceId !== this.options.spaceId).map((binding) => binding.root));
-      } catch (error) {
-        this.options.diagnostics.log("warn", "native.bindings_unreadable", { error: serializeDiagnosticError(error) }, { component: "native" });
+        this.ingest.exclude(bindings.filter((binding) => binding.key === identity && binding.spaceId !== spaceId).map((binding) => binding.root));
       }
+    }).catch((error) => {
+      if (startup && machine) throw error;
+      this.options.diagnostics.log("warn", "native.bindings_unreadable", { error: serializeDiagnosticError(error) }, { component: "native" });
     });
     return this.scope;
   }

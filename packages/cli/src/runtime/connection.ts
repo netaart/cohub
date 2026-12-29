@@ -657,7 +657,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         const frame = runtimeChatImportSchema.parse(raw);
         if (options.machine && frame.connectionId === connectionId && frame.spaceId === options.spaceId) {
           const { harness, nativeSessionId } = frame.filter;
-          void ingest.importChats({ harnesses: harness ? [harness] : undefined, nativeSessionId })
+          void ingest.startImport({ harnesses: harness ? [harness] : undefined, nativeSessionId })
             .catch((error) => log("warn", "native.import_failed", { error: serializeDiagnosticError(error) }));
         }
         return;

@@ -555,7 +555,7 @@ $effect(() => {
 					{#if served}<div class="runtime-row"><dt>{m.runtime_machine_folder({}, { locale })}</dt><dd>{served.space.root}</dd></div>{/if}
 					{#if machine?.chatSync && tone !== "offline" && tone !== "unknown"}
 						<div class="runtime-row"><dt>{m.runtime_chats_sync({}, { locale })}</dt><dd>
-							{#key spaceId}<MachineChatSync sync={machine.chatSync} canImport={canManage && !!ownMachine} request={() => sdk.space(spaceId).importMachineChats()} />{/key}
+							{#key spaceId}<MachineChatSync sync={machine.chatSync} request={canManage && ownMachine ? () => sdk.space(spaceId).importMachineChats() : undefined} />{/key}
 						</dd></div>
 					{/if}
 					{#if !machine}<div class="runtime-row"><dt>{m.runtime_file_watcher({}, { locale })}</dt><dd>{watcherLabel}{#if watcher}<span class="runtime-meta block">{watcher.backend} · {ageLabel(Date.parse(watcher.observedAt))}</span>{/if}</dd></div>{/if}

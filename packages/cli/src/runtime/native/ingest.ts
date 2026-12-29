@@ -219,9 +219,7 @@ export class NativeIngest {
   private enabledAt: string;
   private watching: AbortSignal | null = null;
   private nested: string[] = [];
-  private scanning = false;
-  private backfilled = false;
-  private scanFailed = false;
+  private history: "pending" | "scanning" | "ready" | "failed" = "pending";
   private watchFailed = false;
   onChatSyncChange?: () => void;
 
@@ -457,40 +455,20 @@ export class NativeIngest {
     const { files, done, failed } = this.job;
     let state: ChatSync["state"] = "watching";
     if (!this.harnesses.length) state = "unavailable";
-    else if (this.scanning) state = "scanning";
-    else if (this.scanFailed) state = "degraded";
+    else if (this.history === "scanning") state = "scanning";
+    else if (this.history === "failed") state = "degraded";
     else if (this.job.state === "running") state = "importing";
     else if (this.watchFailed || failed.length || this.failures.size || this.oversized.size) state = "degraded";
     return { harnesses: this.harnesses, files, done, failed: failed.length, state };
   }
 
-  async importChats(filter: ImportFilter): Promise<void> {
-    if (this.scanning || !this.harnesses.length || this.chatSync().state === "importing") return;
-    await this.withScan(async () => { await this.startImport(filter); });
-  }
-
-  private async withScan(run: () => Promise<void>) {
-    this.scanning = true;
-    this.onChatSyncChange?.();
-    try { await run(); this.scanFailed = false; }
-    catch (error) { this.scanFailed = true; throw error; }
-    finally { this.scanning = false; this.onChatSyncChange?.(); }
-  }
-
   async scan(): Promise<void> {
-    // The first machine scan shares discovery between live changes and older, untracked files.
-    if (this.options.autoImport && !this.backfilled) {
-      if (this.scanning) return;
-      await this.withScan(async () => {
-        const files = await discoverTranscripts(this.options.cwd, this.harnesses, { headers: true, nested: this.nested, signal: this.watching ?? undefined });
-        this.enqueueLive(files);
-        this.queueImport(this.untracked(files, {}, true), {}, DEFAULT_IMPORT_CONCURRENCY);
-        this.backfilled = true;
-      });
+    if (this.options.autoImport && this.history !== "ready") {
+      await this.startImport({}, DEFAULT_IMPORT_CONCURRENCY, "startup");
       return;
     }
     this.enqueueLive(await discoverTranscripts(this.options.cwd, this.harnesses));
-    if (this.job.state === "running") await this.startImport(this.job.filter, this.job.concurrency, { resume: true });
+    if (this.job.state === "running") await this.startImport(this.job.filter, this.job.concurrency, "resume");
   }
 
   private enqueueLive(files: PlannedCandidate[]) {
@@ -502,11 +480,13 @@ export class NativeIngest {
     this.drainLive();
   }
 
-  /** `resume` is automatic resumption: it skips file versions that already hit a size limit, which only an explicit import retries. */
-  async plan(filter: ImportFilter = {}, signal?: AbortSignal, options: { resume?: boolean } = {}): Promise<PlannedCandidate[]> {
+  private discover(filter: ImportFilter, signal?: AbortSignal) {
     const harnesses = this.harnesses.filter((harness) => !filter.harnesses?.length || filter.harnesses.includes(harness));
-    const candidates = await discoverTranscripts(this.options.cwd, harnesses, { headers: true, nested: this.nested, signal });
-    return this.untracked(candidates, filter, options.resume);
+    return discoverTranscripts(this.options.cwd, harnesses, { headers: true, nested: this.nested, signal });
+  }
+
+  async plan(filter: ImportFilter = {}, signal?: AbortSignal, options: { resume?: boolean } = {}): Promise<PlannedCandidate[]> {
+    return this.untracked(await this.discover(filter, signal), filter, options.resume);
   }
 
   private untracked(candidates: PlannedCandidate[], filter: ImportFilter, resume = false) {
@@ -520,12 +500,22 @@ export class NativeIngest {
    * Start or resume a backfill. What was imported is tracked, so resuming simply plans again; the
    * server recognizes any Turn it already has, so an interrupted batch is never duplicated.
    */
-  async startImport(filter: ImportFilter = {}, concurrency = DEFAULT_IMPORT_CONCURRENCY, options: { resume?: boolean } = {}): Promise<ImportJob> {
-    const queue = await this.plan(filter, undefined, options);
-    return this.queueImport(queue, filter, concurrency);
-  }
-
-  private queueImport(queue: PlannedCandidate[], filter: ImportFilter, concurrency: number): ImportJob {
+  async startImport(filter: ImportFilter = {}, concurrency = DEFAULT_IMPORT_CONCURRENCY, mode: "startup" | "resume" | "manual" = "manual"): Promise<ImportJob> {
+    if (this.options.autoImport && (this.history === "scanning" || (mode === "manual" && this.job.state === "running"))) return { ...this.job };
+    this.history = "scanning";
+    this.onChatSyncChange?.();
+    let files: PlannedCandidate[];
+    try {
+      files = await this.discover(filter, this.watching ?? undefined);
+      this.history = "ready";
+    } catch (error) {
+      this.history = "failed";
+      this.onChatSyncChange?.();
+      throw error;
+    }
+    // One discovery feeds both live changes and missing history on startup.
+    if (mode === "startup") this.enqueueLive(files);
+    const queue = this.untracked(files, filter, mode !== "manual");
     const resuming = this.job.state === "running" || this.job.state === "paused";
     const same = resuming && JSON.stringify(this.job.filter) === JSON.stringify(filter);
     const base = same ? this.job : { ...this.job, done: 0, turns: 0, bytes: 0, failed: [], startedAt: new Date().toISOString() };

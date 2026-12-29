@@ -257,8 +257,8 @@ export function registerMachine(program: Command): void {
     .option("--harness <name>", "Filter by local Harness")
     .option("--session <id>", "Filter by native session ID")
     .option("--json", "JSON output")
-    .action(async (options: { space?: string; harness?: string; session?: string; json?: boolean }) => {
-      const spaceId = options.space ? await resolveSpaceRef(options.space).catch(handleHttp) : await resolveSpace(program);
+    .action(async (options: { harness?: string; session?: string; json?: boolean }, command: Command) => {
+      const spaceId = await resolveSpace(command);
       const { harness, session } = options;
       if (harness !== undefined && !isLocalHarness(harness)) return error(`Unknown local Harness: ${harness}`);
       const result = await createClient().space(spaceId).importMachineChats({ harness, nativeSessionId: session }).catch(handleHttp);
