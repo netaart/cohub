@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHttpClient } from "../src/http.js";
-import { readSessionTurnOrigin, type ReferenceKind } from "../src/index.js";
+import { readSessionTurnOrigin, readTurnOAuthClientId, type ReferenceKind } from "../src/index.js";
 
 const caller = {
   spaceId: "11111111-1111-4111-8111-111111111111",
@@ -60,4 +60,26 @@ test("prompt rejects thresholds that JSON would silently turn into null", async 
     await assert.rejects(client.space(caller.spaceId).prompt({ content: [{ type: "text", text: "hi" }], contextWindow }), /contextWindow must be a positive integer/);
   }
   assert.equal(calls, 0);
+});
+
+test("SDK forwards ifUnset on setLocale and exports readTurnOAuthClientId", async () => {
+  const seen: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
+  const client = createHttpClient({
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      seen.push({
+        method: init?.method ?? "GET",
+        path: new URL(String(url)).pathname,
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  await client.notifications.setLocale("zh-CN", { ifUnset: true });
+  await client.notifications.setLocale("en");
+  assert.deepEqual(seen, [
+    { method: "PUT", path: "/api/me/locale", body: { locale: "zh-CN", ifUnset: true } },
+    { method: "PUT", path: "/api/me/locale", body: { locale: "en" } },
+  ]);
+  assert.equal(readTurnOAuthClientId({ origin: { ...caller, kind: "prompt", oauthClientId: "slh760tjdf0aactm96700" } }), "slh760tjdf0aactm96700");
 });

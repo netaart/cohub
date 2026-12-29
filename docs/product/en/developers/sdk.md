@@ -119,7 +119,7 @@ Every module below is a property on the `CohubClient` object built in `packages/
 | `search` | Search Spaces, Chats and label items |
 | `references` | Forks, mentions, tool calls and file access |
 | `inbox` | Notifications kept for later |
-| `notifications` | Preferences, push targets, locale |
+| `notifications` | Preferences, push targets, account locale (`setLocale(locale, { ifUnset })`) |
 | `byok` | Your own model subscriptions and shares |
 | `tasks` | Task runs |
 | `boards` | Boards by id, plus Board clients |

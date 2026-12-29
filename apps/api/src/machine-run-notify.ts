@@ -41,6 +41,7 @@ export async function wakeChat(run: TaskRun): Promise<void> {
     }],
     source: WAKE_SOURCE,
     intent: "steer",
+    ...(run.turnId ? { requestSource: { spaceId: run.spaceId, sessionId: notify.sessionId, turnId: run.turnId } } : {}),
     context: { kind: "background_bash_task", taskRunId: run.id },
     accessMode: "full_access",
   }).catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }));

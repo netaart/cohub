@@ -39,8 +39,8 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
  */
 function versionMetaForWire(value: unknown): Record<string, unknown> | null {
   const record = asRecord(value);
-  if (!record || !("source" in record)) return record;
-  const { source: _source, ...rest } = record;
+  if (!record || (!("source" in record) && !("oauthClientId" in record))) return record;
+  const { source: _source, oauthClientId: _oauthClientId, ...rest } = record;
   return Object.keys(rest).length > 0 ? rest : null;
 }
 

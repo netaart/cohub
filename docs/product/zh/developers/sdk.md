@@ -119,7 +119,7 @@ await demo.prompt({
 | `search` | 搜索 Space、Chat 与标签条目 |
 | `references` | fork、提及、工具调用与文件访问 |
 | `inbox` | 留给稍后读的通知 |
-| `notifications` | 偏好设置、推送目标、语言 |
+| `notifications` | 偏好设置、推送目标、账号语言（`setLocale(locale, { ifUnset })`） |
 | `byok` | 自己的模型订阅与共享 |
 | `tasks` | Task run |
 | `boards` | 按 id 读取 Board，以及 Board client |

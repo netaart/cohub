@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeSessionTurnOrigin, readSessionTurnOrigin, turnEventRequestSource } from "./dist/model/index.js";
+import { normalizeSessionTurnOrigin, readSessionTurnOrigin, readTurnOAuthClientId, turnEventRequestSource } from "./dist/model/index.js";
 import { normalizeRequestSource, parseRequestSourceFromHeaders, readRequestSourceFromEnv, requestSourceToHeaders } from "./dist/provenance.js";
 
 const source = {
@@ -46,4 +46,13 @@ test("only turn-finalized hooks name a causal Turn", () => {
   assert.deepEqual(turnEventRequestSource(event), { spaceId: source.spaceId, sessionId: source.sessionId, turnId: source.turnId });
   assert.equal(turnEventRequestSource({ ...event, type: "space.fs.changed" }), null);
   assert.equal(turnEventRequestSource({ ...event, payload: {} }), null);
+});
+
+test("origin retains normalized oauthClientId snapshot and readTurnOAuthClientId prefers direct caller", () => {
+  const origin = normalizeSessionTurnOrigin({ ...source, kind: "prompt", oauthClientId: "  slh760tjdf0aactm96700\r\n ", depth: 1 });
+  assert.equal(origin?.oauthClientId, "slh760tjdf0aactm96700");
+  assert.equal(normalizeSessionTurnOrigin({ ...source, kind: "prompt", oauthClientId: "x".repeat(129) })?.oauthClientId, undefined);
+  assert.equal(readTurnOAuthClientId({ origin, requestSource: { via: "cli" } }), "slh760tjdf0aactm96700");
+  assert.equal(readTurnOAuthClientId({ origin, oauthClientId: "16ai0wao2mud3xqkbzqo0" }), "16ai0wao2mud3xqkbzqo0");
+  assert.equal(readTurnOAuthClientId({ source: "web" }), null);
 });

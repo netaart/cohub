@@ -150,6 +150,8 @@ export type SubmitSessionPromptInput = {
   content: ContentBlock[];
   source: PromptSource;
   sourceClientId?: string | null;
+  /** Verified OAuth `client_id` of the user token that submitted or scheduled this prompt; never read from client input. */
+  oauthClientId?: string | null;
   requestSource?: RequestSource | null;
   /** Server-resolved provenance, including snapshots retained by scheduled tasks. */
   origin?: SessionTurnOrigin | null;
@@ -766,6 +768,9 @@ export const submitSessionPrompt = async (
     ? normalizeSessionTurnOrigin(input.origin)
     : requestSource?.turnId ? await deps.resolveOrigin?.(requestSource, originKind) ?? null : null;
   const attribution = resolvePromptAttribution(input);
+  const oauthClientId = typeof input.oauthClientId === "string" && input.oauthClientId.trim()
+    ? input.oauthClientId.trim()
+    : null;
   const baseMeta = {
     source: input.source,
     initiator: readTurnInitiator({ source: input.source, context: input.context, origin, requestSource }),
@@ -773,6 +778,7 @@ export const submitSessionPrompt = async (
     ...(origin ? { origin } : {}),
     ...(origin && input.reply ? { reply: input.reply } : {}),
     ...(sourceClientId ? { sourceClientId } : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
     userId,
     clientMessageId,
     userMessageId,

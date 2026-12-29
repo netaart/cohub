@@ -8,6 +8,7 @@ export const inheritSessionMetaForFork = (meta: unknown): Record<string, unknown
   // Creation provenance belongs to the parent; the child has its own session_forks record.
   delete inherited.origin;
   delete inherited.requestSource;
+  delete inherited.oauthClientId;
   delete inherited.nativeSync;
   delete inherited[SESSION_HUMAN_JOINED_AT_META_KEY];
   return inherited;

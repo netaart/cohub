@@ -19,7 +19,7 @@ import { resolveSessionTurnOrigin } from "@cohub/core/sessions";
 import { InvalidSpaceTurnListQueryError, listSpaceTurns } from "../../space-turns.js";
 import { listSessionForksForSessions } from "../../session-forks.js";
 import { redactSessionForksForViewer } from "../../session-fork-visibility.js";
-import { getRequestSource, resolveSessionSourceFromRequest } from "../../lib/request-source.js";
+import { getRequestOAuthClientId, getRequestSource, resolveSessionSourceFromRequest } from "../../lib/request-source.js";
 import { applySessionLabels, resolveLabelRefIds } from "./session-labels.js";
 
 const router = new Hono();
@@ -48,6 +48,7 @@ router.post("/:id/sessions", async (c) => {
 
   const source = resolveSessionSourceFromRequest(c, body.source);
   const requestSource = getRequestSource(c);
+  const oauthClientId = getRequestOAuthClientId(c);
   const origin = await resolveSessionTurnOrigin(db, requestSource, "prompt",
     (scope) => hasPermission(user, "session.view", scope));
   const session = await createInitialSpaceSession({
@@ -57,7 +58,12 @@ router.post("/:id/sessions", async (c) => {
     title: body.title ?? null,
     source,
     externalSessionId: null,
-    meta: { createdBy: "api_space_session_create", ...(requestSource ? { requestSource } : {}), ...(origin ? { origin } : {}) },
+    meta: {
+      createdBy: "api_space_session_create",
+      ...(requestSource ? { requestSource } : {}),
+      ...(origin ? { origin } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
+    },
   });
 
   await applySessionLabels({ spaceId, sessionId: session.id, labelIds: userLabelIds, userId: user.uuid });

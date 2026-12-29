@@ -10,10 +10,18 @@ import type { Context, MiddlewareHandler } from "hono";
 import { readRuntimeRecovery } from "@cohub/core/sessions";
 import { getSessionRuntimeTurn } from "../runtime.js";
 import { inheritedSource } from "./connection-authority.js";
-import { getExecutionPrincipal } from "./middleware.js";
+import { getExecutionPrincipal, getPrincipal } from "./middleware.js";
 
 export const getRequestSource = (c: Context): RequestSource | null =>
   (c.get("requestSource") as RequestSource | null | undefined) ?? parseRequestSourceFromHeaders((name) => c.req.header(name));
+
+/** Verified OAuth `client_id` when the request was authenticated directly with a user access token. */
+export const getRequestOAuthClientId = (c: Context): string | null => {
+  const principal = getPrincipal(c);
+  if (principal?.type !== "user") return null;
+  const clientId = principal.user.clientId?.trim();
+  return clientId ? clientId : null;
+};
 
 /**
  * A long-lived local harness (a terminal Pi, a shared Codex server) runs many Turns in one process,
@@ -44,9 +52,18 @@ export const resolveSessionSourceFromRequest = (
   return resolveRequestSourceChannel(getRequestSource(c), fallback);
 };
 
-/** Stamp header identity onto meta.source; drop body source. */
+/** Stamp header identity and verified user OAuth client_id onto meta; drop unverified body provenance. */
 export const applyRequestSourceToMeta = (
   c: Context,
   meta: Record<string, unknown> | null | undefined,
-): Record<string, unknown> | null =>
-  mergeRequestSourceIntoMeta(meta, getRequestSource(c));
+): Record<string, unknown> | null => {
+  const base = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : null;
+  const merged = mergeRequestSourceIntoMeta(base, getRequestSource(c));
+  const oauthClientId = getRequestOAuthClientId(c);
+  if (!oauthClientId) {
+    if (!merged || !("oauthClientId" in merged)) return merged;
+    const { oauthClientId: _drop, ...rest } = merged;
+    return Object.keys(rest).length > 0 ? rest : null;
+  }
+  return { ...(merged ?? {}), oauthClientId };
+};

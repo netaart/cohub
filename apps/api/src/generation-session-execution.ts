@@ -68,16 +68,24 @@ export async function createGenerationSessionExecution(input: {
   count?: number;
   source?: string | null;
   requestSource?: RequestSource | null;
+  oauthClientId?: string | null;
   appId?: string | null;
   attribution?: UsageAttribution | null;
 }) {
+  const oauthClientId = typeof input.oauthClientId === "string" && input.oauthClientId.trim()
+    ? input.oauthClientId.trim()
+    : null;
   const newSession = {
     spaceId: input.spaceId,
     userUuid: input.userId,
     title: null,
     source: input.source ?? "web",
     externalSessionId: null,
-    meta: { createdBy: "direct_generation", ...(input.requestSource ? { requestSource: input.requestSource } : {}) },
+    meta: {
+      createdBy: "direct_generation",
+      ...(input.requestSource ? { requestSource: input.requestSource } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
+    },
   };
   const requestedSessionId = input.sessionId?.trim() || null;
   const requestedClientMessageId = input.clientMessageId?.trim() || null;
@@ -138,9 +146,21 @@ export async function createGenerationSessionExecution(input: {
   const turnProvenance = {
     source: newSession.source,
     ...(input.requestSource ? { requestSource: input.requestSource } : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
     initiator: readTurnInitiator({ source: newSession.source, requestSource: input.requestSource }),
     ...(input.attribution ? { attribution: input.attribution } : {}),
   };
+  const rawCallerMeta = input.meta && typeof input.meta === "object" && !Array.isArray(input.meta)
+    ? (input.meta as Record<string, unknown>)
+    : {};
+  const {
+    oauthClientId: _ignoredOAuthClientId,
+    requestSource: _ignoredRequestSource,
+    origin: _ignoredOrigin,
+    context: _ignoredContext,
+    attribution: _ignoredAttribution,
+    ...callerMeta
+  } = rawCallerMeta;
   const unqueued = new Set(taskRunIds.map((_, index) => index));
   let turnId: string | null = null;
   try {
@@ -148,7 +168,7 @@ export async function createGenerationSessionExecution(input: {
     const request = buildGenerationRequestMessage({ taskId: firstTaskId, model: input.model, provider, parameters, content: input.content, count: taskRunIds.length });
     let turn: Awaited<ReturnType<typeof createSessionTurn>>;
     try {
-      turn = await createSessionTurn({ id: crypto.randomUUID(), sessionId, userUuid: input.userId, userContent: request.content, executionKind: "direct_generation", intent: "followup", meta: { ...(input.meta ?? {}), ...turnProvenance, executionKind: "direct_generation", generationTaskId: firstTaskId, generationTaskIds: taskRunIds, clientMessageId: input.clientMessageId ?? null } });
+      turn = await createSessionTurn({ id: crypto.randomUUID(), sessionId, userUuid: input.userId, userContent: request.content, executionKind: "direct_generation", intent: "followup", meta: { ...callerMeta, ...turnProvenance, executionKind: "direct_generation", generationTaskId: firstTaskId, generationTaskIds: taskRunIds, clientMessageId: input.clientMessageId ?? null } });
     } catch (error) {
       const clientMessageId = input.clientMessageId?.trim();
       if (!clientMessageId || !isPostgresUniqueViolation(error) || getPostgresErrorConstraint(error) !== "v2_uq_session_turns_direct_generation_client_message") throw error;
@@ -189,7 +209,7 @@ export async function createGenerationSessionExecution(input: {
     const enqueuedTurnId = turnId;
     const results = await Promise.allSettled(taskRunIds.map(async (taskRunId, index) => {
       const { hold, pricing } = admissions[index] as GenerationAdmission;
-      await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId: enqueuedSessionId, turnId: enqueuedTurnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention });
+      await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId: enqueuedSessionId, turnId: enqueuedTurnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, ...(oauthClientId ? { oauthClientId } : {}), attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention });
       unqueued.delete(index);
     }));
     if (unqueued.size === taskRunIds.length) {

@@ -96,6 +96,11 @@ export type PushTargetInput = {
   locale?: string | null;
 };
 
+export type SetNotificationLocaleOptions = {
+  /** Only set the account locale when none is stored yet. */
+  ifUnset?: boolean;
+};
+
 export type NotificationConfig = {
   email: boolean;
   push: { webpush: { publicKey: string } | null; fcm: boolean; apns: boolean };

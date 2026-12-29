@@ -78,6 +78,8 @@ export type GenerationTaskData = {
   meta?: Record<string, unknown>;
   /** Server-derived request provenance. Never forwarded to the generation provider. */
   requestSource?: RequestSource | null;
+  /** Verified OAuth `client_id` when submitted directly with a user access token. */
+  oauthClientId?: string | null;
   /** Server-resolved; never accepted from the public request. */
   attribution?: UsageAttribution | null;
   /** Server-resolved pricing snapshot. This field is never accepted from the public request. */

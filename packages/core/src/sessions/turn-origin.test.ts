@@ -53,6 +53,23 @@ test("depth follows the actual caller, with unknown legacy ancestry left unknown
   assert.equal((await resolveTurnOrigin(async () => ({ ...parent, meta: { origin: legacy } }), source, "prompt"))?.depth, undefined);
 });
 
+test("origin snapshots oauthClientId across hops while top-level meta.oauthClientId stays on the user-token Turn", async () => {
+  const child = await resolveTurnOrigin(
+    async () => ({ ...parent, meta: { oauthClientId: "slh760tjdf0aactm96700" } }),
+    source,
+    "prompt",
+  );
+  assert.equal(child?.oauthClientId, "slh760tjdf0aactm96700");
+  const grandchild = await resolveTurnOrigin(async () => ({ ...parent, meta: { origin: child } }), source, "prompt");
+  assert.equal(grandchild?.oauthClientId, "slh760tjdf0aactm96700");
+
+  const { deps, input, created } = fixture();
+  await submitSessionPrompt(deps, { ...input, oauthClientId: "slh760tjdf0aactm96700" });
+  assert.equal(created[0]?.meta.oauthClientId, "slh760tjdf0aactm96700");
+  await submitSessionPrompt(deps, input);
+  assert.equal("oauthClientId" in (created[1]?.meta ?? {}), false);
+});
+
 function fixture() {
   const created: Array<{ id: string; sessionId: string; spaceId: string; meta: Record<string, unknown> }> = [];
   const deps: SessionPromptDependencies = {

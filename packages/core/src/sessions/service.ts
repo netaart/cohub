@@ -205,7 +205,7 @@ export function createSessionServices(input: {
     });
   }
 
-  async function registerCronjobSession(spaceId: string, options: { source: string; title?: string | null; userUuid: string; origin?: SessionTurnOrigin | null; requestSource?: RequestSource | null }) {
+  async function registerCronjobSession(spaceId: string, options: { source: string; title?: string | null; userUuid: string; origin?: SessionTurnOrigin | null; requestSource?: RequestSource | null; oauthClientId?: string | null }) {
     const userUuid = options.userUuid.trim();
     if (!userUuid) throw new Error("userUuid is required");
     const [space] = await input.db.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
@@ -214,10 +214,14 @@ export function createSessionServices(input: {
     const sessionId = randomUUID();
     const title = normalizeSessionTitle(options.title);
     const requestSource = normalizeRequestSource(options.requestSource);
+    const oauthClientId = typeof options.oauthClientId === "string" && options.oauthClientId.trim()
+      ? options.oauthClientId.trim()
+      : null;
     const participantMeta = initializeSessionParticipantsMeta({
       createdBy: "cronjob",
       ...(options.origin ? { origin: options.origin } : {}),
       ...(requestSource ? { requestSource } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
     }, userUuid);
     const [session] = await input.db.insert(spaceSessions).values({
       id: sessionId,
@@ -297,7 +301,18 @@ export function createSessionServices(input: {
       const requested = turnInput.chat?.systemPrompt;
       const systemPromptRow = !requested || sameSystemPrompt(current, requested)
         ? null
-        : await insertSystemPromptTurn(tx, { sessionId: turnInput.sessionId, spaceId: sessionRow.spaceId, userUuid: turnInput.userUuid, prompt: requested, at: touchedAt, clientMessageId: typeof meta.clientMessageId === "string" ? meta.clientMessageId : null });
+        : await insertSystemPromptTurn(tx, {
+          sessionId: turnInput.sessionId,
+          spaceId: sessionRow.spaceId,
+          userUuid: turnInput.userUuid,
+          prompt: requested,
+          at: touchedAt,
+          clientMessageId: typeof meta.clientMessageId === "string" ? meta.clientMessageId : null,
+          provenance: {
+            ...(meta.requestSource ? { requestSource: meta.requestSource } : {}),
+            ...(typeof meta.oauthClientId === "string" && meta.oauthClientId ? { oauthClientId: meta.oauthClientId } : {}),
+          },
+        });
       const sequence = await nextTurnSequence(tx, turnInput.sessionId);
       const unarchivedLabelId = await unarchiveSessionInTx(tx, { spaceId: sessionRow.spaceId, sessionId: turnInput.sessionId });
       const sessionMeta = addSessionTurnMeta(sessionRow, { userUuid: turnInput.userUuid, initiator: readRecordedTurnInitiator(meta) }, touchedAt);
@@ -381,7 +396,15 @@ export function createSessionServices(input: {
     return { ...row, spaceId, created, systemPromptTurnId: systemPromptRow?.id ?? null };
   }
 
-  async function insertSystemPromptTurn(tx: Transaction, turn: { sessionId: string; spaceId: string; userUuid: string; prompt: SystemPrompt; at: Date; clientMessageId: string | null }) {
+  async function insertSystemPromptTurn(tx: Transaction, turn: {
+    sessionId: string;
+    spaceId: string;
+    userUuid: string;
+    prompt: SystemPrompt;
+    at: Date;
+    clientMessageId: string | null;
+    provenance?: Record<string, unknown>;
+  }) {
     const content = systemPromptContent(turn.prompt);
     const { filename } = systemPromptMeta(turn.prompt);
     const [row] = await tx.insert(sessionTurns).values({
@@ -391,7 +414,12 @@ export function createSessionServices(input: {
       userUuid: turn.userUuid,
       userContent: content,
       intent: "followup",
-      meta: { userId: turn.userUuid, filename, ...(turn.clientMessageId ? { clientMessageId: systemPromptClientMessageId(turn.clientMessageId) } : {}) },
+      meta: {
+        ...turn.provenance,
+        userId: turn.userUuid,
+        filename,
+        ...(turn.clientMessageId ? { clientMessageId: systemPromptClientMessageId(turn.clientMessageId) } : {}),
+      },
       executionKind: "system_prompt",
       status: "completed",
       completedAt: turn.at,
@@ -481,7 +509,11 @@ export function createSessionServices(input: {
     provider: string;
     model: string;
     attribution?: UsageAttribution | null;
+    oauthClientId?: string | null;
   }) {
+    const oauthClientId = typeof voiceInput.oauthClientId === "string" && voiceInput.oauthClientId.trim()
+      ? voiceInput.oauthClientId.trim()
+      : null;
     return writeTurn({
       sessionId: voiceInput.sessionId,
       userUuid: voiceInput.userUuid,
@@ -494,6 +526,7 @@ export function createSessionServices(input: {
         provider: voiceInput.provider,
         model: voiceInput.model,
         ...(voiceInput.attribution ? { attribution: voiceInput.attribution } : {}),
+        ...(oauthClientId ? { oauthClientId } : {}),
       },
       recorded: {
         kind: "voice",

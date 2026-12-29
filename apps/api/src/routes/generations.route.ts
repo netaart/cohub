@@ -16,7 +16,7 @@ import { quoteGeneration } from "../generation-billing.js";
 import { getSpaceSessionById } from "../space-sessions.js";
 import { getSessionTurnById } from "../session-turns.js";
 import type { RequestSource } from "@cohub/protocol/provenance";
-import { getRequestSource } from "../lib/request-source.js";
+import { getRequestOAuthClientId, getRequestSource } from "../lib/request-source.js";
 import { getRequestAttribution } from "../lib/request-attribution.js";
 import { readCallerTurn } from "../caller-turn.js";
 import { GenerationGateError } from "../generations/gate.js";
@@ -89,6 +89,7 @@ router.post("/", async (c) => {
       meta: request.meta,
       count: request.count,
       requestSource: source,
+      oauthClientId: getRequestOAuthClientId(c),
       attribution: getRequestAttribution(c),
       gate: { caller: sessionId ? await readCallerTurn(c, sessionId) : null },
     });

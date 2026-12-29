@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import * as schema from "@cohub/db";
 import {
   createNotifier,
@@ -14,6 +14,7 @@ import {
 import type { PushSender } from "@cohub/infra/notifications";
 import { notificationPath, notificationTag, type NotificationEmailEntry, type NotificationPushJobData } from "@cohub/protocol";
 import { drizzle } from "drizzle-orm/pglite";
+import { Hono } from "hono";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
 
 process.env.LOG_LEVEL = "silent";
@@ -129,4 +130,64 @@ test("a shared BYOK provider mentions its grantee and opens BYOK settings", asyn
   assert.equal(notificationPath(sent.notice), "/settings/byok");
   assert.deepEqual(renderNotice(sent.notice, "en"), { title: "alice shared alice/codex with you", body: "", path: "/settings/byok" });
   assert.equal(renderNotice(sent.notice, "zh-CN").title, "alice 把 alice/codex 共享给了你");
+});
+
+test("PUT /me/locale initializes unset accounts with ifUnset, preserves explicit choices and provisions missing profiles", async () => {
+  mock.module("../src/db/index.js", { namedExports: { db } });
+  mock.module("../src/notifications.js", { namedExports: { notifier } });
+  const realUserProfiles = await import("../src/user-profiles.js");
+  mock.module("../src/user-profiles.js", {
+    namedExports: {
+      ...realUserProfiles,
+      ensureCurrentUserProfile: async (u: { uuid: string; sub?: string }) => {
+        if (u.sub) await user(u.uuid);
+        return { userUuid: u.uuid, logtoUserId: u.sub ?? "", username: null, displayName: u.uuid, avatarUrl: null, syncedAt: new Date().toISOString() };
+      },
+    },
+  });
+  const { default: me } = await import("../src/routes/me-notifications.route.js");
+  const { applyRequestSourceToMeta, getRequestOAuthClientId } = await import("../src/lib/request-source.js");
+  const app = new Hono();
+  app.use(async (c, next) => {
+    const kind = c.req.header("x-principal") ?? "user";
+    const uuid = c.req.header("x-user") ?? "alice";
+    const clientId = c.req.header("x-client");
+    const sub = c.req.header("x-sub");
+    if (kind === "user") c.set("principal" as never, { type: "user", user: { uuid, ...(clientId ? { clientId } : {}), ...(sub ? { sub } : {}) } } as never);
+    else if (kind === "execution") c.set("principal" as never, { type: "execution", execution: { actorUserId: uuid, spaceId: "s" } } as never);
+    await next();
+  });
+  app.get("/oauth-client", (c) => c.json({
+    oauthClientId: getRequestOAuthClientId(c),
+    meta: applyRequestSourceToMeta(c, { oauthClientId: "forged", custom: 1 }),
+  }));
+  app.route("/me", me);
+
+  const putLocale = (body: unknown, headers: Record<string, string> = {}) =>
+    app.request("/me/locale", { method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const storedLocale = async (uuid: string) => (await query<{ locale: string | null }>(`SELECT locale FROM v2.user_profiles WHERE user_uuid = $1`, [uuid]))[0]?.locale ?? null;
+
+  assert.deepEqual(await (await app.request("/oauth-client", { headers: { "x-client": "studio-oauth-id" } })).json(), {
+    oauthClientId: "studio-oauth-id",
+    meta: { custom: 1, oauthClientId: "studio-oauth-id" },
+  });
+  assert.deepEqual(await (await app.request("/oauth-client", { headers: { "x-principal": "execution", "x-client": "forged" } })).json(), {
+    oauthClientId: null,
+    meta: { custom: 1 },
+  });
+
+  assert.equal(await storedLocale("alice"), null);
+  assert.equal((await putLocale({ locale: "zh-CN", ifUnset: true })).status, 200);
+  assert.equal(await storedLocale("alice"), "zh-CN");
+  assert.equal((await putLocale({ locale: "en", ifUnset: true })).status, 200);
+  assert.equal(await storedLocale("alice"), "zh-CN");
+  assert.equal((await putLocale({ locale: "en" })).status, 200);
+  assert.equal(await storedLocale("alice"), "en");
+  assert.equal((await putLocale({ locale: "en", ifUnset: "yes" })).status, 400);
+
+  assert.equal((await putLocale({ locale: "ja", ifUnset: true }, { "x-user": "newcomer", "x-sub": "logto-new" })).status, 200);
+  assert.equal(await storedLocale("newcomer"), "ja");
+  assert.equal((await putLocale({ locale: "ko" }, { "x-user": "explicit-newcomer", "x-sub": "logto-explicit" })).status, 200);
+  assert.equal(await storedLocale("explicit-newcomer"), "ko");
+  assert.equal((await putLocale({ locale: "ja" }, { "x-user": "ghost" })).status, 404);
 });

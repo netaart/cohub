@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { sessionTurns, spaceMembers, spaceSessions, spaces } from "@cohub/db";
-import { readSessionTurnOrigin } from "@cohub/protocol/model";
+import { readSessionTurnOrigin, readTurnOAuthClientId } from "@cohub/protocol/model";
 import { asc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -39,14 +39,21 @@ const turnsOf = (sessionId: string) => db.select().from(sessionTurns).where(eq(s
 test("a reply wakes the calling Chat's Agent once, back at the caller's depth", async () => {
 	const caller = await chat("Home");
 	const worker = await chat("Design");
-	const { turnId: callerTurnId } = await services.submitPrompt({ ...caller, userId: USER, clientMessageId: crypto.randomUUID(), content: [{ type: "text", text: "plan" }], source: "web" });
+	const { turnId: callerTurnId } = await services.submitPrompt({
+		...caller,
+		userId: USER,
+		clientMessageId: crypto.randomUUID(),
+		content: [{ type: "text", text: "plan" }],
+		source: "web",
+		oauthClientId: "slh760tjdf0aactm96700",
+	});
 	const { turnId } = await services.submitPrompt({
 		...worker,
 		userId: USER,
 		clientMessageId: crypto.randomUUID(),
 		content: [{ type: "text", text: "tidy the header" }],
 		source: "cli",
-		origin: { kind: "prompt", ...caller, turnId: callerTurnId, depth: 1 },
+		origin: { kind: "prompt", ...caller, turnId: callerTurnId, oauthClientId: "slh760tjdf0aactm96700", depth: 1 },
 		reply: { mode: "prompt" },
 	});
 	await db.update(sessionTurns).set({ status: "completed", assistantContent: [{ type: "text", text: "Done." }] }).where(eq(sessionTurns.id, turnId));
@@ -56,5 +63,8 @@ test("a reply wakes the calling Chat's Agent once, back at the caller's depth", 
 	const [, reply, extra] = await turnsOf(caller.sessionId);
 	assert.equal(extra, undefined);
 	assert.deepEqual([reply?.executionKind, readSessionTurnOrigin(reply?.meta)?.depth], ["agent", 0]);
+	assert.equal(readTurnOAuthClientId(reply?.meta), "slh760tjdf0aactm96700");
+	assert.equal((reply?.meta as Record<string, unknown> | null)?.oauthClientId, undefined);
+	assert.equal((reply?.meta as Record<string, unknown> | null)?.requestSource, undefined);
 	assert.deepEqual(reply?.userContent.at(-1), { type: "text", text: "Done." });
 });

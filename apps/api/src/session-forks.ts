@@ -1,6 +1,7 @@
 import { createLogger } from "@cohub/infra/logging";
 import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { SESSION_ARCHIVED_LABEL_SYSTEM_KEY, sanitizeSessionRecordStats, type SessionForkRecord, type SessionTurnSegmentRecord } from "@cohub/protocol/model";
+import { normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import { db } from "./db/index.js";
 import { labelAssignments, labels, sessionForks, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
@@ -144,6 +145,8 @@ type SessionForkInput = {
   sequence?: number;
   title?: string | null;
   createdBy?: string | null;
+  requestSource?: RequestSource | null;
+  oauthClientId?: string | null;
 };
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -211,9 +214,15 @@ export async function createSessionForkInTransaction(tx: Transaction, input: Ses
 
   const childParticipantUserUuids = [createdBy, ...visibleTurnUserUuids];
   const requestedTitle = normalizeSessionTitle(input.title);
+  const requestSource = normalizeRequestSource(input.requestSource);
+  const oauthClientId = typeof input.oauthClientId === "string" && input.oauthClientId.trim()
+    ? input.oauthClientId.trim()
+    : null;
   const childMeta = setSessionParticipantsMeta(
     {
       ...inheritSessionMetaForFork(parent.meta),
+      ...(requestSource ? { requestSource } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
       fork: {
         version: 1,
         kind: "turn",
