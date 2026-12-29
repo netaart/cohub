@@ -411,12 +411,18 @@ export class SessionPatchReducer {
       return { applied: false, reason: "duplicate", state: current };
     }
 
+    // Match the patch encoder's positional fallback before sorting snapshot blocks.
+    const blocks = input.contentBlocks.map((source, index) => {
+      const block = cloneBlock(source);
+      if (getStreamIndex(block) === null) block._meta = { ...block._meta, streamIndex: index };
+      return block;
+    });
     const state: SessionPatchState = {
       ...current,
       spaceId: input.spaceId ?? current.spaceId ?? null,
       sessionId: input.sessionId,
       status: "streaming",
-      contentBlocks: sortBlocksByStreamIndex(input.contentBlocks.map(cloneBlock)),
+      contentBlocks: sortBlocksByStreamIndex(blocks),
       anchorUserMessageId:
         input.anchorUserMessageId ?? current.anchorUserMessageId ?? null,
       patchSeq: input.seq,
