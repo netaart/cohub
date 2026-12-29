@@ -44,6 +44,21 @@ export const RUNTIME_RECOVERY_BATCH_SIZE = 64;
 export const RUNTIME_CATALOG_REFRESH_CHANNEL = "pubsub:runtime:catalog_refresh";
 export const runtimeCatalogRefreshSchema = z.object({ type: z.literal("runtime.catalog.refresh"), spaceId: z.string().uuid(), connectionId: z.string().uuid(), harness: localHarnessSchema });
 export type RuntimeCatalogRefresh = z.infer<typeof runtimeCatalogRefreshSchema>;
+export const RUNTIME_CHAT_IMPORT_CHANNEL = "pubsub:runtime:chat_import";
+export const chatImportFilterSchema = z.object({
+  harness: localHarnessSchema.optional(), nativeSessionId: z.string().trim().min(1).max(512).optional(),
+}).strict();
+export type ChatImportFilter = z.infer<typeof chatImportFilterSchema>;
+export const runtimeChatImportSchema = z.object({
+  type: z.literal("runtime.chat.import"), spaceId: z.string().uuid(), connectionId: z.string().uuid(), filter: chatImportFilterSchema,
+});
+export type RuntimeChatImport = z.infer<typeof runtimeChatImportSchema>;
+export const chatSyncSchema = z.object({
+  harnesses: z.array(localHarnessSchema).max(LOCAL_HARNESSES.length),
+  state: z.enum(["scanning", "importing", "watching", "degraded", "unavailable"]),
+  files: z.int().nonnegative(), done: z.int().nonnegative(), failed: z.int().nonnegative(),
+}).strict();
+export type ChatSync = z.infer<typeof chatSyncSchema>;
 export const runtimeRegistrationKey = (spaceId: string) => `runtime:space:${spaceId}`;
 export const runtimeWorkspaceKey = (spaceId: string) => `runtime:workspace:${spaceId}`;
 export const runtimeDisplaysKey = (spaceId: string) => `runtime:displays:${spaceId}`;
@@ -231,6 +246,7 @@ export const runtimeRegistrationSchema = z.object({
   capabilities: runtimeCapabilitiesSchema,
   client: runtimeClientSchema.optional(),
   limits: runtimeLimitsSchema.optional().catch(undefined),
+  chatSync: chatSyncSchema.optional().catch(undefined),
 });
 export type RuntimeRegistration = z.infer<typeof runtimeRegistrationSchema>;
 
@@ -240,7 +256,7 @@ export function parseRuntimeRegistration(raw: string): RuntimeRegistration | nul
 }
 
 /** Control frames a Gateway accepts beyond the base protocol; older Gateways omit the list. */
-export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "approvalScopes", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks", "nativeRequests", "asks", "turnRunning"] as const;
+export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "approvalScopes", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks", "nativeRequests", "asks", "turnRunning", "chatSync"] as const;
 export const runtimeReadySchema = z.object({ type: z.literal("runtime.ready"), connectionId: z.string().uuid(), features: z.array(z.string()).optional() });
 
 export type RuntimeExecutionIdentity = { spaceId: string; sessionId: string; turnId: string; harness: LocalHarness };
@@ -268,7 +284,7 @@ export type RuntimeStatus = {
   /** Authoritative file-bridge lease; absent on older servers. */
   workspace?: { online: boolean; observedAt: string | null };
   /** Set when a paired machine serves the Space. Its name and folder are in `machines.list()`. */
-  machine?: { os: string; online: boolean };
+  machine?: { os: string; online: boolean; chatSync?: ChatSync };
   observedAt?: string;
 };
 export type RuntimeSessionRecoveryStatus = {
@@ -368,6 +384,7 @@ export const runtimeClientFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("runtime.hello"), version: z.literal(RUNTIME_PROTOCOL_VERSION), spaceId: id, token: z.string().min(1).max(16_384), capabilities: runtimeCapabilitiesSchema, client: runtimeClientSchema.optional() }).strict(),
   /** A changed catalog replaces the registered one without reconnecting. */
   z.object({ type: z.literal("runtime.capabilities"), capabilities: runtimeCapabilitiesSchema }).strict(),
+  z.object({ type: z.literal("runtime.chat.sync"), chatSync: chatSyncSchema }).strict(),
   z.object({ type: z.literal("runtime.limits"), limits: runtimeLimitsSchema }).strict(),
   z.object({ type: z.literal("runtime.recovery"), executions: z.array(runtimePendingExecutionSchema).min(1).max(RUNTIME_RECOVERY_BATCH_SIZE) }).strict(),
   z.object({ type: z.literal("runtime.heartbeat") }),

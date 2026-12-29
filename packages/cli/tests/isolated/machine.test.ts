@@ -40,6 +40,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
   requests.push({ method, path: url.pathname, body, credential: headers.get("x-machine-credential"), authorization: headers.get("authorization") });
   const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
+  if (method === "POST" && url.pathname.endsWith("/runtime/chats/import")) return json({ accepted: true }, 202);
   if (method === "POST" && url.pathname === "/api/me/machines/pairings") return json({ code: "ABCD-EFGH-JKMN", expiresAt: "2026-12-17T00:10:00.000Z" }, 201);
   if (method === "POST" && url.pathname === "/api/machines/enroll") return json({ machine: { id: "m-1", name: "studio" }, credential: "chm_secret" }, 201);
   if (method === "GET" && url.pathname === "/api/me/machines/discover") return json({ machines: [{ name: "studio", online: true }, { name: "alice/gpu", online: false }] });
@@ -155,6 +156,14 @@ test("serve allows a folder on this computer and makes it a new local Space", as
   const before = requests.length;
   await run("serve", folder);
   assert.equal(requests.slice(before).filter((request) => request.method !== "GET").length, 0);
+});
+
+test("import targets a running Machine Space without a local Runtime binding", async () => {
+  const id = crypto.randomUUID();
+  const output = await run("import", "--space", id, "--harness", "codex", "--session", "video", "--json");
+  assert.deepEqual(JSON.parse(output), { accepted: true });
+  assert.equal(requests.at(-1)?.path, `/api/spaces/${id}/runtime/chats/import`);
+  assert.deepEqual(requests.at(-1)?.body, { harness: "codex", nativeSessionId: "video" });
 });
 
 test("ports and folders of another of your machines are allowed from here", async () => {

@@ -216,11 +216,12 @@ export function registerRuntime(program: Command) {
           archives.pendingCount(), archives.failedCaptureCount(),
         ]);
         // A corrupt native sync config must never take down the whole status report.
-        const nativeSync = identity ? await readNativeConfig(stateRoot, identity).then((config) => ({ config, error: null as string | null }), (error: unknown) => ({ config: null, error: serializeDiagnosticError(error).message })) : { config: null, error: null as string | null };
+        const nativeSync = identity && !remote.value?.machine ? await readNativeConfig(stateRoot, identity).then((config) => ({ config, error: null as string | null }), (error: unknown) => ({ config: null, error: serializeDiagnosticError(error).message })) : { config: null, error: null as string | null };
         const result = { ...remote.value, spaceId, local, remote: remote.value, remoteError: remote.error, diagnosticsPath: runtimeDiagnosticsDirectory(stateRoot), pendingLocalArchives, failedLocalArchives, nativeSync: nativeSync.config, nativeSyncError: nativeSync.error, native: local?.native ?? null };
         if (jsonRequested(options)) outJson(result);
         else {
-          if (local) printRuntimeSummary(local);
+          if (remote.value?.machine) process.stdout.write(`Space  ${spaceId}\n`);
+          else if (local) printRuntimeSummary(local);
           else process.stdout.write(`Local process  Not running\nSpace  ${spaceId}\nLogs  ${result.diagnosticsPath}\n`);
           process.stdout.write(`Server  ${remote.error ? `Unknown — ${remote.error}` : remote.value?.machine ? remote.value.online ? "Served by a machine" : "Machine not serving this Space" : remote.value?.online ? "Harness connected" : "Offline"}\nArchives  ${pendingLocalArchives} pending · ${failedLocalArchives} failed\n`);
           for (const [harness, accounts] of Object.entries(remote.value?.limits ?? {})) {
@@ -228,7 +229,10 @@ export function registerRuntime(program: Command) {
           }
           const displays = remote.value?.displays ?? [];
           if (displays.length) process.stdout.write(`Displays  ${displays.map((display) => `${display.name || display.id} ${display.width}x${display.height}${display.needs?.length ? ` (needs ${display.needs.join(", ")})` : display.input ? "" : " (view only)"}`).join(" · ")}\n`);
-          process.stdout.write(formatNativeSync(nativeSync.config, local?.native, nativeSync.error));
+          if (remote.value?.machine) {
+            const sync = remote.value.machine.chatSync;
+            process.stdout.write(sync ? `Chat sync  ${sync.state} · ${sync.harnesses.join(", ")}\nImport  ${sync.done}/${sync.files} files · ${sync.failed} failed\n` : "Chat sync  Not reported\n");
+          } else process.stdout.write(formatNativeSync(nativeSync.config, local?.native, nativeSync.error));
         }
       } catch (cause) { reportFailure(cause); }
     });

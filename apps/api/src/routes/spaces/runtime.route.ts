@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { RUNTIME_CATALOG_REFRESH_CHANNEL, displaysSnapshotSchema, fileWatcherStatusSchema, runtimeDisplaysKey, isLocalHarness, runtimeStopConfirmationSchema, runtimeWorkspaceKey, approvalDecisionSchema, APPROVAL_DECISIONS, runtimeWorkspaceStatus } from "@cohub/protocol";
+import { RUNTIME_CHAT_IMPORT_CHANNEL, chatImportFilterSchema, RUNTIME_CATALOG_REFRESH_CHANNEL, displaysSnapshotSchema, fileWatcherStatusSchema, runtimeDisplaysKey, isLocalHarness, runtimeStopConfirmationSchema, runtimeWorkspaceKey, approvalDecisionSchema, APPROVAL_DECISIONS, runtimeWorkspaceStatus } from "@cohub/protocol";
 import { useAuth, requireValidId, authzDenied, getAppSessionPrincipal, getExecutionPrincipal, getPreviewSessionPrincipal } from "../../lib/middleware.js";
 import { getSpaceSandboxBySpaceId } from "../../space-sandboxes.js";
 import { hasPermission } from "../../permissions.js";
@@ -12,6 +12,27 @@ import { redisCommandClient } from "../../redis.js";
 const router = new Hono();
 
 router.route("/:id/runtime/archives", runtimeArchivesRouter);
+
+router.post("/:id/runtime/chats/import", async (c) => {
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  const spaceId = c.req.param("id");
+  if (!requireValidId(spaceId)) return c.json({ message: "Space not found" }, 404);
+  if (!(await hasPermission(user, "sandbox.manage", { spaceId }))) return authzDenied(c);
+  if (getAppSessionPrincipal(c) || getPreviewSessionPrincipal(c)) return authzDenied(c);
+  const parsed = chatImportFilterSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ message: "Invalid chat import filter" }, 400);
+  const [sandbox, registration] = await Promise.all([getSpaceSandboxBySpaceId(spaceId), getRuntimeRegistration(spaceId)]);
+  if (!sandbox?.machineId || sandbox.status !== "ready" || !registration?.chatSync) return c.json({ accepted: false });
+  if (registration.ownerUserId !== user.uuid) return authzDenied(c);
+  const { chatSync, connectionId } = registration;
+  if (!chatSync.harnesses.length || (parsed.data.harness && !chatSync.harnesses.includes(parsed.data.harness))
+    || chatSync.state === "scanning" || chatSync.state === "importing") return c.json({ accepted: false });
+  const subscribers = await redisCommandClient.publish(RUNTIME_CHAT_IMPORT_CHANNEL, JSON.stringify({
+    type: "runtime.chat.import", spaceId, connectionId, filter: parsed.data,
+  }));
+  return subscribers ? c.json({ accepted: true }, 202) : c.json({ accepted: false });
+});
 
 router.post("/:id/runtime/models/:harness/refresh", async (c) => {
   const user = useAuth(c);

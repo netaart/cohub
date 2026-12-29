@@ -23,13 +23,15 @@ type Worker = Served & { child: ChildProcess | null; startingUntil: number; star
 const log = (level: "INFO" | "WARN" | "ERROR", msg: string, data: Record<string, unknown> = {}) =>
   process.stdout.write(`${JSON.stringify({ time: new Date().toISOString(), level, msg, ...data })}\n`);
 
+export const servedSpacesPath = () => machineConfigPath().replace(/\.json$/, "-spaces.json");
+
 /** The folders sandboxd serves, as it records them, that this computer's user still allows. */
 export function servedSpaces(): Served[] {
   const config = readMachineConfig();
   if (!config) return [];
   let served: Served[];
   try {
-    served = JSON.parse(readFileSync(machineConfigPath().replace(/\.json$/, "-spaces.json"), "utf8")) as Served[];
+    served = JSON.parse(readFileSync(servedSpacesPath(), "utf8")) as Served[];
   } catch {
     return [];
   }

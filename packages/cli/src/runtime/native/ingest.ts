@@ -1,6 +1,6 @@
 import { appendFile, mkdir, open, readFile, readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { NATIVE_INGEST_MAX_TURNS, SETTLED_TURN_STATUSES, type NativeCaller, type NativeTrigger, type NativeIngestResult, type NativeIngestTurn, type NativeRuntimeEvent, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessagesResult } from "@neta-art/cohub";
+import { NATIVE_INGEST_MAX_TURNS, SETTLED_TURN_STATUSES, type ChatSync, type NativeCaller, type NativeTrigger, type NativeIngestResult, type NativeIngestTurn, type NativeRuntimeEvent, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessagesResult } from "@neta-art/cohub";
 import { acceptsDirectory, acceptsTranscript, readSessionHeader, readTranscript, transcriptRoots, type Harness, type NativeTranscript, type NativeTranscriptTurn, type SessionHeader, type ThreadKind, type ThreadParent } from "./adapters.js";
 import { SizeLimitError } from "./transcript.js";
 import { nativeTurnId } from "./identity.js";
@@ -219,12 +219,16 @@ export class NativeIngest {
   private enabledAt: string;
   private watching: AbortSignal | null = null;
   private nested: string[] = [];
+  private history: "pending" | "scanning" | "ready" | "failed" = "pending";
+  private watchFailed = false;
+  onChatSyncChange?: () => void;
 
   constructor(private readonly options: {
     spaceId: string;
     cwd: string;
     harnesses: Harness[];
     enabledAt: string;
+    autoImport?: boolean;
     root: string;
     archives: RuntimeArchiveStore;
     hooks?: IngestHooks;
@@ -447,23 +451,48 @@ export class NativeIngest {
     return null;
   }
 
+  chatSync(): ChatSync {
+    const { files, done, failed } = this.job;
+    let state: ChatSync["state"] = "watching";
+    if (!this.harnesses.length) state = "unavailable";
+    else if (this.history === "scanning") state = "scanning";
+    else if (this.history === "failed") state = "degraded";
+    else if (this.job.state === "running") state = "importing";
+    else if (this.watchFailed || failed.length || this.failures.size || this.oversized.size) state = "degraded";
+    return { harnesses: this.harnesses, files, done, failed: failed.length, state };
+  }
+
   async scan(): Promise<void> {
+    if (this.options.autoImport && this.history !== "ready") {
+      await this.startImport({}, DEFAULT_IMPORT_CONCURRENCY, "startup");
+      return;
+    }
+    this.enqueueLive(await discoverTranscripts(this.options.cwd, this.harnesses));
+    if (this.job.state === "running") await this.startImport(this.job.filter, this.job.concurrency, "resume");
+  }
+
+  private enqueueLive(files: PlannedCandidate[]) {
     const enabledAt = Date.parse(this.enabledAt);
-    for (const candidate of await discoverTranscripts(this.options.cwd, this.harnesses)) {
+    for (const candidate of files) {
       const state = this.states.get(candidate.path);
       if (state ? !this.unchanged(state, candidate) : candidate.mtimeMs >= enabledAt) this.live.set(candidate.path, this.live.get(candidate.path) ?? false);
     }
     this.drainLive();
-    if (this.job.state === "running") await this.startImport(this.job.filter, this.job.concurrency, { resume: true });
   }
 
-  /** `resume` is automatic resumption: it skips file versions that already hit a size limit, which only an explicit import retries. */
-  async plan(filter: ImportFilter = {}, signal?: AbortSignal, options: { resume?: boolean } = {}): Promise<PlannedCandidate[]> {
+  private discover(filter: ImportFilter, signal?: AbortSignal) {
     const harnesses = this.harnesses.filter((harness) => !filter.harnesses?.length || filter.harnesses.includes(harness));
-    const candidates = await discoverTranscripts(this.options.cwd, harnesses, { headers: true, nested: this.nested, signal });
+    return discoverTranscripts(this.options.cwd, harnesses, { headers: true, nested: this.nested, signal });
+  }
+
+  async plan(filter: ImportFilter = {}, signal?: AbortSignal, options: { resume?: boolean } = {}): Promise<PlannedCandidate[]> {
+    return this.untracked(await this.discover(filter, signal), filter, options.resume);
+  }
+
+  private untracked(candidates: PlannedCandidate[], filter: ImportFilter, resume = false) {
     // A transcript whose first read failed is still untracked (size -1), so a later import retries it.
     return candidates.filter((candidate) => (this.states.get(candidate.path)?.size ?? -1) < 0 && !this.live.has(candidate.path)
-      && !(options.resume && this.oversized.get(candidate.path) === fileVersion(candidate))
+      && !this.busy.has(candidate.path) && !(resume && this.oversized.get(candidate.path) === fileVersion(candidate))
       && (!filter.nativeSessionId || candidate.nativeSessionId === filter.nativeSessionId || candidate.parentNativeSessionId === filter.nativeSessionId));
   }
 
@@ -471,8 +500,22 @@ export class NativeIngest {
    * Start or resume a backfill. What was imported is tracked, so resuming simply plans again; the
    * server recognizes any Turn it already has, so an interrupted batch is never duplicated.
    */
-  async startImport(filter: ImportFilter = {}, concurrency = DEFAULT_IMPORT_CONCURRENCY, options: { resume?: boolean } = {}): Promise<ImportJob> {
-    const queue = await this.plan(filter, undefined, options);
+  async startImport(filter: ImportFilter = {}, concurrency = DEFAULT_IMPORT_CONCURRENCY, mode: "startup" | "resume" | "manual" = "manual"): Promise<ImportJob> {
+    if (this.options.autoImport && (this.history === "scanning" || (mode === "manual" && this.job.state === "running"))) return { ...this.job };
+    this.history = "scanning";
+    this.onChatSyncChange?.();
+    let files: PlannedCandidate[];
+    try {
+      files = await this.discover(filter, this.watching ?? undefined);
+      this.history = "ready";
+    } catch (error) {
+      this.history = "failed";
+      this.onChatSyncChange?.();
+      throw error;
+    }
+    // One discovery feeds both live changes and missing history on startup.
+    if (mode === "startup") this.enqueueLive(files);
+    const queue = this.untracked(files, filter, mode !== "manual");
     const resuming = this.job.state === "running" || this.job.state === "paused";
     const same = resuming && JSON.stringify(this.job.filter) === JSON.stringify(filter);
     const base = same ? this.job : { ...this.job, done: 0, turns: 0, bytes: 0, failed: [], startedAt: new Date().toISOString() };
@@ -517,10 +560,11 @@ export class NativeIngest {
           timer.unref?.();
         });
         // An overflowed or failed watch cannot say what changed; a scan finds out once.
-        watcher.on("error", (error) => { this.report(root, error); void this.scan().catch(() => undefined); });
+        watcher.on("error", (error) => { this.watchFailed = true; this.onChatSyncChange?.(); this.report(root, error); void this.scan().catch(() => undefined); });
         signal.addEventListener("abort", () => watcher.close(), { once: true });
         this.watchers.push(watcher);
       } catch (error) {
+        this.watchFailed = true;
         // Without a watch, transcripts sync when the Runtime (re)connects or the control plane reports.
         this.options.hooks?.onError?.(error, { path: root, harness });
       }
@@ -577,16 +621,19 @@ export class NativeIngest {
       const [path, force] = this.live.entries().next().value as [string, boolean];
       this.live.delete(path);
       this.runningLive += 1;
-      void this.sync(path, "live", force).then(() => { this.failures.delete(path); }, (error) => this.retryLater(path, error))
+      void this.sync(path, "live", force).then(() => {
+        if (this.failures.delete(path) && !this.failures.size) this.onChatSyncChange?.();
+      }, (error) => this.retryLater(path, error))
         .finally(() => { this.runningLive -= 1; this.drainLive(); });
     }
   }
 
   private retryLater(path: string, error: unknown): void {
     this.report(path, error);
+    this.onChatSyncChange?.();
     if (this.stopped || !this.transport || error instanceof SizeLimitError) return;
     const attempts = (this.failures.get(path) ?? 0) + 1;
-    if (attempts > RETRY_ATTEMPTS) { this.failures.delete(path); return; }
+    if (attempts > RETRY_ATTEMPTS) { this.failures.set(path, 0); return; }
     this.failures.set(path, attempts);
     this.recheck(path, Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (attempts - 1)));
   }
@@ -603,7 +650,7 @@ export class NativeIngest {
       this.importing.add(conversation);
       this.runningImport += 1;
       // A failed conversation is retried by the next `runtime import`.
-      void this.sync(candidate.path, "import", true).catch((error) => {
+      void this.sync(candidate.path, "import", true).then(() => this.failures.delete(candidate.path)).catch((error) => {
         this.report(candidate.path, error);
         if (this.job.failed.length < IMPORT_FAILURES_KEPT) this.job.failed.push({ path: candidate.path, message: error instanceof Error ? error.message : String(error) });
       }).finally(() => {
@@ -1047,6 +1094,7 @@ export class NativeIngest {
 
   private markJobDirty(): void {
     this.jobDirty = true;
+    this.onChatSyncChange?.();
     this.scheduleWrite();
   }
 

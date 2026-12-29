@@ -75,8 +75,8 @@ async function workspace() {
   const codexPath = (id: string) => join(root, "codex-home", "sessions", "2026", "01", "01", `rollout-2026-01-01T00-00-00-${id}.jsonl`);
   const claudePath = (cwd: string, id: string) => join(root, "claude", "projects", claudeProjectName(cwd), `${id}.jsonl`);
   const workbuddyPath = (cwd: string, id: string) => join(root, "codebuddy", "projects", workbuddyProjectName(cwd), `${id}.jsonl`);
-  const ingest = (options: { cwd?: string; enabledAt?: string; harnesses?: Synced[]; hooks?: IngestHooks } = {}) => new NativeIngest({
-    spaceId: SPACE, cwd: options.cwd ?? project, harnesses: options.harnesses ?? ["pi", "codex"], enabledAt: options.enabledAt ?? new Date(0).toISOString(),
+  const ingest = (options: { cwd?: string; autoImport?: boolean; enabledAt?: string; harnesses?: Synced[]; hooks?: IngestHooks } = {}) => new NativeIngest({
+    spaceId: SPACE, cwd: options.cwd ?? project, autoImport: options.autoImport, harnesses: options.harnesses ?? ["pi", "codex"], enabledAt: options.enabledAt ?? new Date(0).toISOString(),
     root: join(root, "state"), archives: new RuntimeArchiveStore(join(root, "state", "archives"), null), hooks: options.hooks,
   });
   const write = async (path: string, content: string, mtime?: Date) => {
@@ -107,9 +107,9 @@ test("discovery covers the project and its subdirectories, skips Codex's own thr
   } finally { await w.cleanup(); }
 });
 
-test("native scan and import sync root and child sessions while excluding nested bindings", async () => {
+for (const autoImport of [false, true]) test(`${autoImport ? "machine" : "manual"} import syncs VS Code history and live chats but excludes nested Spaces`, async () => {
   const w = await workspace();
-  const ingest = w.ingest({ enabledAt: "2026-01-01T00:00:00Z", harnesses: ["codex"] });
+  const ingest = w.ingest({ autoImport, enabledAt: "2026-01-01T00:00:00Z", harnesses: ["codex"] });
   try {
     const server = fakeServer();
     const child = join(w.project, "sub");
@@ -118,18 +118,21 @@ test("native scan and import sync root and child sessions while excluding nested
     const live = randomUUID(), history = randomUUID(), excluded = randomUUID(), sibling = randomUUID();
     const recent = new Date("2026-01-02T00:00:00Z");
     await w.write(w.codexPath(live), codexRollout(live, w.project, ["live"]), recent);
-    await w.write(w.codexPath(history), codexRollout(history, child, ["history"]), new Date("2025-01-01T00:00:00Z"));
+    await w.write(w.codexPath(history), codexRollout(history, child, ["history"], { source: "vscode" }), new Date("2025-01-01T00:00:00Z"));
     await w.write(w.codexPath(excluded), codexRollout(excluded, join(nested, "child"), ["excluded"]), recent);
     await w.write(w.codexPath(sibling), codexRollout(sibling, `${w.project}-other`, ["sibling"]), recent);
     await ingest.load();
     ingest.connect(server.transport);
     await until(() => server.turns.has(turnIdOf("codex", live, "live")) && ingest.status().live === 0);
-    assert.equal(server.turns.size, 1);
-    assert.deepEqual((await ingest.plan()).map((item) => item.nativeSessionId), [history]);
-    await ingest.startImport();
+    if (!autoImport) {
+      assert.equal(server.turns.size, 1);
+      assert.deepEqual((await ingest.plan()).map((item) => item.nativeSessionId), [history]);
+      await ingest.startImport();
+    }
     await until(() => ingest.status().import.state === "done");
     assert.equal(server.turns.size, 2);
     assert(server.turns.has(turnIdOf("codex", history, "history")));
+    assert.equal((await ingest.startImport()).files, 0);
   } finally { await ingest.close(AbortSignal.timeout(2_000)); await w.cleanup(); }
 });
 

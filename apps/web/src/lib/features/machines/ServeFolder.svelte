@@ -96,6 +96,7 @@ async function serve(event: SubmitEvent) {
 		</FolderBrowser>
 		<label for="{id}-name" class="mt-4 block text-[12px] text-text-secondary">{m.machines_folders_space_name({}, { locale })}</label>
 		<input id="{id}-name" type="text" class="mt-1.5 h-10 w-full min-w-0 rounded-[6px] border border-border-subtle bg-bg-input px-2.5 text-[16px] text-text-primary outline-none transition-colors placeholder:text-text-placeholder focus:border-brand/50 disabled:opacity-50 sm:h-8 sm:text-[13px]" bind:value={spaceName} placeholder={current ? folderName(current) : ""} maxlength="120" autocomplete="off" disabled={serving || !servable || !!served} />
+		{#if owned && !served}<p class="mt-2 text-[12px] leading-5 text-text-secondary">{m.runtime_chats_notice({}, { locale })}</p>{/if}
 		{#if error}<p role="alert" class="mt-2 text-[12px] leading-5 text-error-soft break-words">{error}</p>{/if}
 		<div class="mt-4 flex items-center justify-end gap-2">
 			{#if served}

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   RUNTIME_MAX_FRAME_BYTES,
   RUNTIME_PROTOCOL_VERSION,
+  runtimeChatImportSchema,
   runtimeCatalogRefreshSchema,
   runtimeCapabilitiesSchema,
   runtimeCommandSchema,
@@ -63,6 +64,7 @@ export type Execution = {
 };
 
 export type RuntimeConnectionOptions = {
+  machine?: boolean;
   spaceId: string;
   cwd: string;
   url: string;
@@ -382,6 +384,17 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     clearTimeout(limitsTimer);
     limitsTimer = setTimeout(publishLimits, LIMITS_PUBLISH_DELAY_MS);
   });
+  const ingest = options.executor.ingest;
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastSync: ReturnType<typeof ingest.chatSync> | undefined;
+  const publishSync = () => {
+    syncTimer = undefined;
+    const chatSync = ingest.chatSync();
+    if (isDeepStrictEqual(lastSync, chatSync)) return;
+    try { send({ type: "runtime.chat.sync", chatSync }); lastSync = chatSync; }
+    catch (error) { log("warn", "runtime.chat_sync_failed", { error: serializeDiagnosticError(error) }, { connectionId }); }
+  };
+  const scheduleSync = () => { syncTimer ??= setTimeout(publishSync, 2_000); };
   const shutdown = () => {
     for (const execution of executions.values()) execution.controller.abort();
     closeTransport();
@@ -530,6 +543,8 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     const executionMustStop = options.signal.aborted || fatal || conflict;
     if (options.announce.current === announceHere) options.announce.current = null;
     if (options.catalog.publish === publishCatalog) options.catalog.publish = null;
+    if (ingest?.onChatSyncChange === scheduleSync) ingest.onChatSyncChange = undefined;
+    clearTimeout(syncTimer);
     offLimits();
     clearTimeout(limitsTimer);
     for (const requestId of [...deliveries.keys()]) detach(requestId);
@@ -606,6 +621,10 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         nativeChannelReady = true;
         capabilitiesFrame = frame.features?.includes("capabilities") === true;
         options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, approvalScopes: frame.features?.includes("approvalScopes") === true, asks: frame.features?.includes("asks") === true, nativeMessages: frame.features?.includes("nativeMessages") === true, nativeTriggers: frame.features?.includes("nativeTriggers") === true, nativeTasks: frame.features?.includes("nativeTasks") === true, nativeRequests: frame.features?.includes("nativeRequests") === true });
+        if (options.machine && frame.features?.includes("chatSync")) {
+          ingest.onChatSyncChange = scheduleSync;
+          publishSync();
+        }
         options.onReady();
         options.announce.current = announceHere;
         options.catalog.publish = publishCatalog;
@@ -632,6 +651,15 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       if (raw.type === "runtime.handoff") {
         if (handoffPending) handoffPending.resolve();
         else closeTransport();
+        return;
+      }
+      if (raw.type === "runtime.chat.import") {
+        const frame = runtimeChatImportSchema.parse(raw);
+        if (options.machine && frame.connectionId === connectionId && frame.spaceId === options.spaceId) {
+          const { harness, nativeSessionId } = frame.filter;
+          void ingest.startImport({ harnesses: harness ? [harness] : undefined, nativeSessionId })
+            .catch((error) => log("warn", "native.import_failed", { error: serializeDiagnosticError(error) }));
+        }
         return;
       }
       if (raw.type === "runtime.catalog.refresh") {

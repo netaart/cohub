@@ -63,7 +63,8 @@ cohub machine disallow ~/projects            # 在那台电脑上运行：从中
 机器上的 Space 和其他本地 Space 一样：电脑上安装的 Claude Code、Codex、Pi 等 Harness 会和 Cohub 一起出现在输入框的模型选择器里，使用它们自己的登录和模型。点 Space 里的电脑图标，可以看到已连接的 Harness。
 
 - 新安装或登录某个 Harness 后，在那台电脑上运行 `cohub machine down && cohub machine up`。
-- 想同时看到在电脑终端里开始的对话，在那台电脑上运行 `cohub machine serve <文件夹>` 并同意同步。
+- 你自己的 Space 会自动导入文件夹内的历史对话，持续同步新对话，包括在 VS Code 里开始的对话。已单独开成 Space 的子文件夹除外。历史对话可能含有敏感信息，有对话查看权限的成员也能看到。
+- 在已打开的 Space 里点电脑图标可查看同步状态，点**导入历史对话**可补导遗漏的记录。命令行使用 `cohub machine import -s <space>`（可加 `--harness codex --session <原生会话 ID>`），用 `cohub runtime status -s <space>` 看状态。
 - 你把电脑共享给别人后，对方的 Space 只能使用 Cohub，不会从选择器里消耗你的 Claude 或 Codex 额度。对方在这台电脑上运行的命令仍以你的用户身份执行。
 - 如果一个都没有出现，在那台电脑上更新 Cohub：`npm install -g @neta-art/cohub-cli@latest && cohub machine down && cohub machine up`。
 

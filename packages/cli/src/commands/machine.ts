@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { arch, platform, userInfo } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { CohubHttpClient, type Machine, type MachineRun, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
+import { isLocalHarness, CohubHttpClient, type Machine, type MachineRun, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
 import { type Command, Option } from "commander";
 import { readAuthSession } from "../auth.js";
 import { createClient } from "../client.js";
@@ -32,17 +32,13 @@ import {
 import { registerMachineDisplay } from "../machine/display.js";
 import { registerMachineCopy } from "../machine/copy.js";
 import { registerMachineHarnesses, startMachineHarnesses } from "../machine/harnesses.js";
-import { machineIdentity } from "../machine/runtime-access.js";
 import { registerMachineLogs } from "../machine/logs.js";
 import { machineBasename, normalizeMachineRoot } from "../machine/root.js";
 import { registerMachineService, removeService, serviceAllowed, serviceInstalled, startService } from "../machine/service.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
-import { installedHarnesses } from "../runtime/harnesses/index.js";
-import { controlRuntimeInstance, runtimeInstanceDirectory } from "../runtime/instance.js";
-import { ensureNativeSync } from "../runtime/native/attach.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
-import { currentIdentityKey, resolveSpaceRef } from "../space.js";
+import { currentIdentityKey, resolveSpace, resolveSpaceRef } from "../space.js";
 import { CLI_VERSION } from "../version.js";
 import { ensureSandboxdBinary } from "./sandboxd-binary.js";
 
@@ -152,20 +148,13 @@ type PairingChoices = { yes?: boolean; display: boolean; service: boolean };
 const consentToPairing = ({ yes, display, service }: PairingChoices) => confirm(
   [
     `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`,
+    "Your Spaces automatically import and sync local Harness chats in their folders, including earlier conversations.",
     display && "The machine's owner can view this screen, click and type on it.",
     service && "Cohub runs in the background and starts again after this computer restarts.",
   ].filter(Boolean).join("\n"),
   "Pair this computer?",
   yes,
 );
-
-/** Offers to sync the folder's own Harness chats, as `cohub runtime up` does; only a person at the terminal can agree. */
-async function offerNativeSync(machineId: string, spaceId: string, root: string) {
-  if (!process.stdin.isTTY || process.env.COHUB_EXECUTION_TOKEN) return;
-  const identity = machineIdentity(machineId);
-  await ensureNativeSync({ root, spaceId, identity, harnesses: await installedHarnesses(root, {}) });
-  await controlRuntimeInstance(runtimeInstanceDirectory(identity, spaceId), "reload").catch(() => undefined);
-}
 
 const consentToSharing = (name: string, username: string, yes: boolean | undefined) => confirm(
   `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Their commands run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows, and can read that user's Cohub sign-in and machine config. Anyone ${username} lets prompt in their Spaces can also run commands on it.`,
@@ -262,6 +251,22 @@ export function registerMachine(program: Command): void {
   registerMachineCopy(cmd);
   registerMachineLogs(cmd);
   registerMachineHarnesses(cmd);
+  cmd.command("import")
+    .description("Import missing local chats into a Space served by your machine")
+    .option("-s, --space <space>", "Target Space: ID, slug, or username/slug")
+    .option("--harness <name>", "Filter by local Harness")
+    .option("--session <id>", "Filter by native session ID")
+    .option("--json", "JSON output")
+    .action(async (options: { harness?: string; session?: string; json?: boolean }, command: Command) => {
+      const spaceId = await resolveSpace(command);
+      const { harness, session } = options;
+      if (harness !== undefined && !isLocalHarness(harness)) return error(`Unknown local Harness: ${harness}`);
+      const result = await createClient().space(spaceId).importMachineChats({ harness, nativeSessionId: session }).catch(handleHttp);
+      if (jsonRequested(options)) outJson(result);
+      else if (result.accepted) ok(`Import requested. Check progress with cohub runtime status -s ${spaceId}`);
+      else error("Import unavailable", `Check the machine, Harness and active imports with cohub runtime status -s ${spaceId}`);
+      if (!result.accepted) process.exitCode = 1;
+    });
 
   cmd
     .command("list", { isDefault: true })
@@ -472,7 +477,6 @@ export function registerMachine(program: Command): void {
       if (existing && !options.space) {
         if (jsonRequested(options)) return outJson({ spaceId: existing.id, root, machine: machine.name });
         ok(`${machine.name} already serves ${root}\n    ${runtimeWebUrl(existing.id)}`);
-        if (folder && !("owner" in machine)) await offerNativeSync(machine.id, existing.id, folder);
         return;
       }
       const identity = currentIdentityKey();
@@ -494,7 +498,6 @@ export function registerMachine(program: Command): void {
       }
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
-      if (folder && !("owner" in machine)) await offerNativeSync(machine.id, spaceId, folder);
       if ("owner" in machine) {
         process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, ask ${userLabel(machine.owner)} to run \`cohub machine allow ${root}\` on it\n`);
       }

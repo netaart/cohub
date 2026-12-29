@@ -321,9 +321,11 @@ test("a Space's Runtime status follows its machine and names neither it nor its 
   await serving([{ spaceId }]);
   assert.equal(runtimeEvents(), 0);
   const capabilities = { harnesses: ["claude" as const], models: [] };
-  const registration = { version: 1, spaceId, connectionId: crypto.randomUUID(), runtimeId: crypto.randomUUID(), endpoint: "ws://gateway", ownerUserId: "owner-runtime", capabilities };
+  const chatSync = { harnesses: ["claude"], state: "importing", files: 3, done: 1, failed: 0 };
+  const registration = { version: 1, spaceId, connectionId: crypto.randomUUID(), runtimeId: crypto.randomUUID(), endpoint: "ws://gateway", ownerUserId: "owner-runtime", capabilities, chatSync };
   const row = { machineId: machine.id, status: "ready" };
   const running = await machines.machineRuntimeStatus(row, registration as unknown as Parameters<typeof machines.machineRuntimeStatus>[1]);
+  assert.deepEqual(running.machine?.chatSync, chatSync);
   assert.deepEqual([running.capabilities, running.runtimeId], [capabilities, registration.runtimeId]);
 
   await serving([{ spaceId, error: "cannot open /home/private" }]);
