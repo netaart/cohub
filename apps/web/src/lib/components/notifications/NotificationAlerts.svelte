@@ -26,7 +26,7 @@ $effect(() => syncHostBadge(toasts.length));
 
 $effect(() => {
 	if (!authStore.isAuthenticated || !authStore.userUuid) return;
-	syncNotificationLocale(locale, { system: localePreference === "system" });
+	syncNotificationLocale(locale, { ifUnset: localePreference === "system" });
 	devicePush.syncLocale(locale);
 });
 

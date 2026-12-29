@@ -14,10 +14,6 @@ import {
 } from "#lib/notifications/device.ts";
 import { inbox } from "#lib/notifications/inbox.svelte.ts";
 import {
-	createNotificationLocaleSync,
-	type NotificationLocaleSyncOptions,
-} from "#lib/notifications/locale-sync.ts";
-import {
 	devicePush,
 	pushDisabledHere,
 } from "#lib/notifications/push.svelte.ts";
@@ -43,15 +39,54 @@ export type NotificationToast = Sent & {
 
 type PromptState = { promptedAt?: number; dismissals?: number };
 
-const syncAccountLocale = createNotificationLocaleSync({
-	setLocale: (locale, options) => sdk.notifications.setLocale(locale, options),
-});
+let localeSync: Promise<void> = Promise.resolve();
+let pendingLocaleKey = "";
+let pendingLocaleToken: string | null = null;
 
 export function syncNotificationLocale(
 	locale: string,
-	options?: NotificationLocaleSyncOptions,
+	options: { ifUnset?: boolean; force?: boolean } = {},
 ) {
-	void syncAccountLocale(authStore.userUuid, locale, options);
+	const userUuid = authStore.userUuid;
+	if (!userUuid || !locale) return;
+	const key = `cohub:notification-locale:${userUuid}`;
+	const token = options.ifUnset ? locale : `explicit:${locale}`;
+	if (!options.force) {
+		let stored = pendingLocaleKey === key ? pendingLocaleToken : null;
+		if (!stored) {
+			try {
+				stored = localStorage.getItem(key);
+			} catch {}
+		}
+		if (
+			stored === token ||
+			(options.ifUnset && stored === `explicit:${locale}`)
+		) {
+			return;
+		}
+	}
+	pendingLocaleKey = key;
+	pendingLocaleToken = token;
+	localeSync = localeSync
+		.then(() =>
+			sdk.notifications.setLocale(
+				locale,
+				options.ifUnset ? { ifUnset: true } : undefined,
+			),
+		)
+		.then(() => {
+			try {
+				localStorage.setItem(key, token);
+				if (pendingLocaleKey === key && pendingLocaleToken === token) {
+					pendingLocaleToken = null;
+				}
+			} catch {}
+		})
+		.catch(() => {
+			if (pendingLocaleKey === key && pendingLocaleToken === token) {
+				pendingLocaleToken = null;
+			}
+		});
 }
 
 const promptKey = () =>

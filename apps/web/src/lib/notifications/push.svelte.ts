@@ -7,7 +7,6 @@ import {
 import { requestHostPermission } from "#lib/host-permissions.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { getDeviceId } from "#lib/notifications/device.ts";
-import { createPushRegistrationSync } from "#lib/notifications/push-sync.ts";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 
@@ -74,52 +73,57 @@ class DevicePush {
 	mode = $state<DevicePushMode>("off");
 	#config: NotificationConfig | null = null;
 	#started: Promise<void> | null = null;
-	#sync = createPushRegistrationSync({
-		getDeviceId,
-		getLocale,
-		isDisabled: pushDisabledHere,
-		registerTarget: (target) => sdk.notifications.registerPushTarget(target),
-		updateTargetLocale: (deviceId, locale) =>
-			sdk.notifications.updatePushTargetLocale(deviceId, locale),
-		unregisterTarget: (deviceId) =>
-			sdk.notifications.unregisterPushTarget(deviceId),
-		unsubscribeLocal: () =>
-			serviceWorkerRegistration()
-				.then((registration) => registration?.pushManager.getSubscription())
-				.then((subscription) => subscription?.unsubscribe()),
-		forgetTimeoutMs: FORGET_TIMEOUT_MS,
-		onRefreshError: (error) =>
-			console.warn("[notifications] push locale sync failed", error),
-	});
+	#registeredLocale: string | null = null;
 
 	start() {
-		const epoch = this.#sync.epoch;
-		this.#started ??= this.#sync.enqueue(() =>
-			this.#resolve({ subscribe: false, epoch }),
-		);
+		this.#started ??= this.#resolve({ subscribe: false });
 		return this.#started;
 	}
 
 	syncLocale(locale: string) {
-		this.#sync.syncLocale(locale);
+		if (
+			this.mode !== "push" ||
+			pushDisabledHere() ||
+			this.#registeredLocale === locale
+		) {
+			return;
+		}
+		const previous = this.#registeredLocale;
+		this.#registeredLocale = locale;
+		void sdk.notifications
+			.updatePushTargetLocale(getDeviceId(), locale)
+			.catch(() => {
+				if (this.#registeredLocale === locale) {
+					this.#registeredLocale = previous;
+				}
+			});
 	}
 
 	async enable() {
-		const epoch = this.#sync.nextEpoch();
 		setPushDisabledHere(false);
-		await this.#sync.enqueue(() => this.#resolve({ subscribe: true, epoch }));
+		await this.#resolve({ subscribe: true });
 		return this.mode;
 	}
 
 	async disable() {
 		setPushDisabledHere(true);
+		this.mode = "off";
 		await this.forget();
 	}
 
 	async forget() {
-		this.mode = "off";
-		this.#started = null;
-		await this.#sync.forget();
+		this.#registeredLocale = null;
+		const timeout = new Promise<void>((resolve) =>
+			setTimeout(resolve, FORGET_TIMEOUT_MS),
+		);
+		const unsubscribe = serviceWorkerRegistration()
+			.then((registration) => registration?.pushManager.getSubscription())
+			.then((subscription) => subscription?.unsubscribe());
+		const unregister = sdk.notifications.unregisterPushTarget(getDeviceId());
+		await Promise.race([
+			Promise.allSettled([unsubscribe, unregister]),
+			timeout,
+		]);
 	}
 
 	async #configuration() {
@@ -127,32 +131,23 @@ class DevicePush {
 		return this.#config;
 	}
 
-	async #resolve({ subscribe, epoch }: { subscribe: boolean; epoch: number }) {
+	async #resolve({ subscribe }: { subscribe: boolean }) {
 		await readyHost();
-		if (epoch !== this.#sync.epoch) return;
 		if (!subscribe && pushDisabledHere()) {
 			this.mode = "off";
 			return;
 		}
 		const config = await this.#configuration();
-		if (epoch !== this.#sync.epoch) return;
-		const nextMode = supportsHostCapability("notifications.push")
-			? await this.#resolveHostPush(subscribe, epoch)
-			: supportsHostCapability("notifications")
-				? await this.#resolveHostLocal(subscribe)
-				: await this.#resolveBrowser(config, subscribe, epoch);
-		if (epoch !== this.#sync.epoch) return;
-		if (!subscribe && pushDisabledHere()) {
-			this.mode = "off";
-			return;
+		if (supportsHostCapability("notifications.push")) {
+			this.mode = await this.#resolveHostPush(subscribe);
+		} else if (supportsHostCapability("notifications")) {
+			this.mode = await this.#resolveHostLocal(subscribe);
+		} else {
+			this.mode = await this.#resolveBrowser(config, subscribe);
 		}
-		this.mode = nextMode;
 	}
 
-	async #resolveHostPush(
-		subscribe: boolean,
-		epoch: number,
-	): Promise<DevicePushMode> {
+	async #resolveHostPush(subscribe: boolean): Promise<DevicePushMode> {
 		const permission = await hostNotificationPermission();
 		if (permission === "denied") return "blocked";
 		if (permission !== "granted" && !subscribe) return "off";
@@ -160,20 +155,15 @@ class DevicePush {
 			() => null,
 		);
 		if (!subscription) return subscribe ? "blocked" : "off";
-		try {
-			const registered = await this.#sync.register(
-				{
-					deviceId: getDeviceId(),
-					transport: subscription.transport,
-					token: subscription.token,
-				},
-				epoch,
-			);
-			return registered ? "push" : "off";
-		} catch (error) {
-			console.warn("[notifications] host push subscription failed", error);
-			return "local";
-		}
+		const locale = getLocale();
+		await sdk.notifications.registerPushTarget({
+			deviceId: getDeviceId(),
+			transport: subscription.transport,
+			token: subscription.token,
+			locale,
+		});
+		this.#registeredLocale = locale;
+		return "push";
 	}
 
 	async #resolveHostLocal(subscribe: boolean): Promise<DevicePushMode> {
@@ -192,7 +182,6 @@ class DevicePush {
 	async #resolveBrowser(
 		config: NotificationConfig | null,
 		subscribe: boolean,
-		epoch: number,
 	): Promise<DevicePushMode> {
 		let permission = browserPermission();
 		if (!permission) return "unsupported";
@@ -214,16 +203,16 @@ class DevicePush {
 				}));
 			const keys = subscription.toJSON().keys;
 			if (!keys?.p256dh || !keys.auth) return "local";
-			const registered = await this.#sync.register(
-				{
-					deviceId: getDeviceId(),
-					transport: "webpush",
-					token: subscription.endpoint,
-					keys: { p256dh: keys.p256dh, auth: keys.auth },
-				},
-				epoch,
-			);
-			return registered ? "push" : "off";
+			const locale = getLocale();
+			await sdk.notifications.registerPushTarget({
+				deviceId: getDeviceId(),
+				transport: "webpush",
+				token: subscription.endpoint,
+				keys: { p256dh: keys.p256dh, auth: keys.auth },
+				locale,
+			});
+			this.#registeredLocale = locale;
+			return "push";
 		} catch (error) {
 			console.warn("[notifications] web push subscription failed", error);
 			return "local";
