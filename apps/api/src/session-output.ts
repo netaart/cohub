@@ -1,4 +1,6 @@
-import { createSessionSnapshotScheduler, publishSessionSnapshot } from "@cohub/core/sessions";
+import { createSessionSnapshotScheduler, dispatchIntermediateReply, publishSessionSnapshot } from "@cohub/core/sessions";
+import { NATIVE_SYNC_SOURCE } from "@cohub/protocol";
+import { redisCommandClient } from "./redis.js";
 import { isSettledStatsTurn, readRecordedTurnInitiator } from "@cohub/protocol/model";
 import { createLogger } from "@cohub/infra/logging";
 import { randomUUID } from "node:crypto";
@@ -106,6 +108,12 @@ const dispatchSessionOutputToChannels = async (output: GatewaySessionOutput) => 
   if (output.type !== "session.message.persisted") return;
   const message = output.message;
   if (message.role !== "assistant") return;
+  if (message.meta?.messageKind === "assistant_intermediate") {
+    if (message.meta.source !== NATIVE_SYNC_SOURCE) {
+      await dispatchIntermediateReply(db, redisCommandClient, output.spaceId, message).catch(error => logger.warn("[SessionOutput] failed to enqueue intermediate reply", error));
+    }
+    return;
+  }
 
   const bindings = await getBindingsBySessionId(output.sessionId);
   if (bindings.length > 0) {

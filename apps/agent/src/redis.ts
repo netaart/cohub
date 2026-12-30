@@ -23,7 +23,7 @@ export const xaddWithMaxlen = async (client: Redis, streamKey: string, ...args: 
   return client.xadd(streamKey, "MAXLEN", "~", 2000, ...args);
 };
 
-export const getGatewayNodeOutboundStreamKey = (nodeId: string) => `stream:gateway:node:${nodeId}:outbound`;
+export { getGatewayNodeOutboundStreamKey } from "@cohub/protocol/gateway";
 
 const SESSION_STREAM_SNAPSHOT_TTL_SECONDS = 60 * 60;
 

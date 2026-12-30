@@ -26,6 +26,7 @@ export * from "./runtime-recovery.js";
 export * from "./turn-duration.js";
 export * from "./turn-speech.js";
 export * from "./generation-turn.js";
+export * from "./channel-reply.js";
 export * from "./reply.js";
 export { recordSentTurn } from "./sent-turns.js";
 export * from "./realtime-record.js";

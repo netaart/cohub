@@ -6,7 +6,7 @@ import type { PlannedGatewayOutboundCommand, QQMediaKind } from "@cohub/protocol
 import type { Admission, ConnectorListener, ListenerContext } from "../base.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
 import { buildQQDeliveryPlan } from "../../session-output-planner.js";
-import { QQApiClient, QQApiError, QQMediaFileType } from "./api.js";
+import { getNextQQMessageSeq, QQApiClient, QQApiError, QQMediaFileType } from "./api.js";
 import { buildQQInboundMediaBlocks, collectQQAttachments } from "./media.js";
 import {
   clearQQStreamState,
@@ -103,8 +103,10 @@ export class QQListener implements ConnectorListener {
         if (streamed) return streamed;
       }
 
+      const intermediate = cmd.meta?.messageKind === "assistant_intermediate";
       for (const chunk of plan.chunks) {
-        const msgId = await this.reservePassiveMessageId(plan.replyToExternalMessageId);
+        const msgId = await this.reservePassiveMessageId(plan.replyToExternalMessageId, intermediate ? QQ_REPLY_LIMIT - 1 : QQ_REPLY_LIMIT);
+        if (intermediate && !msgId) break;
         const response = target.kind === "c2c"
           ? await this.api.sendC2CMessage(target.id, chunk, msgId, config?.outbound?.markdownSupport === true)
           : target.kind === "group"
@@ -148,26 +150,27 @@ export class QQListener implements ConnectorListener {
   private async handleStreamOutbound(plan: Extract<PlannedGatewayOutboundCommand["deliveryPlan"], { adapter: "qq" }>, target: QQTarget) {
     if (target.kind !== "c2c" || !plan.replyToExternalMessageId || !plan.eventId || !plan.turnAnchorMessageId || !plan.streamText) return null;
 
-    const existing = await getQQStreamState(this.id, plan.turnAnchorMessageId).catch(() => null);
-    const state = existing ?? { msgSeq: 1, index: 0, lastText: "" };
+    const state = await getQQStreamState(this.id, plan.turnAnchorMessageId).catch(() => null);
+    const msgSeq = getNextQQMessageSeq(plan.replyToExternalMessageId, state?.msgSeq);
+    const index = state?.index ?? 0;
     const isDone = plan.streamState === "done";
     const response = await this.api.sendC2CStreamMessage(target.id, {
       inputState: isDone ? "done" : "generating",
       contentRaw: plan.streamText,
       eventId: plan.eventId,
       msgId: plan.replyToExternalMessageId,
-      msgSeq: state.msgSeq,
-      index: state.index,
-      streamMsgId: state.streamMsgId,
+      msgSeq,
+      index,
+      streamMsgId: state?.streamMsgId,
     });
 
     if (isDone) {
       await clearQQStreamState(this.id, plan.turnAnchorMessageId).catch(() => undefined);
     } else {
       await setQQStreamState(this.id, plan.turnAnchorMessageId, {
-        streamMsgId: response.id || state.streamMsgId,
-        msgSeq: state.msgSeq + 1,
-        index: state.index + 1,
+        streamMsgId: response.id || state?.streamMsgId,
+        msgSeq: msgSeq + 1,
+        index: index + 1,
         lastText: plan.streamText,
       }).catch(() => undefined);
     }
@@ -187,9 +190,9 @@ export class QQListener implements ConnectorListener {
     }).catch((error) => logger.warn(`[QQ:${this.id}] failed to record outbound ref`, { refIdx, target, error }));
   }
 
-  private async reservePassiveMessageId(messageId: string | undefined) {
+  private async reservePassiveMessageId(messageId: string | undefined, limit = QQ_REPLY_LIMIT) {
     if (!messageId) return undefined;
-    const allowed = await reserveQQPassiveReply(this.id, messageId, QQ_REPLY_LIMIT).catch((error) => {
+    const allowed = await reserveQQPassiveReply(this.id, messageId, limit).catch((error) => {
       logger.warn(`[QQ:${this.id}] passive reply reservation failed`, error);
       return false;
     });

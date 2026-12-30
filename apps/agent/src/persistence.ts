@@ -6,7 +6,7 @@ import type { AgentTurnAbortEvent } from "@cohub/protocol";
 import { usageCredentialMeta } from "@cohub/protocol/runtime";
 import { sessionMessages, sessionTurns, spaceSessions } from "@cohub/db";
 import { collectImageToTextTiming, collectToolMetrics } from "@cohub/protocol/model";
-import { interruptedSummaryPatch, interruptedTurnUsage, isFinalAssistantMessageMeta, runtimeResolutionOpen, withNextSessionMessageSequence, addImageToTextCallsToSummary, claimSessionFallbackTitle, countToolCallsInContent, deriveMessagePreviewText, deriveSessionFallbackTitle, finalizeImageToTextUsageSummary, readImageToTextCalls, readSessionTitleSource, resolveMessageTurnId, shouldGenerateSessionTitle, createImageToTextUsageSummaryAccumulator, sumImageToTextUsage, turnActiveDurationMs } from "@cohub/core/sessions";
+import { dispatchIntermediateReply, interruptedSummaryPatch, interruptedTurnUsage, isFinalAssistantMessageMeta, runtimeResolutionOpen, withNextSessionMessageSequence, addImageToTextCallsToSummary, claimSessionFallbackTitle, countToolCallsInContent, deriveMessagePreviewText, deriveSessionFallbackTitle, finalizeImageToTextUsageSummary, readImageToTextCalls, readSessionTitleSource, resolveMessageTurnId, shouldGenerateSessionTitle, createImageToTextUsageSummaryAccumulator, sumImageToTextUsage, turnActiveDurationMs } from "@cohub/core/sessions";
 import { scheduleSessionSnapshot } from "./session-snapshot.js";
 import { sanitizeContentBlocksForPostgresJson, sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
 import { enqueueSessionMessagePostprocess } from "./session-message-postprocess-queue.js";
@@ -16,7 +16,7 @@ import { indexTurnReferences } from "./reference-index.js";
 import { db } from "./db.js";
 import { buildUserMessagesForBatch, type ClaimedTurnBatch } from "./batch.js";
 import { logger } from "./logger.js";
-import { publishRealtimeEnvelope } from "./redis.js";
+import { publishRealtimeEnvelope, redis } from "./redis.js";
 import { buildAssistantIdempotencyKey, buildUserIdempotencyKey, completeMessageTiming, normalizeRecord, normalizeUsage, toDateOrNull, toMessageRecord, toTurnRecord } from "./persistence-records.js";
 import { publishMessagePersisted, publishSessionTurnsUpdated, publishTurnFinalized, publishTurnState } from "./persistence-events.js";
 import { addUsage, buildIntermediateObjectsForTurn } from "./persistence-intermediates.js";
@@ -301,10 +301,16 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
     if (!result.turn) throw new Error("Runtime finalization lost its turn");
   } : undefined);
   const record = toMessageRecord(persisted.message);
+  if (persisted.created) {
+    const realtime = publishMessagePersisted(input.spaceId, record);
+    await Promise.all([
+      local ? realtime.catch(error => logger.warn("[Realtime] failed to publish local Runtime message", error)) : realtime,
+      dispatchIntermediateReply(db, redis, input.spaceId, record).catch(error => logger.warn("[GatewayOutbound] failed to enqueue intermediate reply", error)),
+    ]);
+  }
   if (local) {
     if (persisted.created && prepared && input.turnId) indexTurnReferences({ spaceId: input.spaceId, sessionId: input.spaceSessionId, turnId: input.turnId, messages: [...prepared.rows, persisted.message] });
     if (persisted.created) {
-      await publishMessagePersisted(input.spaceId, record).catch((error) => logger.warn("[Realtime] failed to publish local Runtime message", error));
       await enqueueSessionMessagePostprocess({ sessionId: input.spaceSessionId, message: record }).catch((error) => logger.warn("[Postprocess] failed to enqueue local Runtime message", error));
     }
     if (localFinal && input.turnId) {
@@ -318,7 +324,6 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
     await enqueueSessionMessagePostprocess({ sessionId: input.spaceSessionId, message: record });
     return { ok: true, message: record, created: false };
   }
-  if (persisted.created) await publishMessagePersisted(input.spaceId, record);
   if (record.meta?.messageKind === "assistant_final" || record.meta?.messageKind === "assistant_error") {
     const turnId = typeof record.meta.turnId === "string" ? record.meta.turnId : null;
     if (turnId) {

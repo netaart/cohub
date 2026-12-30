@@ -30,7 +30,7 @@ redisCommandClient.on("reconnecting", () => {
   logger.info("[Redis] Command client reconnecting...");
 });
 
-export const getGatewayNodeOutboundStreamKey = (nodeId: string) => `stream:gateway:node:${nodeId}:outbound`;
+export { getGatewayNodeOutboundStreamKey } from "@cohub/protocol/gateway";
 export { REALTIME_OUTBOUND_CHANNEL, AGENT_REALTIME_PATCH_CHANNEL } from "@cohub/protocol/realtime";
 export const createBlockingRedisClient = () => {
   const client = redisCommandClient.duplicate({ lazyConnect: true });

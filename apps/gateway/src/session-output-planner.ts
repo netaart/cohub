@@ -284,7 +284,8 @@ export const buildFeishuDeliveryPlan = async (
   config: FeishuChannelConfig | null | undefined,
 ): Promise<Extract<GatewayDeliveryPlan, { adapter: "feishu" }>> => {
   const output = getSessionOutput(cmd);
-  const isFinal = output?.type === "session.message.persisted";
+  const intermediate = cmd.meta?.messageKind === "assistant_intermediate";
+  const isFinal = output?.type === "session.message.persisted" || intermediate;
   const renderMode = (cmd.meta?.renderMode ?? config?.outbound?.renderMode ?? "post") as "card" | "post";
   const showThinking = config?.outbound?.showThinking ?? false;
   const showToolCalls = config?.outbound?.showToolCalls ?? false;
@@ -310,8 +311,8 @@ export const buildFeishuDeliveryPlan = async (
     if (!isFinal) lines.push("🍳 cooking…");
   }
 
-  const { keys: imageKeys, imagesToUpload } = extractFeishuImages(cmd.content);
-  const mediaItems = isFinal ? extractMediaLinks(cmd.content, { maxItems: 6 }) : [];
+  const { keys: imageKeys, imagesToUpload } = extractFeishuImages(intermediate ? [] : cmd.content);
+  const mediaItems = isFinal && !intermediate ? extractMediaLinks(cmd.content, { maxItems: 6 }) : [];
 
   if (renderMode === "card") {
     return {
@@ -419,9 +420,15 @@ export const buildQQDeliveryPlan = (
     };
   }
 
+  if (cmd.meta?.messageKind === "assistant_intermediate") {
+    return {
+      adapter: "qq", mode: "send", mediaItems: [], replyToExternalMessageId: cmd.replyToExternalMessageId,
+      chunks: splitPlannedMessage(buildRenderText(cmd.content, false, true), 4500),
+    };
+  }
   const { text, mediaItems } = extractQQTextAndMedia(cmd.content);
   const turnAnchorMessageId = typeof cmd.meta?.turnAnchorMessageId === "string" ? cmd.meta.turnAnchorMessageId : null;
-  const canCompleteStream = output?.type === "session.message.persisted" && Boolean(turnAnchorMessageId && cmd.replyToExternalMessageId && text && mediaItems.length === 0);
+  const canCompleteStream = cmd.externalChatId.startsWith("c2c:") && output?.type === "session.message.persisted" && Boolean(turnAnchorMessageId && cmd.replyToExternalMessageId && text && mediaItems.length === 0);
   return {
     adapter: "qq",
     mode: canCompleteStream ? "stream" : (text || mediaItems.length > 0 ? "send" : "skip"),

@@ -925,13 +925,14 @@ export class FeishuListener implements ConnectorListener {
       source: typeof cmd.meta?.source === "string" ? cmd.meta.source : "unknown",
     });
 
-    let replyToForTypingCleanup: string | null | undefined = cmd.replyToExternalMessageId;
+    const intermediate = cmd.meta?.messageKind === "assistant_intermediate";
+    let replyToForTypingCleanup = intermediate ? undefined : cmd.replyToExternalMessageId;
     try {
       const config = admission.config as FeishuChannelConfig | null;
       const plan = cmd.deliveryPlan?.adapter === "feishu"
         ? cmd.deliveryPlan
         : await buildFeishuDeliveryPlan(cmd, config);
-      replyToForTypingCleanup = plan.replyToExternalMessageId;
+      if (!intermediate) replyToForTypingCleanup = plan.replyToExternalMessageId;
       const msgType = plan.msgType;
       const content = plan.content;
       // Resolve image keys: pre-existing Feishu keys + uploaded images

@@ -117,10 +117,10 @@ const messageSeq = new Map<string, { seq: number; expiresAt: number }>();
 
 const normalizeBase = (value: string | undefined, fallback: string) => (value?.trim() || fallback).replace(/\/+$/, "");
 
-export const getNextQQMessageSeq = (messageId: string) => {
+export const getNextQQMessageSeq = (messageId: string, minimum = 1) => {
   const now = Date.now();
   const current = messageSeq.get(messageId);
-  const next = current && current.expiresAt > now ? current.seq + 1 : 1;
+  const next = Math.max(minimum, current && current.expiresAt > now ? current.seq + 1 : 1);
   messageSeq.set(messageId, { seq: next, expiresAt: now + MESSAGE_SEQ_TTL_MS });
   if (messageSeq.size > MESSAGE_SEQ_MAX_ENTRIES) {
     for (const [key, value] of messageSeq) {

@@ -62,10 +62,12 @@ export async function clearQQSessionState(channelId: string) {
 
 export async function reserveQQPassiveReply(channelId: string, messageId: string, limit: number) {
   const key = replyKey(channelId, messageId);
-  const count = await redisCommandClient.incr(key);
-  if (count === 1) await redisCommandClient.expire(key, REPLY_TTL_SECONDS);
-  if (count <= limit) return true;
-  return false;
+  const reserved = await redisCommandClient.eval(`
+    if tonumber(redis.call('GET', KEYS[1]) or '0') >= tonumber(ARGV[1]) then return 0 end
+    if redis.call('INCR', KEYS[1]) == 1 then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+    return 1
+  `, 1, key, limit, REPLY_TTL_SECONDS);
+  return reserved === 1;
 }
 
 export async function getQQStreamState(channelId: string, turnAnchorMessageId: string): Promise<QQStreamState | null> {
