@@ -72,7 +72,7 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
       secure: true,
       sameSite: "None",
       partitioned: true,
-      path: `/s/${session.spaceId}/`,
+      path: "/s/",
       maxAge: Math.min(dependencies.previewSessionTtlSeconds, remainingSeconds),
     });
   }

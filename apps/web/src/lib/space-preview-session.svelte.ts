@@ -1,8 +1,5 @@
 import { sdk } from "#lib/sdk.ts";
-import {
-	type CachedSpacePreviewSession,
-	spacePreviewSessionCache,
-} from "#lib/space-preview-session-cache.ts";
+import { spacePreviewSessionCache } from "#lib/space-preview-session-cache.ts";
 
 export type SpacePreviewTarget = {
 	origin: string;
@@ -32,25 +29,6 @@ function isSameTarget(
 function buildPreviewSrc(target: SpacePreviewTarget) {
 	const path = target.path.split("/").map(encodeURIComponent).join("/");
 	return `${target.origin}/s/${encodeURIComponent(target.spaceId)}/${path}`;
-}
-
-const installed = new WeakMap<
-	CachedSpacePreviewSession,
-	{ origin: string; ready: Promise<void> }
->();
-
-function ensurePreviewCookie(
-	origin: string,
-	session: CachedSpacePreviewSession,
-) {
-	const existing = installed.get(session);
-	if (existing?.origin === origin) return existing.ready;
-	const ready = renewPreviewCookie(origin, session.token).catch((error) => {
-		if (installed.get(session)?.ready === ready) installed.delete(session);
-		throw error;
-	});
-	installed.set(session, { origin, ready });
-	return ready;
 }
 
 async function renewPreviewCookie(origin: string, token: string) {
@@ -98,7 +76,7 @@ export function createSpacePreviewSessionController(
 				sdk.space(target.spaceId).files.createPreviewSession(),
 			);
 			if (!isCurrent()) return;
-			await ensurePreviewCookie(target.origin, session);
+			await renewPreviewCookie(target.origin, session.token);
 			if (!isCurrent()) return;
 			if (!existingSrc) src = buildPreviewSrc(target);
 			error = null;

@@ -24,9 +24,10 @@ test("idle previews renew the cookie without navigating the iframe", async (t) =
 		"../lib/space-preview-session.svelte.ts"
 	);
 	const origin = "https://preview.test";
+	let spaceId = "space";
 	let path = "a.html";
 	const preview = createSpacePreviewSessionController({
-		getTarget: () => ({ origin, spaceId: "space", path }),
+		getTarget: () => ({ origin, spaceId, path }),
 		errorMessage: () => "Preview failed",
 	});
 	await preview.reset();
@@ -52,12 +53,18 @@ test("idle previews renew the cookie without navigating the iframe", async (t) =
 			"Bearer session-3",
 		],
 	);
+	spaceId = "other";
+	await preview.reset();
+	spaceId = "space";
 	path = "b.html";
 	await preview.reset();
 	assert.equal(preview.src, `${origin}/s/space/b.html`);
-	assert.equal(requests.length, 4);
+	assert.equal(
+		requests.at(-1)?.headers.get("authorization"),
+		"Bearer session-3",
+	);
 	preview.stop();
 	t.mock.timers.tick(540_000);
 	await setImmediate();
-	assert.equal(issued, 3);
+	assert.equal(issued, 4);
 });

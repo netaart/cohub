@@ -103,7 +103,7 @@ test("preview renewal keeps the same clean file URL usable after the original se
   assert.equal(response.headers.get("location"), null);
   const cookie = response.headers.get("set-cookie") ?? "";
   assert.ok(cookie.startsWith(`__preview_session=${token};`));
-  assert.ok(cookie.includes(`Path=/s/${spaceId}/;`));
+  assert.ok(cookie.includes("Path=/s/;"));
   assert.match(cookie, /Max-Age=110;/);
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /Secure/);
@@ -115,6 +115,10 @@ test("preview renewal keeps the same clean file URL usable after the original se
     headers: { host: "preview.test", cookie: session.split(";")[0] ?? "" },
   });
   assert.equal((await read(cookie)).status, 200);
+  const other = await renew(createPreviewSessionToken({ ...input, spaceId: "30000000-0000-4000-8000-000000000003" }));
+  const otherCookie = other.headers.get("set-cookie") ?? "";
+  assert.ok(otherCookie.includes("Path=/s/;"));
+  assert.equal((await read(otherCookie)).status, 403);
   t.mock.timers.tick(100_000);
   const renewed = await renew(createPreviewSessionToken(input));
   t.mock.timers.tick(11_000);
