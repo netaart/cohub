@@ -1,9 +1,19 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { spaceSandboxes, spaces } from "@cohub/db";
+import { sessionTurnIsActive, sessionTurns, spaceSandboxes, spaces } from "@cohub/db";
 import type { RpcMethod, SandboxHeartbeat, SandboxStatus } from "@cohub/protocol/sandbox";
 
 export { getSandboxBootstrapGate } from "./bootstrap.js";
+export {
+  createSandboxActivityTracker,
+  DEFAULT_SANDBOX_ACTIVITY_END_FLUSH_MIN_GAP_MS,
+  DEFAULT_SANDBOX_ACTIVITY_KEEPALIVE_MS,
+  DEFAULT_SANDBOX_ACTIVITY_MIN_TRAILING_GAP_MS,
+  DEFAULT_SANDBOX_ACTIVITY_THROTTLE_MS,
+  DEFAULT_SANDBOX_ACTIVITY_TRAILING_DELAY_MS,
+  type SandboxActivityTrackerOptions,
+  type SandboxActivityWriteInput,
+} from "./activity-tracker.js";
 
 export const SANDBOX_LIFECYCLE_STATUSES = [
   "pending",
@@ -161,6 +171,7 @@ export function buildSandboxIdleCheckJobId(spaceId: string) {
 /** Delay options shared by API schedule and worker reschedule. */
 export const SANDBOX_IDLE_CHECK_JOB_ATTEMPTS = 3;
 export const SANDBOX_IDLE_CHECK_JOB_BACKOFF_MS = 60_000;
+export const SANDBOX_IDLE_ACTIVE_TURN_RECHECK_MS = 60_000;
 
 export function computeSandboxIdleCheckDelayMs(dueAt: Date, now = Date.now()) {
   return Math.max(0, dueAt.getTime() - now);
@@ -168,7 +179,7 @@ export function computeSandboxIdleCheckDelayMs(dueAt: Date, now = Date.now()) {
 
 /**
  * Decide how an idle_check result should leave the next delayed job.
- * - not_due: keep the same job and delay until dueAt (worker uses moveToDelayed)
+ * - not_due / active_turn: keep the same job and delay until dueAt (worker uses moveToDelayed)
  * - terminal: no next job (stopped / never / local / not usable / missing)
  */
 export function resolveSandboxIdleCheckReschedule(result: {
@@ -177,7 +188,12 @@ export function resolveSandboxIdleCheckReschedule(result: {
   reason?: string;
   dueAt?: string | null;
 }): { action: "delay"; dueAt: Date } | { action: "none"; reason: string } {
-  if (result.ok && result.skipped && result.reason === "not_due" && result.dueAt) {
+  if (
+    result.ok &&
+    result.skipped &&
+    (result.reason === "not_due" || result.reason === "active_turn") &&
+    result.dueAt
+  ) {
     const dueAt = new Date(result.dueAt);
     if (!Number.isNaN(dueAt.getTime())) return { action: "delay", dueAt };
   }
@@ -437,14 +453,29 @@ export function createSandboxLifecycleController(input: {
     return space ?? null;
   }
 
+  async function hasActiveSessionTurn(spaceId: string): Promise<boolean> {
+    const [active] = await db
+      .select({ id: sessionTurns.id })
+      .from(sessionTurns)
+      .where(and(eq(sessionTurns.spaceId, spaceId), sessionTurnIsActive(sessionTurns.status)))
+      .limit(1);
+    return Boolean(active);
+  }
+
   async function recordActivity(input: { spaceId: string; reason: SandboxActivityReason; rpcMethod?: RpcMethod | string | null; at?: Date }) {
     const at = input.at ?? nowDate();
-    const patch = { lastActivityReason: input.reason, lastActivityRpcMethod: input.rpcMethod ?? null, lastActivityRecordedAt: at.toISOString() };
+    const atIso = at.toISOString();
+    const patch = { lastActivityReason: input.reason, lastActivityRpcMethod: input.rpcMethod ?? null, lastActivityRecordedAt: atIso };
     const [sandbox] = await db.update(spaceSandboxes).set({
-      lastActivityAt: at,
+      lastActivityAt: sql`greatest(coalesce(${spaceSandboxes.lastActivityAt}, '-infinity'::timestamptz), ${atIso}::timestamptz)`,
       meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
-      updatedAt: at,
-    }).where(eq(spaceSandboxes.spaceId, input.spaceId)).returning();
+      updatedAt: sql`greatest(coalesce(${spaceSandboxes.updatedAt}, '-infinity'::timestamptz), ${atIso}::timestamptz)`,
+    }).where(
+      and(
+        eq(spaceSandboxes.spaceId, input.spaceId),
+        sql`(${spaceSandboxes.lastActivityAt} is null or ${spaceSandboxes.lastActivityAt} <= ${atIso}::timestamptz)`,
+      ),
+    ).returning();
     return sandbox ?? null;
   }
 
@@ -525,22 +556,67 @@ export function createSandboxLifecycleController(input: {
     return "locked" in result ? { ok: true as const, status: sandbox?.status ?? "provisioning", resumed: false, recovering: true } : result;
   }
 
-  async function stopSandbox(input: { spaceId: string; reason: SandboxStopReason; podName?: string | null; at?: Date }) {
+  async function stopSandboxInternal(
+    input: { spaceId: string; reason: SandboxStopReason; podName?: string | null; at?: Date },
+    options?: {
+      sandbox?: SpaceSandboxRow | null;
+      beforeStop?: () => Promise<
+        | { allow: true; podName?: string | null; dueAt?: string | null; idleGuard?: { ttlSeconds: number; nowIso: string } }
+        | { allow: false; ok?: boolean; status?: string | null; reason: string; dueAt?: string | null }
+      >;
+      onClaimRejected?: () => Promise<{ ok: boolean; status?: string | null; skipped: true; reason: string; dueAt?: string | null }>;
+    },
+  ) {
     if (!infra) throw new Error("sandbox infra adapter is not configured");
     const at = input.at ?? nowDate();
-    const sandbox = await getSandbox(input.spaceId);
+    const sandbox = options?.sandbox !== undefined ? options.sandbox : await getSandbox(input.spaceId);
     if (!sandbox) return { ok: false as const, status: null, message: "sandbox not found" };
     if (sandbox.status === "stopped") return { ok: true as const, status: "stopped", skipped: true };
     if (isLocalSandboxProvider(sandbox.provider)) return { ok: true as const, status: sandbox.status, skipped: true };
     if (!isSandboxUsableStatus(sandbox.status) && input.reason !== "suspended") return { ok: true as const, status: sandbox.status, skipped: true };
-    const podName = input.podName ?? sandbox.podName ?? `sandbox-${input.spaceId}`;
 
     const result = await withLock(`sandbox:stop:${input.spaceId}`, async () => {
       if (input.reason === "suspended" && !(await getSpace(input.spaceId))?.suspendedAt) {
         return { ok: true as const, status: sandbox.status, skipped: true };
       }
+      let podName = input.podName ?? sandbox.podName ?? `sandbox-${input.spaceId}`;
+      let dueAt: string | null | undefined;
+      let idleGuard: { ttlSeconds: number; nowIso: string } | undefined;
+      if (options?.beforeStop) {
+        const verdict = await options.beforeStop();
+        if (!verdict.allow) {
+          return {
+            ok: verdict.ok ?? true,
+            status: verdict.status ?? sandbox.status,
+            skipped: true as const,
+            reason: verdict.reason,
+            ...(verdict.dueAt !== undefined ? { dueAt: verdict.dueAt } : {}),
+          };
+        }
+        if (verdict.podName) podName = verdict.podName;
+        dueAt = verdict.dueAt;
+        idleGuard = verdict.idleGuard;
+      }
       const stoppingAt = at.toISOString();
-      await db.update(spaceSandboxes).set({
+      const claimWhere = idleGuard
+        ? and(
+          eq(spaceSandboxes.spaceId, input.spaceId),
+          sql`
+            ${spaceSandboxes.status} in ('ready', 'running')
+            and ${spaceSandboxes.provider} <> 'local'
+            and coalesce(${spaceSandboxes.lastActivityAt}, ${spaceSandboxes.lastHeartbeatAt}, ${spaceSandboxes.createdAt}) is not null
+            and coalesce(${spaceSandboxes.lastActivityAt}, ${spaceSandboxes.lastHeartbeatAt}, ${spaceSandboxes.createdAt})
+              + (${idleGuard.ttlSeconds} * interval '1 second') <= ${idleGuard.nowIso}::timestamptz
+            and not exists (
+              select 1 from ${sessionTurns}
+              where ${sessionTurns.spaceId} = ${spaceSandboxes.spaceId}
+                and ${sessionTurnIsActive(sessionTurns.status)}
+            )
+          `,
+        )
+        : eq(spaceSandboxes.spaceId, input.spaceId);
+
+      const [claimed] = await db.update(spaceSandboxes).set({
         status: "stopping",
         runtimeStatus: "unknown",
         meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) || ${JSON.stringify({
@@ -549,7 +625,12 @@ export function createSandboxLifecycleController(input: {
           ...sandboxEndpointInvalidationPatch(input.reason, stoppingAt),
         })}::jsonb`,
         updatedAt: at,
-      }).where(eq(spaceSandboxes.spaceId, input.spaceId));
+      }).where(claimWhere).returning({ spaceId: spaceSandboxes.spaceId });
+
+      if (idleGuard && !claimed) {
+        if (options?.onClaimRejected) return options.onClaimRejected();
+        return { ok: true as const, status: sandbox.status, skipped: true as const, reason: "not_due" };
+      }
 
       await infra.deletePod({ podName });
       const deleted = await infra.waitForPodDeleted({ podName, timeoutMs: 120_000 });
@@ -573,9 +654,18 @@ export function createSandboxLifecycleController(input: {
         })}::jsonb`,
         updatedAt: stoppedAt,
       }).where(eq(spaceSandboxes.spaceId, input.spaceId)).returning();
-      return { ok: true as const, status: updated?.status ?? "stopped", stoppedAt };
+      return {
+        ok: true as const,
+        status: updated?.status ?? "stopped",
+        stoppedAt,
+        ...(dueAt !== undefined ? { dueAt } : {}),
+      };
     });
     return "locked" in result ? { ok: true as const, status: sandbox.status, skipped: true, locked: true } : result;
+  }
+
+  async function stopSandbox(input: { spaceId: string; reason: SandboxStopReason; podName?: string | null; at?: Date }) {
+    return stopSandboxInternal(input);
   }
 
   async function checkIdleSandbox(input: { spaceId: string; now?: Date }) {
@@ -589,17 +679,25 @@ export function createSandboxLifecycleController(input: {
     const policy = resolveSpaceSandboxAutoDestroyPolicy(space.meta);
     if (policy.mode === "never") return { ok: true as const, skipped: true, reason: "never" };
 
-    const evaluateDue = (row: NonNullable<typeof sandbox>) => {
+    const evaluateDue = (row: NonNullable<typeof sandbox>, currentPolicy: SpaceSandboxAutoDestroyPolicy) => {
+      if (currentPolicy.mode === "never") return { due: false as const, reason: "never" as const, dueAt: null as Date | null };
       const baseAt = getIdleBaseAt(row);
       if (!baseAt) return { due: false as const, reason: "no_base_time" as const, dueAt: null as Date | null };
-      const dueAt = getSpaceSandboxAutoDestroyDeadline(baseAt, policy);
+      const dueAt = getSpaceSandboxAutoDestroyDeadline(baseAt, currentPolicy);
       if (!dueAt || now.getTime() < dueAt.getTime()) {
         return { due: false as const, reason: "not_due" as const, dueAt };
       }
       return { due: true as const, reason: "due" as const, dueAt };
     };
 
-    const first = evaluateDue(sandbox);
+    const activeTurnRecheckAt = (currentPolicy: SpaceSandboxAutoDestroyPolicy) => {
+      const delayMs = currentPolicy.mode === "idle"
+        ? Math.min(currentPolicy.ttlSeconds * 1000, SANDBOX_IDLE_ACTIVE_TURN_RECHECK_MS)
+        : SANDBOX_IDLE_ACTIVE_TURN_RECHECK_MS;
+      return new Date(now.getTime() + delayMs).toISOString();
+    };
+
+    const first = evaluateDue(sandbox, policy);
     if (!first.due) {
       return {
         ok: true as const,
@@ -609,28 +707,88 @@ export function createSandboxLifecycleController(input: {
       };
     }
 
-    // Re-read before stop so concurrent recover/activity that refreshed
-    // lastActivityAt is not wiped by a stale first-pass due decision.
-    const latest = await getSandbox(input.spaceId);
-    if (!latest) return { ok: true as const, skipped: true, reason: "sandbox_not_found" };
-    if (!isSandboxUsableStatus(latest.status)) return { ok: true as const, skipped: true, reason: "not_usable" };
-    const second = evaluateDue(latest);
-    if (!second.due) {
+    if (await hasActiveSessionTurn(input.spaceId)) {
       return {
         ok: true as const,
         skipped: true,
-        reason: second.reason,
-        dueAt: second.dueAt?.toISOString() ?? null,
+        reason: "active_turn" as const,
+        dueAt: activeTurnRecheckAt(policy),
       };
     }
 
-    const stopped = await stopSandbox({
-      spaceId: input.spaceId,
-      reason: "idle",
-      podName: latest.podName ?? null,
-      at: now,
-    });
-    return { ...stopped, dueAt: second.dueAt.toISOString() };
+    const inspectLatest = async () => {
+      const [latestSpace, latestSandbox, hasActiveTurn] = await Promise.all([
+        getSpace(input.spaceId),
+        getSandbox(input.spaceId),
+        hasActiveSessionTurn(input.spaceId),
+      ]);
+      if (!latestSpace) return { allow: false as const, ok: false, reason: "space_not_found" };
+      if (!latestSandbox) return { allow: false as const, ok: true, reason: "sandbox_not_found" };
+      if (isLocalSandboxProvider(latestSandbox.provider)) return { allow: false as const, ok: true, status: latestSandbox.status, reason: "local_provider" };
+      if (!isSandboxUsableStatus(latestSandbox.status)) return { allow: false as const, ok: true, status: latestSandbox.status, reason: "not_usable" };
+
+      const latestPolicy = resolveSpaceSandboxAutoDestroyPolicy(latestSpace.meta);
+      if (latestPolicy.mode === "never") return { allow: false as const, ok: true, status: latestSandbox.status, reason: "never" };
+
+      const second = evaluateDue(latestSandbox, latestPolicy);
+      if (!second.due) {
+        return {
+          allow: false as const,
+          ok: true,
+          status: latestSandbox.status,
+          reason: second.reason,
+          dueAt: second.dueAt?.toISOString() ?? null,
+        };
+      }
+      if (hasActiveTurn) {
+        return {
+          allow: false as const,
+          ok: true,
+          status: latestSandbox.status,
+          reason: "active_turn",
+          dueAt: activeTurnRecheckAt(latestPolicy),
+        };
+      }
+      return {
+        allow: true as const,
+        podName: latestSandbox.podName ?? null,
+        dueAt: second.dueAt.toISOString(),
+        idleGuard: { ttlSeconds: latestPolicy.ttlSeconds, nowIso: now.toISOString() },
+      };
+    };
+
+    const stopped = await stopSandboxInternal(
+      {
+        spaceId: input.spaceId,
+        reason: "idle",
+        podName: sandbox.podName ?? null,
+        at: now,
+      },
+      {
+        sandbox,
+        beforeStop: inspectLatest,
+        onClaimRejected: async () => {
+          const latest = await inspectLatest();
+          if (!latest.allow) {
+            return {
+              ok: latest.ok,
+              status: latest.status,
+              skipped: true as const,
+              reason: latest.reason,
+              ...(latest.dueAt !== undefined ? { dueAt: latest.dueAt } : {}),
+            };
+          }
+          return {
+            ok: true,
+            status: sandbox.status,
+            skipped: true as const,
+            reason: "not_due",
+            dueAt: activeTurnRecheckAt(policy),
+          };
+        },
+      },
+    );
+    return "dueAt" in stopped ? stopped : { ...stopped, dueAt: first.dueAt.toISOString() };
   }
 
   async function cleanupStaleSandbox(input: { spaceId: string; podName: string | null; status: string }) {
@@ -679,6 +837,11 @@ export function createSandboxLifecycleController(input: {
         and coalesce(${spaceSandboxes.lastActivityAt}, ${spaceSandboxes.lastHeartbeatAt}, ${spaceSandboxes.createdAt}) is not null
         and coalesce(${spaceSandboxes.lastActivityAt}, ${spaceSandboxes.lastHeartbeatAt}, ${spaceSandboxes.createdAt})
           + (${AUTO_DESTROY_TTL_SQL} || ' seconds')::interval <= ${now.toISOString()}::timestamptz
+        and not exists (
+          select 1 from ${sessionTurns}
+          where ${sessionTurns.spaceId} = ${spaceSandboxes.spaceId}
+            and ${sessionTurnIsActive(sessionTurns.status)}
+        )
       `)
       .orderBy(sql`
         coalesce(${spaceSandboxes.lastActivityAt}, ${spaceSandboxes.lastHeartbeatAt}, ${spaceSandboxes.createdAt})

@@ -15,10 +15,21 @@ import {
   type SandboxConnectionOptions,
 } from "@cohub/sandbox-client";
 import type { RpcEventPayload, RpcMethod, RpcRequestMap } from "@cohub/protocol/sandbox";
+import { createSandboxActivityTracker, createSandboxLifecycleController } from "@cohub/sandbox-controller";
 import { config } from "./config.js";
+import { db } from "./db/index.js";
 import { getSpaceSandboxBySpaceId } from "./space-sandboxes.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
+const sandboxLifecycle = createSandboxLifecycleController({ db, infra: null });
+const sandboxActivityTracker = createSandboxActivityTracker({
+  recordActivity: (input) => sandboxLifecycle.recordActivity(input),
+  onError: (error, input) => {
+    logger.warn(
+      `[SandboxActivity] failed to record api rpc activity spaceId=${input.spaceId} method=${input.rpcMethod ?? "unknown"}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  },
+});
 
 // Identity the API presents when attaching to a sandbox session. Kept distinct
 // from the agent instance id so sandbox-side logs/ownership are attributable.
@@ -196,11 +207,14 @@ export async function callSandboxRpc<M extends RpcMethod>(
 ): Promise<RpcRequestMap[M]["result"]> {
   const connection = await ensureConnection(spaceId);
   try {
-    return await connection.request(method, params, {
-      spaceId,
-      sandboxId: connection.sandboxId,
-      onEvent: options?.onEvent,
-    });
+    return await sandboxActivityTracker.track(
+      { spaceId, reason: "rpc", rpcMethod: method },
+      () => connection.request(method, params, {
+        spaceId,
+        sandboxId: connection.sandboxId,
+        onEvent: options?.onEvent,
+      }),
+    );
   } catch (error) {
     if (error instanceof SandboxRpcError && error.rpcErrorCode === "IO_ERROR" && error.transportReason !== undefined) {
       // Connection dropped mid-flight; treat as offline for a clean retry story.

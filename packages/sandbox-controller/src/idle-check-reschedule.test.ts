@@ -11,15 +11,17 @@ const now = Date.UTC(2026, 0, 1, 0, 0, 0);
 assert.equal(computeSandboxIdleCheckDelayMs(new Date(now + 5_000), now), 5_000);
 assert.equal(computeSandboxIdleCheckDelayMs(new Date(now - 1_000), now), 0);
 
-const delay = resolveSandboxIdleCheckReschedule({
-  ok: true,
-  skipped: true,
-  reason: "not_due",
-  dueAt: "2026-01-01T01:00:00.000Z",
-});
-assert.equal(delay.action, "delay");
-if (delay.action === "delay") {
-  assert.equal(delay.dueAt.toISOString(), "2026-01-01T01:00:00.000Z");
+for (const reason of ["not_due", "active_turn"] as const) {
+  const delay = resolveSandboxIdleCheckReschedule({
+    ok: true,
+    skipped: true,
+    reason,
+    dueAt: "2026-01-01T01:00:00.000Z",
+  });
+  assert.equal(delay.action, "delay");
+  if (delay.action === "delay") {
+    assert.equal(delay.dueAt.toISOString(), "2026-01-01T01:00:00.000Z");
+  }
 }
 
 assert.deepEqual(

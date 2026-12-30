@@ -984,6 +984,7 @@ export const sessionTurns = v2.table(
   (table) => ({
     sessionIdx: index("v2_idx_session_turns_session_id").on(table.sessionId),
     activeIdx: index("v2_idx_session_turns_active").on(table.sessionId, table.sequence).where(sessionTurnIsActive(table.status)),
+    spaceActiveIdx: index("v2_idx_session_turns_space_active").on(table.spaceId).where(sessionTurnIsActive(table.status)),
     suspendedIdx: index("v2_idx_session_turns_suspended").on(table.sessionId).where(sql`${table.status} = 'suspended'`),
     sessionSequenceUniqueIdx: uniqueIndex("v2_uq_session_turns_session_sequence").on(
       table.sessionId,

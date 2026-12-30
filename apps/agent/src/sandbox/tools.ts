@@ -44,7 +44,7 @@ import { COHUB_TASKS_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
 import type { RpcMethod, RpcRequestMap } from "@cohub/protocol/sandbox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { wrapToolCall, wrapSandboxRpc, getAgentTracer } from "@cohub/infra/tracing/agent";
-import { createSandboxLifecycleController } from "@cohub/sandbox-controller";
+import { createSandboxActivityTracker, createSandboxLifecycleController } from "@cohub/sandbox-controller";
 import {
   getAgentPlatformAgentsPath,
   getAgentPlatformConfigPath,
@@ -90,6 +90,14 @@ const taskQueue = createBullmqQueue(COHUB_TASKS_QUEUE, {
 });
 
 const sandboxLifecycle = createSandboxLifecycleController({ db, infra: null });
+const sandboxActivityTracker = createSandboxActivityTracker({
+  recordActivity: (input) => sandboxLifecycle.recordActivity(input),
+  onError: (error, input) => {
+    logger.warn(
+      `[SandboxActivity] failed to record rpc activity spaceId=${input.spaceId} method=${input.rpcMethod ?? "unknown"}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  },
+});
 const SANDBOX_PROVIDER_CACHE_TTL_MS = 30_000;
 const sandboxProviderCache = new Map<string, { provider: "cloud" | "local"; expiresAt: number }>();
 
@@ -312,18 +320,16 @@ export async function tracedRpc<M extends RpcMethod>(
     llmRound: traceCtx.llmRound ?? undefined,
     toolCallId: traceCtx.toolCallId ?? undefined,
     params: params as Record<string, unknown>,
-  }, async () => {
-    await sandboxLifecycle.recordActivity({ spaceId, reason: "rpc", rpcMethod: method }).catch((error) => {
-      logger.warn(`[SandboxActivity] failed to record rpc activity spaceId=${spaceId} method=${method}: ${error instanceof Error ? error.message : String(error)}`);
-    });
-    return connection.request(method, params, {
+  }, () => sandboxActivityTracker.track(
+    { spaceId, reason: "rpc", rpcMethod: method },
+    () => connection.request(method, params, {
       requestId: randomUUID(),
       spaceId,
       sandboxId: connection.sandboxId,
       signal: options?.signal,
       onEvent: options?.onEvent,
-    });
-  });
+    }),
+  ));
 
   try {
     try {
