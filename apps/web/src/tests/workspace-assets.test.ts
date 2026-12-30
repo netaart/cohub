@@ -48,14 +48,17 @@ test("expired playback resumes at the same position only for the same version", 
 		element.dispatchEvent(new Event("error"));
 		await setImmediate();
 		assert.equal(loads, 2);
+		assert.equal(element.src, "stream-2");
+		Object.assign(element, { currentTime: 0, playbackRate: 1, paused: true });
+		element.dispatchEvent(new Event("loadedmetadata"));
 		if (readVersion === "v1") {
-			assert.equal(element.src, "stream-2");
-			Object.assign(element, { currentTime: 0, playbackRate: 1, paused: true });
-			element.dispatchEvent(new Event("loadedmetadata"));
 			assert.equal(element.currentTime, 31);
 			assert.equal(element.playbackRate, 1.5);
 			assert.equal(element.paused, false);
-		} else assert.equal(element.src, first.src);
+		} else {
+			assert.equal(element.currentTime, 0);
+			assert.equal(element.paused, true);
+		}
 		dispose();
 	}
 });

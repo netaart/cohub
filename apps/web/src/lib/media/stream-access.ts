@@ -17,30 +17,34 @@ export function streamAccess(
 			if (pending) return;
 			if (
 				current.urlExpiresAt === undefined ||
-				current.urlExpiresAt > Date.now()
+				current.urlExpiresAt > Date.now() + 60_000
 			) {
 				onFailure?.();
 				return;
 			}
 			pending = true;
-			const { currentTime, playbackRate, paused } = element;
+			const { currentTime, playbackRate } = element;
 			const next = await resolve().catch(() => null);
 			if (disposed || !element.isConnected) return;
 			pending = false;
 			if (
 				!next ||
 				next.url === current.url ||
-				next.readVersion !== current.readVersion ||
-				(next.urlExpiresAt !== undefined && next.urlExpiresAt <= Date.now())
+				(next.urlExpiresAt !== undefined &&
+					next.urlExpiresAt <= Date.now() + 60_000)
 			) {
 				onFailure?.();
 				return;
 			}
+			const sameVersion =
+				current.readVersion && current.readVersion === next.readVersion;
+			const playing = !element.paused;
 			current = next;
 			resume = () => {
+				if (!sameVersion) return;
 				element.playbackRate = playbackRate;
 				if (currentTime > 0) element.currentTime = currentTime;
-				if (!paused) void element.play().catch(() => {});
+				if (playing) void element.play().catch(() => {});
 			};
 			element.addEventListener("loadedmetadata", resume, { once: true });
 			element.src = next.url;

@@ -18,7 +18,7 @@ type PageLayout = {
 
 type Props = {
 	name: string;
-	url?: string | null;
+	resolveUrl: (() => Promise<string>) | null;
 	base64?: string | null;
 	version: string;
 	isMobile?: boolean;
@@ -39,7 +39,7 @@ const MEASURE_BATCH = 24;
 
 let {
 	name,
-	url = null,
+	resolveUrl,
 	base64 = null,
 	version,
 	isMobile = false,
@@ -169,11 +169,7 @@ function disposeDocument() {
 	else if (document) void document.cleanup();
 }
 
-async function openPdf(
-	generation: number,
-	sourceUrl: string | null,
-	sourceBase64: string | null,
-) {
+async function openPdf(generation: number) {
 	loading = true;
 	progress = null;
 	error = null;
@@ -187,16 +183,19 @@ async function openPdf(
 	renderedScale = 1;
 
 	try {
-		const pdfjs = await import("pdfjs-dist");
+		const [pdfjs, sourceUrl] = await Promise.all([
+			import("pdfjs-dist"),
+			resolveUrl?.(),
+		]);
 		if (generation !== loadGeneration) return;
 		pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-		if (!sourceUrl && !sourceBase64) {
+		if (!sourceUrl && !base64) {
 			throw new Error("PDF source is unavailable.");
 		}
 		const source = sourceUrl
 			? { url: sourceUrl }
-			: { data: decodeBase64(sourceBase64 ?? "") };
+			: { data: decodeBase64(base64 ?? "") };
 		const task = pdfjs.getDocument({
 			...source,
 			enableXfa: false,
@@ -518,7 +517,7 @@ $effect(() => {
 	const generation = ++loadGeneration;
 	untrack(() => {
 		disposeDocument();
-		void openPdf(generation, url, base64);
+		void openPdf(generation);
 	});
 	return () => {
 		if (generation !== loadGeneration) return;

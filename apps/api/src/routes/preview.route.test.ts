@@ -107,6 +107,8 @@ test("preview renewal keeps the same clean file URL usable after the original se
   assert.match(cookie, /Max-Age=110;/);
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /Secure/);
+  assert.match(cookie, /SameSite=None/);
+  assert.match(cookie, /Partitioned/);
 
   const path = `/s/${spaceId}/index.html`;
   const read = (session: string) => app.request(path, {

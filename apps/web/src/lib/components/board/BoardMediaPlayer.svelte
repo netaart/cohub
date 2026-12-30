@@ -103,37 +103,47 @@ $effect(() => {
 });
 
 $effect(() => {
-	if (!target) {
-		source = null;
-		loading = false;
-		error = null;
-		return;
-	}
-	let cancelled = false;
+	const clip = target;
 	source = null;
-	loading = true;
+	loading = Boolean(clip);
 	error = null;
-	void target
-		.resolveSource()
-		.then((file) => {
-			if (cancelled) return;
-			if (!file) {
-				error = m.board_media_not_ready({}, { locale });
-				return;
-			}
-			posterSize = screenVariantSize(
-				layout ? Math.max(layout.width, layout.height) : 0,
-			);
-			source = file;
-		})
-		.catch(() => {
-			if (!cancelled) error = m.board_media_load_failed({}, { locale });
-		})
-		.finally(() => {
-			if (!cancelled) loading = false;
+	if (!clip) return;
+
+	let generation = 0;
+	const load = async () => {
+		const request = ++generation;
+		const file = await clip.resolveSource();
+		if (generation !== request) return;
+		loading = false;
+		if (!file) {
+			source = null;
+			error = m.board_media_not_ready({}, { locale });
+			return;
+		}
+		if (
+			source &&
+			(file.readVersion
+				? file.readVersion === source.readVersion
+				: file.url === source.url)
+		)
+			return;
+		posterSize = screenVariantSize(
+			layout ? Math.max(layout.width, layout.height) : 0,
+		);
+		error = null;
+		source = file;
+	};
+	void load();
+	const stop =
+		clip.path &&
+		assetSource.subscribe?.((path) => {
+			if (path !== clip.path) return;
+			clip.invalidateUrl();
+			void load();
 		});
 	return () => {
-		cancelled = true;
+		generation++;
+		if (stop) stop();
 	};
 });
 
@@ -279,7 +289,7 @@ function stopPropagation(event: Event) {
 			</button>
 		</div>
 		{#if src}
-			{#key playbackKey}
+			{#key `${playbackKey}:${source?.readVersion ?? src}`}
 				{#if media.kind === "video"}
 					<VideoPlayer
 						bind:element={videoEl}

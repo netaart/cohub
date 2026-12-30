@@ -362,7 +362,16 @@ function download() {
 		key: url,
 		name: mediaFilename({ ...item, src: url }),
 		mimeType: item.mimeType,
-		source: () => ({ kind: "url", url }),
+		source: async () => {
+			if (!item.resolve || source.urlExpiresAt === undefined)
+				return { kind: "url", url };
+			const fresh = await item.resolve();
+			if (!fresh) throw new Error("Media is unavailable");
+			return {
+				kind: "url",
+				url: typeof fresh === "string" ? fresh : fresh.src,
+			};
+		},
 	});
 }
 
@@ -568,6 +577,7 @@ $effect(() => {
 		<!-- svelte-ignore a11y_media_has_caption: Generated and shared videos carry no caption tracks. -->
 		<VideoPlayer
 			src={source.src}
+			stream={source.stream}
 			poster={item.poster}
 			naturalWidth={item.width}
 			naturalHeight={item.height}

@@ -70,7 +70,8 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
     setCookie(context, PREVIEW_SESSION_COOKIE, token, {
       httpOnly: true,
       secure: true,
-      sameSite: "Lax",
+      sameSite: "None",
+      partitioned: true,
       path: `/s/${session.spaceId}/`,
       maxAge: Math.min(dependencies.previewSessionTtlSeconds, remainingSeconds),
     });

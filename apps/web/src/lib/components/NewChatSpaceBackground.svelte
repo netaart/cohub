@@ -3,7 +3,11 @@ import { untrack } from "svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { parseNewChatBackgroundAction } from "#lib/new-chat-background-bridge.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { emitSpaceConfigBackgroundAction } from "#lib/space-config.ts";
+import { sdk } from "#lib/sdk.ts";
+import {
+	emitSpaceConfigBackgroundAction,
+	subscribeBackgroundFileChanged,
+} from "#lib/space-config.ts";
 import {
 	createSpacePreviewSessionController,
 	type SpacePreviewTarget,
@@ -41,6 +45,31 @@ $effect(() => {
 	previewKey;
 	void untrack(() => previewSession.reset());
 	return previewSession.stop;
+});
+
+$effect(() => {
+	if (!canPreview) return;
+	const space = sdk.space(spaceId);
+	const file = path;
+	let revision: string | null | undefined;
+	let generation = 0;
+	const check = async () => {
+		const request = ++generation;
+		const entry = await space.files.stat(file).catch(() => undefined);
+		if (entry === undefined || generation !== request) return;
+		const next = entry ? `${entry.mtimeMs}:${entry.size}` : null;
+		if (revision !== undefined && revision !== next)
+			void previewSession.reset();
+		revision = next;
+	};
+	void check();
+	const stop = subscribeBackgroundFileChanged((changed) => {
+		if (changed === file) void check();
+	});
+	return () => {
+		generation++;
+		stop();
+	};
 });
 
 $effect(() => {

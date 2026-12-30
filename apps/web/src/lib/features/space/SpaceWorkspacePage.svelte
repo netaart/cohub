@@ -135,7 +135,7 @@ import { sdk } from "#lib/sdk.ts";
 import {
 	activateSpaceConfig,
 	deactivateSpaceConfig,
-	emitSpaceBoardFileChanged,
+	emitBackgroundFileChanged,
 	isSpaceConfigPath,
 	refreshSpaceConfig,
 	type SpaceConfig,
@@ -2029,16 +2029,19 @@ function scheduleSpaceFsRefresh(input: {
 		refreshThemeCss(eventSpaceId);
 	if (eventPayload.resync || spaceConfigChanged(eventPayload.changes))
 		refreshSpaceConfig(eventSpaceId);
-	const backgroundBoard = newChatBackgroundBoardPath;
+	const backgroundPath =
+		newChatBackground?.source.kind === "space"
+			? newChatBackground.source.path
+			: null;
 	if (
-		backgroundBoard &&
+		backgroundPath &&
 		(eventPayload.resync ||
 			eventPayload.changes?.some(
 				(change) =>
-					change.path === backgroundBoard || change.oldPath === backgroundBoard,
+					change.path === backgroundPath || change.oldPath === backgroundPath,
 			))
 	)
-		emitSpaceBoardFileChanged(backgroundBoard);
+		emitBackgroundFileChanged(backgroundPath);
 
 	const changes = eventPayload.changes ?? [];
 	invalidateFilePreviews(eventSpaceId, changes);

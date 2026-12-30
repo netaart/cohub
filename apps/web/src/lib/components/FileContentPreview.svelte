@@ -13,7 +13,11 @@ import { createLazyModuleLoader, pending } from "#lib/lazy-module.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { fileModelSource } from "#lib/model3d/file-source.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { type FileView, fileContentKey } from "#lib/space-file-text.ts";
+import {
+	currentFileUrl,
+	type FileView,
+	fileContentKey,
+} from "#lib/space-file-text.ts";
 import {
 	type ResolveWorkspaceAsset,
 	workspaceStream,
@@ -196,6 +200,7 @@ const modelSource = $derived(
 				<RenderedPreview
 					name={file.name}
 					{source}
+					revision={file.text}
 					path={file.path}
 					{spaceId}
 					{readonly}
@@ -284,7 +289,7 @@ const modelSource = $derived(
 				{@const PdfPreview = module.default}
 				<PdfPreview
 					name={file.name}
-					url={pdfBase64 === null ? file.url : null}
+					resolveUrl={pdfBase64 === null ? () => currentFileUrl(file, resolveWorkspaceAsset, AbortSignal.timeout(15_000)) : null}
 					base64={pdfBase64}
 					{version}
 					{isMobile}

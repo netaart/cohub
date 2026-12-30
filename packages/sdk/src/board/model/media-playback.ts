@@ -30,6 +30,7 @@ export type BoardPlayableMedia = {
 };
 
 type Playback = BoardPlayableMedia & {
+	path?: string;
 	sourceKey: string;
 	resolveSource: () => Promise<ResolvedFile | null>;
 };
@@ -79,6 +80,7 @@ export function playableBoardMediaList(
 				kind: item.type,
 				title: item.props.snapshot?.title ?? getMediaResourceTitle(path),
 				...(durationMs ? { durationMs } : {}),
+				...(source.kind === "file" && { path: source.value }),
 				sourceKey,
 				resolveSource,
 				resolveUrl: async () => (await resolveSource())?.url ?? null,

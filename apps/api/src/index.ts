@@ -71,7 +71,9 @@ app.use(async (c, next) => {
 
 app.use(
   cors({
-    origin: (origin) => origin || "*",
+    origin: (origin, c) => c.req.path.startsWith("/s/") && isPreviewHost(c.req.header("host"))
+      ? null
+      : origin || "*",
     allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: [
       "Content-Type",

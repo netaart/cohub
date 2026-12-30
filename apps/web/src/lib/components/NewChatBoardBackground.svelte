@@ -19,7 +19,7 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
-import { subscribeSpaceBoardFileChanged } from "#lib/space-config.ts";
+import { subscribeBackgroundFileChanged } from "#lib/space-config.ts";
 import { goto } from "$app/navigation";
 
 type Props = {
@@ -55,7 +55,7 @@ const shown = $derived(boardId && board?.boardId === boardId ? board : null);
 
 let fileVersion = $state(0);
 $effect(() =>
-	subscribeSpaceBoardFileChanged((changed) => {
+	subscribeBackgroundFileChanged((changed) => {
 		if (changed === path) fileVersion += 1;
 	}),
 );

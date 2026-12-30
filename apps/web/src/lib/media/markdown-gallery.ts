@@ -1,7 +1,13 @@
 import type { MediaItem } from "#lib/components/media-lightbox.svelte.ts";
+import { type WorkspaceAsset, workspaceStream } from "#lib/workspace-assets.ts";
 import { durableMediaUrl, type MediaRef } from "./media-ask.svelte.ts";
 
 type GalleryMedia = HTMLImageElement | HTMLVideoElement;
+
+export const workspaceVideoSources = new WeakMap<
+	HTMLVideoElement,
+	() => Promise<WorkspaceAsset>
+>();
 
 function videoSrc(video: HTMLVideoElement) {
 	return (
@@ -23,9 +29,20 @@ function videoItem(video: HTMLVideoElement): MediaItem {
 		.closest("figure")
 		?.querySelector("figcaption")
 		?.textContent?.trim();
+	const load = workspaceVideoSources.get(video);
+	const resolve =
+		load &&
+		(async () => {
+			const asset = await load();
+			return {
+				src: asset.src,
+				urlExpiresAt: asset.urlExpiresAt,
+				stream: workspaceStream(asset, load),
+			};
+		});
 	return {
 		type: "video",
-		src: videoSrc(video),
+		...(resolve ? { resolve } : { src: videoSrc(video) }),
 		poster: video.poster || undefined,
 		title: caption || undefined,
 		...(video.videoWidth

@@ -12,7 +12,10 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { createLazyModuleLoader } from "#lib/lazy-module.ts";
 import { createMarkdownRegion } from "#lib/markdown-dom.ts";
 import { markdownImageVariants } from "#lib/markdown-image.ts";
-import { markdownGallery } from "#lib/media/markdown-gallery.ts";
+import {
+	markdownGallery,
+	workspaceVideoSources,
+} from "#lib/media/markdown-gallery.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { insertComposerSnippet } from "#lib/stores/composer-insert.ts";
 import {
@@ -274,6 +277,8 @@ async function loadWorkspaceSource(
 		element.setAttribute("src", src);
 		return;
 	}
+	if (media instanceof HTMLVideoElement)
+		workspaceVideoSources.set(media, () => load(path));
 	const previous = mediaSources.get(media);
 	if (!media.error && media.readyState >= 1 && previous?.path === path) {
 		const same =
@@ -476,12 +481,6 @@ function enhanceAudioPlayers() {
 		if (!audio?.src) continue;
 
 		figure.dataset.audioEnhanced = "true";
-		const source = mediaSources.get(audio);
-		const props = $state({
-			src: audio.currentSrc || audio.src,
-			stream: source?.stream,
-			title: figure.querySelector("figcaption")?.textContent?.trim() || null,
-		});
 		const path =
 			audio.dataset.workspaceAssetSrc ??
 			audio.querySelector("source")?.dataset.workspaceAssetSrc;
@@ -493,6 +492,13 @@ function enhanceAudioPlayers() {
 		void import("#lib/components/AudioPlayer.svelte")
 			.then(({ default: AudioPlayer }) => {
 				if (!target.isConnected) return;
+				const source = mediaSources.get(audio);
+				const props = $state({
+					src: audio.currentSrc || audio.src,
+					stream: source?.stream,
+					title:
+						figure.querySelector("figcaption")?.textContent?.trim() || null,
+				});
 				const instance = mountComponent(AudioPlayer, { target, props });
 				mountedAudioPlayers.push({
 					mount: target,

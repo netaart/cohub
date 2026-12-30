@@ -1,6 +1,7 @@
 import { isBoardPath, isTextMime } from "@cohub/protocol";
 import { bytesToBase64, modelFormatForPath } from "@cohub/protocol/fs";
 import type { MediaFacts, SpaceFile } from "@neta-art/cohub";
+import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 
 export type FileView = {
 	path: string;
@@ -62,6 +63,7 @@ export function fileContentKey(file: FileView, spaceId: string | null = null) {
 		file.mimeType,
 		file.size,
 		file.mtimeMs,
+		Boolean(file.url),
 	]);
 	return file.readVersion
 		? `${resource}:v:${file.readVersion}`
@@ -70,6 +72,19 @@ export function fileContentKey(file: FileView, spaceId: string | null = null) {
 
 export function isFileUrlExpired(view: FileView | null) {
 	return view?.urlExpiresAt !== undefined && view.urlExpiresAt <= Date.now();
+}
+
+export async function currentFileUrl(
+	file: FileView,
+	resolve: ResolveWorkspaceAsset | undefined,
+	signal: AbortSignal,
+) {
+	if (file.url && !isFileUrlExpired(file)) return file.url;
+	if (!resolve) throw new Error("File URL is unavailable");
+	const asset = await resolve(file.path, { signal });
+	if (file.readVersion && asset.readVersion !== file.readVersion)
+		throw new Error("File version changed");
+	return asset.src;
 }
 
 export const isTooLargeToView = (view: FileView) =>

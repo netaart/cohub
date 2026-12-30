@@ -98,7 +98,18 @@ $effect(() => {
 	}
 	el.addEventListener("emptied", reset, { signal });
 	el.addEventListener("timeupdate", () => (time = el.currentTime), { signal });
-	el.addEventListener("error", () => (native = true), { signal });
+	el.addEventListener(
+		"error",
+		() => {
+			if (native) return;
+			native = true;
+			el.addEventListener("loadedmetadata", () => (native = false), {
+				once: true,
+				signal,
+			});
+		},
+		{ signal },
+	);
 	document.addEventListener("fullscreenchange", sync, { signal });
 	if (el.error) native = true;
 	return () => controller.abort();
