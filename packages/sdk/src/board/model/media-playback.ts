@@ -1,6 +1,6 @@
 import { parseBoardMediaSource } from "@cohub/protocol/board-model";
 import { getMediaResourceTitle } from "./media.js";
-import type { BoardSceneItem, } from "./scene.js";
+import type { BoardSceneItem } from "./scene.js";
 import { rankedTaskArtifacts } from "@cohub/protocol";
 import type { ResolvedFile, ResolveFileOptions } from "../../media.js";
 
@@ -29,9 +29,13 @@ export type BoardPlayableMedia = {
 	invalidateUrl: () => void;
 };
 
-const resolvedUrls = new Map<string, Promise<string | null>>();
+type Playback = BoardPlayableMedia & {
+	sourceKey: string;
+	resolveSource: () => Promise<ResolvedFile | null>;
+};
+
+const pendingUrls = new Map<string, Promise<ResolvedFile | null>>();
 const sourceIds = new WeakMap<BoardAssetSource, number>();
-const URL_CACHE_LIMIT = 64;
 let nextSourceId = 1;
 
 function sourceId(source: BoardAssetSource) {
@@ -44,38 +48,30 @@ function sourceId(source: BoardAssetSource) {
 	return id;
 }
 
-function invalidateCachedUrl(key: string) {
-	resolvedUrls.delete(key);
-}
-
-function cachedUrl(key: string, resolve: () => Promise<string | null>) {
-	let pending = resolvedUrls.get(key);
-	if (!pending) {
-		if (resolvedUrls.size >= URL_CACHE_LIMIT) {
-			const oldest = resolvedUrls.keys().next().value;
-			if (oldest !== undefined) resolvedUrls.delete(oldest);
-		}
-		pending = resolve()
-			.catch(() => null)
-			.then((url) => {
-				if (!url) resolvedUrls.delete(key);
-				return url;
-			});
-		resolvedUrls.set(key, pending);
-	}
+// Only the file resolver knows whether a previously issued URL is still usable.
+function pendingSource(key: string, resolve: () => Promise<ResolvedFile | null>) {
+	const current = pendingUrls.get(key);
+	if (current) return current;
+	const pending = resolve().catch(() => null).finally(() => {
+		if (pendingUrls.get(key) === pending) pendingUrls.delete(key);
+	});
+	pendingUrls.set(key, pending);
 	return pending;
 }
 
 export function playableBoardMediaList(
 	item: BoardSceneItem | null,
 	assetSource: BoardAssetSource,
-): BoardPlayableMedia[] {
+): Playback[] {
 	if (item?.type === "video" || item?.type === "audio") {
 		const path = item.props.src;
 		const source = parseBoardMediaSource(path);
 		if (!source) return [];
 		const version = item.props.snapshot?.mtimeMs ?? "unknown";
-		const cacheKey = `${sourceId(assetSource)}:${item.type}:${source.kind}:${path}:${version}`;
+		const sourceKey = `${sourceId(assetSource)}:${item.type}:${source.kind}:${path}:${version}`;
+		const resolveSource = () => pendingSource(sourceKey, async () =>
+			source.kind === "url" ? { url: source.value } : assetSource.resolveFile(source.value, { purpose: "playback" }),
+		);
 		const durationMs = item.type === "audio" ? item.props.snapshot?.durationMs : undefined;
 		return [
 			{
@@ -83,11 +79,10 @@ export function playableBoardMediaList(
 				kind: item.type,
 				title: item.props.snapshot?.title ?? getMediaResourceTitle(path),
 				...(durationMs ? { durationMs } : {}),
-				resolveUrl: () =>
-					cachedUrl(cacheKey, () =>
-						resolveBoardMediaUrl(path, assetSource, "playback"),
-					),
-				invalidateUrl: () => invalidateCachedUrl(cacheKey),
+				sourceKey,
+				resolveSource,
+				resolveUrl: async () => (await resolveSource())?.url ?? null,
+				invalidateUrl: () => pendingUrls.delete(sourceKey),
 			},
 		];
 	}
@@ -101,6 +96,8 @@ export function playableBoardMediaList(
 			kind: artifact.type,
 			title: artifact.title ?? item.props.snapshot.title,
 			...(artifact.durationMs ? { durationMs: artifact.durationMs } : {}),
+			sourceKey: `${artifact.type}:${artifact.url}`,
+			resolveSource: () => Promise.resolve({ url: artifact.url }),
 			resolveUrl: () => Promise.resolve(artifact.url),
 			invalidateUrl: () => {},
 		}));
@@ -110,11 +107,11 @@ export function playableBoardMedia(
 	item: BoardSceneItem | null,
 	assetSource: BoardAssetSource,
 	artifactId?: string | null,
-): BoardPlayableMedia | null {
+): Playback | null {
 	const media = playableBoardMediaList(item, assetSource);
 	return media.find((entry) => entry.id === artifactId) ?? media[0] ?? null;
 }
 
 export function resetBoardPlaybackUrlCache() {
-	resolvedUrls.clear();
+	pendingUrls.clear();
 }

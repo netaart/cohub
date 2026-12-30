@@ -126,7 +126,7 @@ import { isHttpErrorCode } from "../http-error.js";
 import { abortReason, deliveredSpaceFile, pause, preparingRetryMs, spaceFile, untilPrepared, type GetSpaceFileOptions, type SpaceFile } from "./space-file.js";
 import { SpaceInvitationsApi } from "./invitations.js";
 import { fileReadPath, symlinkReadError, type SpaceFileRead } from "./space-file-reads.js";
-import { inlineFileDataUrl, type ResolveSpaceFileOptions, type SpaceFileServices } from "./space-file-urls.js";
+import { inlineFileDataUrl, resolvedFileUrl, type ResolveSpaceFileOptions, type SpaceFileServices } from "./space-file-urls.js";
 import { LocalWorkspaceUnavailableError, type LocalWorkspace } from "../local-workspace.js";
 import { base64ToBytes, isSpaceFsSymlink, SpaceFsError } from "@cohub/protocol/fs";
 
@@ -506,6 +506,7 @@ export class SpaceFilesApi {
     }, remote);
   }
 
+  /** Invalidate displayed content on file changes, not on same-version ticket rotation. */
   onUrlChange(listener: (path: string) => void): () => void {
     return this.services.urls.subscribe((spaceId, path) => {
       if (spaceId === this.spaceId) listener(path);
@@ -525,7 +526,7 @@ export class SpaceFilesApi {
         const file = await this.read(path, customFetch, deadline.signal);
         if (deadline.timedOut()) return null;
         if ("content" in file) {
-          if (file.delivery === "url" && file.url) return file.media ? { url: file.url, media: file.media } : { url: file.url };
+          if (file.delivery === "url" && file.url) return resolvedFileUrl(file.url, file);
           return purpose === "preview" ? { url: inlineFileDataUrl(file) } : null;
         }
         if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
@@ -2098,7 +2099,7 @@ export class SpaceCheckpointFilesApi {
       if (error instanceof HttpError && (error.status === 404 || error.status === 410)) return null;
       throw error;
     }
-    if (file.delivery === "url" && file.url) return file.media ? { url: file.url, media: file.media } : { url: file.url };
+    if (file.delivery === "url" && file.url) return resolvedFileUrl(file.url, file);
     return (options.purpose ?? "preview") === "preview" ? { url: inlineFileDataUrl(file) } : null;
   }
 }

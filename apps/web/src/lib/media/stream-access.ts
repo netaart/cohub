@@ -1,0 +1,56 @@
+import type { ResolvedFile } from "@neta-art/cohub/media";
+
+/** Keep a working stream (including its buffered bytes) until access actually fails. */
+export function streamAccess(
+	initial: ResolvedFile,
+	resolve: () => Promise<ResolvedFile | null>,
+	onFailure?: () => void,
+) {
+	if (initial.urlExpiresAt === undefined && !onFailure) return;
+	return (element: HTMLMediaElement) => {
+		let current = initial;
+		let disposed = false;
+		let pending = false;
+		let resume: (() => void) | undefined;
+
+		async function recover() {
+			if (pending) return;
+			if (
+				current.urlExpiresAt === undefined ||
+				current.urlExpiresAt > Date.now()
+			) {
+				onFailure?.();
+				return;
+			}
+			pending = true;
+			const { currentTime, playbackRate, paused } = element;
+			const next = await resolve().catch(() => null);
+			if (disposed || !element.isConnected) return;
+			pending = false;
+			if (
+				!next ||
+				next.url === current.url ||
+				next.readVersion !== current.readVersion ||
+				(next.urlExpiresAt !== undefined && next.urlExpiresAt <= Date.now())
+			) {
+				onFailure?.();
+				return;
+			}
+			current = next;
+			resume = () => {
+				element.playbackRate = playbackRate;
+				if (currentTime > 0) element.currentTime = currentTime;
+				if (!paused) void element.play().catch(() => {});
+			};
+			element.addEventListener("loadedmetadata", resume, { once: true });
+			element.src = next.url;
+		}
+
+		element.addEventListener("error", recover);
+		return () => {
+			disposed = true;
+			element.removeEventListener("error", recover);
+			if (resume) element.removeEventListener("loadedmetadata", resume);
+		};
+	};
+}

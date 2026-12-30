@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
 import { config } from "../config.js";
 import {
   createPreviewSessionToken,
@@ -13,14 +14,14 @@ import { createPreviewRouter } from "./preview-router.js";
 function createTestApp(previewHostnames: readonly string[] = ["preview.test"]) {
   const app = new Hono();
   app.route("/", createPreviewRouter({
-    getPreviewSessionPrincipal: () => null,
+    getPreviewSessionPrincipal: (c) => verifyPreviewSessionToken(getCookie(c, "__preview_session") ?? ""),
     hasPreviewSessionPermission,
     previewHostnames: () => previewHostnames,
     previewSessionTtlSeconds: PREVIEW_SESSION_TTL_SECONDS,
     requireValidId: (value) => Boolean(value),
-    resolveSpaceFileDownload: async () => {
-      throw new Error("unexpected file access");
-    },
+    resolveSpaceFileDownload: async () => ({
+      kind: "local", name: "index.html", size: 2, mimeType: "text/html", open: () => new Blob(["ok"]).stream(),
+    }),
     spaceFsJsonError: () => ({
       status: 500,
       body: { code: "FILE_ERROR", message: "file error" },
@@ -78,6 +79,45 @@ test("direct preview query tokens stay bound to their space", async () => {
   } finally {
     config.appEncryptionKey = previousKey;
   }
+});
+
+test("preview renewal keeps the same clean file URL usable after the original session expires", async (t) => {
+  const previousKey = config.appEncryptionKey;
+  config.appEncryptionKey = "preview-route-test-key";
+  t.after(() => { config.appEncryptionKey = previousKey; });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const app = createTestApp();
+  const spaceId = "20000000-0000-4000-8000-000000000002";
+  const input = { userUuid: "10000000-0000-4000-8000-000000000001", spaceId };
+  const renew = (token: string, host = "preview.test") => app.request("/__session", {
+    method: "POST", headers: { host, authorization: `Bearer ${token}` },
+  });
+  const token = createPreviewSessionToken({ ...input, ttlSeconds: 120 });
+  assert.equal((await renew(token, "api.test")).status, 404);
+  assert.equal((await renew(createPreviewSessionToken({ ...input, ttlSeconds: -1 }))).status, 401);
+  assert.equal((await renew(createPreviewSessionToken({ ...input, scopes: [] }))).status, 403);
+
+  t.mock.timers.tick(10_000);
+  const response = await renew(token);
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("location"), null);
+  const cookie = response.headers.get("set-cookie") ?? "";
+  assert.ok(cookie.startsWith(`__preview_session=${token};`));
+  assert.ok(cookie.includes(`Path=/s/${spaceId}/;`));
+  assert.match(cookie, /Max-Age=110;/);
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /Secure/);
+
+  const path = `/s/${spaceId}/index.html`;
+  const read = (session: string) => app.request(path, {
+    headers: { host: "preview.test", cookie: session.split(";")[0] ?? "" },
+  });
+  assert.equal((await read(cookie)).status, 200);
+  t.mock.timers.tick(100_000);
+  const renewed = await renew(createPreviewSessionToken(input));
+  t.mock.timers.tick(11_000);
+  assert.equal((await read(cookie)).status, 401);
+  assert.equal(await (await read(renewed.headers.get("set-cookie") ?? "")).text(), "ok");
 });
 
 test("legacy preview session ingress still redirects to a clean file URL", async () => {

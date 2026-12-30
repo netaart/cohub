@@ -18,7 +18,9 @@ import { insertComposerSnippet } from "#lib/stores/composer-insert.ts";
 import {
 	createWorkspaceAssetLoader,
 	type ResolveWorkspaceAsset,
+	type WorkspaceAsset,
 	WorkspaceAssetAccessError,
+	workspaceStream,
 } from "#lib/workspace-assets.ts";
 import {
 	normalizeWorkspaceFileLinkTarget,
@@ -75,10 +77,24 @@ const loadCodeHighlighter = createLazyModuleLoader(
 const PLAIN_CODE_SELECTOR =
 	'pre:not([data-highlight]) > code[class^="language-"]';
 
+const mediaSources = new WeakMap<
+	HTMLMediaElement,
+	{
+		path: string;
+		asset: WorkspaceAsset;
+		stream: ReturnType<typeof workspaceStream>;
+		detach?: () => void;
+	}
+>();
 const mountedAudioPlayers: {
 	mount: HTMLElement;
 	instance: ReturnType<typeof mountComponent>;
-	props: { src: string; title: string | null };
+	props: {
+		src: string;
+		title: string | null;
+		stream: ReturnType<typeof workspaceStream>;
+	};
+	readVersion?: string;
 	path?: string;
 }[] = [];
 
@@ -231,8 +247,9 @@ async function loadWorkspaceSource(
 ) {
 	if (!workspaceAssets) return;
 	const { load, signal } = workspaceAssets;
-	const { src } = await load(path);
+	const asset = await load(path);
 	if (!isCurrent()) return;
+	const { src } = asset;
 	if (element instanceof HTMLImageElement) {
 		const loaded = waitForMedia(element, "load", signal);
 		const variants = markdownImageVariants(src);
@@ -257,6 +274,17 @@ async function loadWorkspaceSource(
 		element.setAttribute("src", src);
 		return;
 	}
+	const previous = mediaSources.get(media);
+	if (!media.error && media.readyState >= 1 && previous?.path === path) {
+		const same =
+			asset.readVersion && previous.asset.readVersion
+				? asset.readVersion === previous.asset.readVersion
+				: src === previous.asset.src;
+		if (same) return;
+	}
+	previous?.detach?.();
+	const stream = workspaceStream(asset, () => load(path));
+	mediaSources.set(media, { path, asset, stream, detach: stream?.(media) });
 	const loaded = waitForMedia(media, "loadedmetadata", signal);
 	media.preload = "metadata";
 	element.setAttribute("src", src);
@@ -382,9 +410,16 @@ function refreshWorkspaceAsset(path: string) {
 	const run = {};
 	for (const player of players) latestAssetLoad.set(player.mount, run);
 	void load(path).then(
-		({ src }) => {
-			for (const player of players)
-				if (latestAssetLoad.get(player.mount) === run) player.props.src = src;
+		(asset) => {
+			if (signal.aborted) return;
+			for (const player of players) {
+				if (latestAssetLoad.get(player.mount) !== run) continue;
+				if (asset.readVersion && player.readVersion === asset.readVersion)
+					continue;
+				player.readVersion = asset.readVersion;
+				player.props.stream = workspaceStream(asset, () => load(path));
+				player.props.src = asset.src;
+			}
 		},
 		() => undefined,
 	);
@@ -441,8 +476,10 @@ function enhanceAudioPlayers() {
 		if (!audio?.src) continue;
 
 		figure.dataset.audioEnhanced = "true";
+		const source = mediaSources.get(audio);
 		const props = $state({
 			src: audio.currentSrc || audio.src,
+			stream: source?.stream,
 			title: figure.querySelector("figcaption")?.textContent?.trim() || null,
 		});
 		const path =
@@ -457,7 +494,14 @@ function enhanceAudioPlayers() {
 			.then(({ default: AudioPlayer }) => {
 				if (!target.isConnected) return;
 				const instance = mountComponent(AudioPlayer, { target, props });
-				mountedAudioPlayers.push({ mount: target, instance, props, path });
+				mountedAudioPlayers.push({
+					mount: target,
+					instance,
+					props,
+					path,
+					readVersion: source?.asset.readVersion,
+				});
+				source?.detach?.();
 				// Release the native element only after the enhanced player is in
 				// place — avoids a duplicate media instance while keeping the
 				// native <audio> as the no-JS / streaming fallback.

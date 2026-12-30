@@ -103,9 +103,6 @@ onDestroy(() => {
 	if (controlsIdleTimer) clearTimeout(controlsIdleTimer);
 });
 
-const sourceKey = $derived(
-	`${version}:${url ?? `inline:${base64?.length ?? 0}`}`,
-);
 const pageCount = $derived(pageLayouts.length);
 const pageInputValue = $derived(
 	pageInputFocused ? pageDraft : String(pageNumber),
@@ -516,14 +513,12 @@ $effect(() => {
 });
 
 $effect(() => {
-	sourceKey;
+	version;
 	loadAttempt;
-	const sourceUrl = url;
-	const sourceBase64 = base64;
 	const generation = ++loadGeneration;
 	untrack(() => {
 		disposeDocument();
-		void openPdf(generation, sourceUrl, sourceBase64);
+		void openPdf(generation, url, base64);
 	});
 	return () => {
 		if (generation !== loadGeneration) return;

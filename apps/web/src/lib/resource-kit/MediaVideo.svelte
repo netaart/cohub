@@ -4,11 +4,13 @@ import {
 	mediaPreviewCandidates,
 } from "@neta-art/cohub/media";
 import type { Snippet } from "svelte";
+import type { Attachment } from "svelte/attachments";
 import type { HTMLVideoAttributes } from "svelte/elements";
 import { SvelteSet } from "svelte/reactivity";
 
 type Props = Omit<HTMLVideoAttributes, "src" | "poster" | "children"> & {
 	src: string;
+	stream?: Attachment<HTMLMediaElement>;
 	poster?: string | null;
 	naturalWidth?: number | null;
 	naturalHeight?: number | null;
@@ -19,6 +21,7 @@ type Props = Omit<HTMLVideoAttributes, "src" | "poster" | "children"> & {
 
 let {
 	src,
+	stream,
 	poster: cover = null,
 	naturalWidth = null,
 	naturalHeight = null,
@@ -60,6 +63,7 @@ $effect(() => {
 	bind:this={element}
 	{...rest}
 	{src}
+	{@attach stream}
 	{poster}
 	preload={preload ?? (poster ? "none" : "metadata")}
 >

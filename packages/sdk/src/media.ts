@@ -35,7 +35,14 @@ export {
 
 export type MediaType = "image" | "video" | "audio";
 
-export type ResolvedFile = { url: string; media?: MediaFacts };
+export type ResolvedFile = {
+	url: string;
+	media?: MediaFacts;
+	/** Opaque content version, independent of the current access URL. */
+	readVersion?: string;
+	/** Temporary access expires at this Unix timestamp in milliseconds. */
+	urlExpiresAt?: number;
+};
 
 export type ResolveFileOptions = {
 	/** `playback` needs a streamable URL; `preview` (the default) may take an inline one. */

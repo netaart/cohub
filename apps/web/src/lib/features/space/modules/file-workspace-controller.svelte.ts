@@ -903,16 +903,18 @@ export function createFileWorkspaceController(
 			options.onActivateFilePreview?.();
 		}
 		if (existingTab) {
-			const needsReload =
+			const mustReload =
 				optionsArg.forceReload ||
 				Boolean(existingTab.error) ||
-				!existingTab.response ||
-				isFileUrlExpired(existingTab.response);
+				!existingTab.response;
+			const needsReload = mustReload || isFileUrlExpired(existingTab.response);
 			setInlineFileTab(path, (tab) => ({
 				...tab,
 				position: optionsArg.position ?? tab.position,
-				// A symlink view stays up while its link text reloads.
-				loading: needsReload && !tab.symlink,
+				loading:
+					needsReload &&
+					!tab.symlink &&
+					(mustReload || currentTab?.path !== path),
 				error: needsReload ? null : tab.error,
 				tooLarge: false,
 				requestToken,

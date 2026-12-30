@@ -83,6 +83,29 @@ test("playback reuses a temporary URL only while it is fresh", async (t) => {
 	assert.equal(await playback(), "https://api.test/stream?v=2");
 });
 
+test("rotating access updates the resolved URL without invalidating unchanged content", async (t) => {
+	const { urls, transport } = setup();
+	let readVersion = "v1";
+	let ticket = 0;
+	const changed: string[] = [];
+	urls.subscribe((_space, path) => changed.push(path));
+	t.mock.method(transport, "requestRevalidated", async () => ({
+		...file("clip.mp4", `https://api.test/${++ticket}`),
+		readVersion,
+		urlExpiresAt: Date.now() + 120_000,
+	}));
+	const resolve = () => urls.resolve("s", "clip.mp4", { fresh: true });
+	await resolve();
+	const renewed = await resolve();
+	assert.equal(renewed?.url, "https://api.test/2");
+	assert.deepEqual(changed, []);
+	assert.equal(renewed?.readVersion, "v1");
+	assert.ok(renewed?.urlExpiresAt);
+	readVersion = "v2";
+	await resolve();
+	assert.deepEqual(changed, ["clip.mp4"]);
+});
+
 test("file changes drop remembered URLs and tell listeners", async () => {
 	let version = 1;
 	const { urls, singles } = setup((path) => `https://cdn.test/${path}?v=${version}`);

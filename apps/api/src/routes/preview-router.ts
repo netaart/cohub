@@ -71,10 +71,26 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
       httpOnly: true,
       secure: true,
       sameSite: "Lax",
-      path: "/",
+      path: `/s/${session.spaceId}/`,
       maxAge: Math.min(dependencies.previewSessionTtlSeconds, remainingSeconds),
     });
   }
+
+  router.post("/__session", (context) => {
+    const denied = previewOnly(context);
+    if (denied) return denied;
+
+    const token = context.req.header("authorization")?.match(/^Bearer (\S+)$/i)?.[1] ?? "";
+    const session = dependencies.verifyPreviewSessionToken(token);
+    if (!session) return context.json({ message: "unauthorized" }, 401);
+    if (!dependencies.hasPreviewSessionPermission(session, "file.view", session.spaceId)) {
+      return context.json({ message: "forbidden" }, 403);
+    }
+
+    setPreviewSessionCookie(context, token, session);
+    context.header("Cache-Control", "private, no-store");
+    return context.body(null, 204);
+  });
 
   router.get("/__session", (context) => {
     const denied = previewOnly(context);

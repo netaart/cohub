@@ -55,6 +55,19 @@ export async function fileText(file: SpaceFile): Promise<string | null> {
 	return looksLikeUtf8Text(bytes) ? new TextDecoder().decode(bytes) : null;
 }
 
+export function fileContentKey(file: FileView, spaceId: string | null = null) {
+	const resource = JSON.stringify([
+		spaceId,
+		file.path,
+		file.mimeType,
+		file.size,
+		file.mtimeMs,
+	]);
+	return file.readVersion
+		? `${resource}:v:${file.readVersion}`
+		: `${resource}:url:${file.url ?? ""}`;
+}
+
 export function isFileUrlExpired(view: FileView | null) {
 	return view?.urlExpiresAt !== undefined && view.urlExpiresAt <= Date.now();
 }

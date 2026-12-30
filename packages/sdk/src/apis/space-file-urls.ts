@@ -18,7 +18,7 @@ export type ResolveSpaceFileOptions = ResolveFileOptions & {
 	fetch?: Fetch;
 };
 
-type Resolved = ResolvedFile & { inline: boolean; urlExpiresAt?: number };
+type Resolved = ResolvedFile & { inline: boolean };
 type Entry = Resolved & { scope: string | null; epoch: number; verifiedAt: number };
 
 const MEMORY_LIMIT = 4096;
@@ -37,8 +37,17 @@ export function inlineFileDataUrl(file: SpaceFsFileResponse) {
 		: `data:${mimeType};charset=utf-8,${encodeURIComponent(file.content)}`;
 }
 
+export function resolvedFileUrl(url: string, { media, readVersion, urlExpiresAt }: Omit<ResolvedFile, "url">): ResolvedFile {
+	return {
+		url,
+		...(media && { media }),
+		...(readVersion && { readVersion }),
+		...(urlExpiresAt !== undefined && { urlExpiresAt }),
+	};
+}
+
 function resolvedOf(file: SpaceFsFileResponse): Resolved {
-	if (file.delivery === "url" && file.url) return { url: file.url, inline: false, urlExpiresAt: file.urlExpiresAt, ...(file.media ? { media: file.media } : {}) };
+	if (file.delivery === "url" && file.url) return { ...resolvedFileUrl(file.url, file), inline: false };
 	return { url: inlineFileDataUrl(file), inline: true };
 }
 
@@ -153,7 +162,11 @@ export function createSpaceFileUrls(options: {
 		const previous = memory.get(key);
 		if (!entry.inline || entry.url.length <= INLINE_MEMORY_MAX_CHARS) remember(memory, key, entry);
 		if (!entry.inline && entry.urlExpiresAt === undefined && persists(entry.scope)) persist(entry.scope, spaceId, path, entry);
-		if (previous && previous.url !== entry.url) emit(spaceId, path);
+		if (!previous) return;
+		const sameContent = previous.scope === entry.scope && previous.readVersion && entry.readVersion
+			? previous.readVersion === entry.readVersion
+			: previous.url === entry.url;
+		if (!sameContent) emit(spaceId, path);
 	}
 
 	function revalidate(token: string | null, scope: string | null, spaceId: string, path: string) {
@@ -258,7 +271,7 @@ export function createSpaceFileUrls(options: {
 				}), request);
 			}
 			if (!entry || (purpose === "playback" && entry.inline)) return null;
-			return entry.media ? { url: entry.url, media: entry.media } : { url: entry.url };
+			return resolvedFileUrl(entry.url, entry);
 		},
 		applyFsChange(spaceId: string, payload: Pick<SpaceFsChangedPayload, "changes" | "resync">) {
 			if (payload.resync) epochs.set(spaceId, epochOf(spaceId) + 1);
