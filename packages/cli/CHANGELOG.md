@@ -1,5 +1,16 @@
 # @neta-art/cohub-cli
 
+## 10.63.0
+
+### Minor Changes
+
+- 04f3f5b: Machines automatically import and sync local Harness chats in folders they serve for their owner, including existing Spaces after restart. Members with chat access can see this history. Use `cohub machine import -s <space>` to retry a missing chat and `cohub runtime status -s <space>` to check progress.
+
+### Patch Changes
+
+- Updated dependencies [04f3f5b]
+  - @neta-art/cohub@13.60.0
+
 ## 10.62.1
 
 ### Patch Changes
