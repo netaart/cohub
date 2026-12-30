@@ -4,6 +4,19 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.146 — 2026-12-30
+
+- **Automatic machine chat sync**: paired machines now import existing local Harness chats and sync new ones in folders they serve for their owner. Members with chat access can see imported history. Check progress in the runtime panel or with `cohub runtime status -s <space>`, and retry missing chats with `cohub machine import -s <space>`.
+- **Throttled sandbox activity tracking**: a new `createSandboxActivityTracker` in `@cohub/sandbox-controller` coalesces per-Space RPC activity into throttled writes with keepalive heartbeats during long calls, trailing end-of-call flushes and monotonic `greatest()` SQL updates, replacing one unthrottled write per RPC in the agent and API.
+- **Idle checks honor active turns**: sandbox auto-destroy now checks for active `session_turns`, skips with an `active_turn` reason and a recheck deadline, and claims the stop atomically under a SQL guard on the idle deadline plus the absence of active turns, backed by a new partial index on active turns per Space and applied to batch auto-destroy as well.
+- **Vector-accurate Board far plates**: low-zoom plates now draw shapes from their real outlines, fills, dashes and strokes, arrows with their heads, and text bars only up to the revealed character, splitting plates at live siblings, frame boundaries and cumulative opacity changes so geometry, opacity and z-stacking survive every zoom level while only changed plates repaint and paint work resumes within budget.
+
+### Bug Fixes
+
+- A sandbox whose idle timer expires while a turn is running, or that becomes active between the due check and the stop, is no longer destroyed.
+- Hidden Board items (zero opacity) no longer appear on far plates, and live cards stay correctly ordered above them.
+- `cohub runtime status` reports chat sync and import progress for machine-served Spaces instead of local native sync configuration.
+
 ## v2.145 — 2026-12-29
 
 - **Namespaced user metadata**: store public and private JSON fields per namespace on the account — `GET/PATCH /api/me/metadata/:namespace`, `user.getMetadata`/`updateMetadata` and `cohub profile metadata` — and read only the requested namespace on public profiles via `users.getByUsername(…, { metadata })`, with per-namespace and per-account size limits, serialized writes, and cached web reads that never hold metadata locally that the server didn't return.
