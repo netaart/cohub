@@ -35,12 +35,12 @@ const fixture = (signal = new AbortController().signal) => {
 };
 
 test("video URLs retain signed parameters and never enter the upload pipeline", async () => {
-  const url = "https://example.com/movie.MP4?signature=a%2Fb&expires=123";
-  const cmd = command([{ type: "text", text: `[Watch](${url})` }]);
+  const url = "https://example.com/movie(1).MP4?signature=a%2Fb__c__d&expires=123";
+  const cmd = command([{ type: "text", text: `🎬 **[Watch](${url})**` }]);
   const { transport, calls } = fixture();
   const result = await deliverWeChatReply({ command: cmd, credentials, contextToken: "context" }, transport);
   assert.equal(result.success, true);
-  assert.deepEqual(calls, [`text:Watch (${url})`]);
+  assert.deepEqual(calls, [`text:🎬 Watch\n${url}`]);
   assert.equal(planWeChatDelivery(cmd).media.length, 0);
 });
 

@@ -1,3 +1,5 @@
+import { Lexer, type Token } from "marked";
+
 const MAX_BLANK_LINES = 2;
 
 function stripMarkdownImages(text: string) {
@@ -5,17 +7,34 @@ function stripMarkdownImages(text: string) {
 }
 
 function simplifyMarkdownLine(line: string) {
-  return line
-    .replace(/^#{1,6}\s+/, "")
-    .replace(/^>\s?/, "")
-    .replace(/\[([^\]]+)]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
-    .replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
-    .replace(/___([^_]+)___/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/~~([^~]+)~~/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .trimEnd();
+  if (/^\s*https?:\/\/\S+\s*$/i.test(line)) return line.trim();
+
+  const urls: string[] = [];
+  function render(tokens: Token[] = []): string {
+    return tokens.map((token) => {
+      switch (token.type) {
+        case "strong":
+        case "em":
+        case "del":
+          return render(token.tokens);
+        case "codespan":
+          return token.text;
+        case "link": {
+          if (!token.raw.startsWith("[") || !/^https?:\/\//i.test(token.href)) return token.raw;
+          const label = render(token.tokens).trim();
+          urls.push(token.href);
+          return label === token.href ? "" : label;
+        }
+        default:
+          return token.raw;
+      }
+    }).join("");
+  }
+
+  const content = line.replace(/^#{1,6}\s+/, "").replace(/^>\s?/, "");
+  const text = render(Lexer.lexInline(content)).trimEnd();
+  if (urls.length && /^\s*(?:[-+*]|\d+[.)])$/.test(text)) return urls.join("\n");
+  return [text, ...urls].filter(Boolean).join("\n");
 }
 
 export function renderWeChatText(value: string) {
