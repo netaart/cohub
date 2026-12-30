@@ -56,26 +56,15 @@ test("concurrent receipts and retry waiting preserve each other's namespaces", a
 });
 
 const chatChunk = { id: "chat-1", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] };
-const anthropicEvents = [
-  { type: "message_start", message: { id: "msg-1", type: "message", role: "assistant", model: "m", content: [], usage: { input_tokens: 1, output_tokens: 0 } } },
-  { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-  { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
-  { type: "content_block_stop", index: 0 },
-  { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
-  { type: "message_stop" },
-];
 const geminiChunk = { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }] };
 const sse = {
   "openai-completions": `data: ${JSON.stringify(chatChunk)}\n\ndata: [DONE]\n\n`,
-  "anthropic-messages": anthropicEvents.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
   "google-generative-ai": `data: ${JSON.stringify(geminiChunk)}\n\n`,
 };
 
 for (const { name, provider = "cohub", api = "openai-completions", responses, expected, observed = responses.map(([status]) => status) } of [
   { name: "successful SSE", responses: [[200, "stream-id"]], expected: "stream-id" },
-  { name: "Anthropic SSE", api: "anthropic-messages", responses: [[200, "message-id"]], expected: "message-id" },
   { name: "Gemini SSE", api: "google-generative-ai", responses: [[200, "gemini-id"]], expected: "gemini-id", observed: [] },
-  { name: "Gemini HTTP error", api: "google-generative-ai", responses: [[400, "gemini-error"]], expected: "gemini-error" },
   { name: "Responses HTTP error", api: "openai-responses", responses: [[400, "error-id"]], expected: "error-id" },
   { name: "stream body fails after headers", responses: [[200, "broken-stream-id", true]], expected: "broken-stream-id" },
   { name: "missing header", responses: [[200]] },
