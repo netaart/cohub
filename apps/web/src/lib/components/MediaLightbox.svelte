@@ -362,16 +362,10 @@ function download() {
 		key: url,
 		name: mediaFilename({ ...item, src: url }),
 		mimeType: item.mimeType,
-		source: async () => {
-			if (!item.resolve || source.urlExpiresAt === undefined)
-				return { kind: "url", url };
-			const fresh = await item.resolve();
-			if (!fresh) throw new Error("Media is unavailable");
-			return {
-				kind: "url",
-				url: typeof fresh === "string" ? fresh : fresh.src,
-			};
-		},
+		source: async () => ({
+			kind: "url",
+			url: (await source.resolveDownload?.()) ?? url,
+		}),
 	});
 }
 

@@ -6,6 +6,7 @@ type GallerySource = {
 	src: string;
 	stream?: Attachment<HTMLMediaElement>;
 	urlExpiresAt?: number;
+	resolveDownload?: () => Promise<string>;
 };
 
 export type MediaType = "image" | "video" | "audio" | "3d";

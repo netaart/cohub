@@ -34,10 +34,20 @@ function videoItem(video: HTMLVideoElement): MediaItem {
 		load &&
 		(async () => {
 			const asset = await load();
+			const renew = async () => {
+				const fresh = await load();
+				if (!asset.readVersion || asset.readVersion !== fresh.readVersion)
+					throw new Error("Video version changed. Reopen the preview.");
+				return fresh;
+			};
 			return {
 				src: asset.src,
 				urlExpiresAt: asset.urlExpiresAt,
-				stream: workspaceStream(asset, load),
+				stream: workspaceStream(asset, renew),
+				resolveDownload: async () =>
+					asset.urlExpiresAt !== undefined && asset.urlExpiresAt <= Date.now()
+						? (await renew()).src
+						: asset.src,
 			};
 		});
 	return {
