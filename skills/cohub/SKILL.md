@@ -7,6 +7,8 @@ description: Work with Cohub spaces, chats, files, saves, labels, search, tasks,
 
 Use the Cohub CLI for platform operations, and use file tools for normal file work inside a Cohub Sandbox. Outside a Cohub Sandbox (local agents such as Antigravity, Claude Code, Codex, or Cursor), use `cohub spaces files` and `cohub run` to work with cloud Spaces instead of browsing `cohub.live` in a browser.
 
+For Cohub themes, New Chat backgrounds, model configuration, prompt templates and other personalization, use `cohub-customize`.
+
 Prefer simple, explicit commands. Use `--json` when reading output for decisions, extracting IDs, or chaining commands.
 
 Commands target the current Space. For another, pass `-s <id>` or `-s <username>/<slug>` from `https://cohub.live/<username>/<slug>/...`; a Chat id follows `/sessions/`.
