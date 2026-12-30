@@ -102,7 +102,7 @@ export type SceneSyncInput = {
 	elevated?: ReadonlySet<string>;
 };
 
-type FarRun = { key: string; order: number; items: BoardItem[] };
+type FarRun = { key: string; order: number; alpha: number; items: BoardItem[] };
 type LodPlan = {
 	scene: BoardModelScene;
 	live: ReadonlySet<string>;
@@ -454,7 +454,10 @@ export function createBoardScene(options: {
 		const at = cell ? `${Math.round((input.focus?.x ?? 0) / cell)},${Math.round((input.focus?.y ?? 0) / cell)}` : "";
 		const inputs = [visibleIds, input.structureVersion, idSetSignature(pinnedIds), step, at, lod.media, lod.text, lod.card, lod.live];
 		const reusable = plan && inputs.every((value, index) => value === planInputs[index]);
-		if (plan && reusable && !plan.deferred && (input.gestureActive || onlyLiveChanged(plan, scene))) return plan;
+		if (plan && reusable && !plan.deferred) {
+			const allLive = plan.live.size === (visibleIds?.size ?? idsByOrder.length);
+			if ((input.gestureActive && allLive) || onlyLiveChanged(plan, scene)) return plan;
+		}
 		planInputs = inputs;
 
 		const ids = orderedIds(visibleIds);
@@ -468,7 +471,8 @@ export function createBoardScene(options: {
 				live.add(id);
 				continue;
 			}
-			const ratio = boardLodRatio(renderer, lodSize(renderer, item), context.zoom, lod);
+			if ((item.type === "shape" || item.type === "text" || item.type === "arrow" || item.type === "draw") && scene.opacity(id) === 0) continue;
+			const ratio = boardLodRatio(renderer, lodSize(renderer, item), context.zoom, lod, item);
 			if (ratio >= (nearIds.has(id) ? BOARD_LOD_HYSTERESIS : 1)) near.push(item);
 		}
 		const room = Math.max(0, lod.live - live.size);
@@ -495,15 +499,26 @@ export function createBoardScene(options: {
 
 		const runs = new Map<string, FarRun>();
 		const far = new Set<string>();
+		let run: FarRun | undefined;
+		let previousHost = "";
 		for (const id of ids) {
+			if (live.has(id)) {
+				run = undefined;
+				continue;
+			}
 			const item = getItem(id);
-			if (!item || live.has(id)) continue;
+			if (!item) continue;
+			const alpha = scene.opacity(id);
+			if (alpha === 0) continue;
 			const order = orderById.get(id) ?? 0;
 			const host = isSelfGroupedFrame(item) ? `${item.id}/` : (groupingAncestor(scene, item) ?? "");
-			const key = `${Math.floor(order / FAR_CHUNK)}:${host}`;
-			const run = runs.get(key);
-			if (run) run.items.push(item);
-			else runs.set(key, { key, order, items: [item] });
+			if (!run || run.alpha !== alpha || host !== previousHost || Math.floor(order / FAR_CHUNK) !== Math.floor(run.order / FAR_CHUNK)) {
+				const key = `${order}:${host}`;
+				run = { key, order, alpha, items: [] };
+				runs.set(key, run);
+				previousHost = host;
+			}
+			run.items.push(item);
 			far.add(id);
 		}
 		plan = { scene, live, far, runs, limited, deferred };
@@ -520,7 +535,7 @@ export function createBoardScene(options: {
 	const plates = new Map<string, FarPlate>();
 	let paintedPlan: LodPlan | null = null;
 	let paintedSig = "";
-	let platesPending = false;
+	let resumePlate: number | null = null;
 	let covered: ReadonlyMap<string, FarPlate> = NO_PLATES;
 
 	/**
@@ -539,13 +554,25 @@ export function createBoardScene(options: {
 		const start = performance.now();
 		const allowance = budget.allow("plate");
 		let painted = 0;
-		let pending = false;
 		let changed = false;
-		for (const run of current.runs.values()) {
+		const runs = Array.from(current.runs.values());
+		const first = resumePlate ?? 0;
+		resumePlate = null;
+		for (let offset = 0; offset < runs.length; offset++) {
+			const index = (first + offset) % runs.length;
+			const run = runs[index] as FarRun;
 			let plate = plates.get(run.key);
-			if (plate?.sig === globalSig && sameItems(plate.items, run.items)) continue;
+			if (plate?.sig === globalSig && sameItems(plate.items, run.items)) {
+				plate.graphics.visible = true;
+				plate.graphics.alpha = run.alpha;
+				continue;
+			}
 			if (painted >= allowance) {
-				pending = true;
+				if (plate) {
+					plate.graphics.visible = plate.items.length === run.items.length && plate.items.every((item, i) => item.id === run.items[i]?.id);
+					plate.graphics.alpha = run.alpha;
+				}
+				resumePlate ??= index;
 				continue;
 			}
 			painted += run.items.length;
@@ -555,8 +582,10 @@ export function createBoardScene(options: {
 				changed = true;
 			}
 			const { graphics } = plate;
+			graphics.visible = true;
+			graphics.alpha = run.alpha;
 			graphics.clear();
-			for (const item of run.items) if (scene.shown(item.id)) getRenderer(item, context).renderFar?.(graphics, item, context);
+			for (const item of run.items) getRenderer(item, context).renderFar?.(graphics, item, context);
 			plate.items = run.items;
 			plate.sig = globalSig;
 			graphics.zIndex = run.order;
@@ -571,11 +600,12 @@ export function createBoardScene(options: {
 			changed = true;
 		}
 		const next = new Map<string, FarPlate>();
-		for (const plate of plates.values()) for (const item of plate.items) next.set(item.id, plate);
+		for (const plate of plates.values()) {
+			if (plate.graphics.visible) for (const item of plate.items) next.set(item.id, plate);
+		}
 		covered = next;
 		budget.spend("plate", painted, paintMs);
-		platesPending = pending;
-		if (pending) options.requestFrame?.();
+		if (resumePlate !== null) options.requestFrame?.();
 		else {
 			paintedPlan = current;
 			paintedSig = globalSig;
@@ -596,7 +626,7 @@ export function createBoardScene(options: {
 		plates.clear();
 		paintedPlan = null;
 		paintedSig = "";
-		platesPending = false;
+		resumePlate = null;
 		covered = NO_PLATES;
 		plan = null;
 		planInputs = [];
@@ -789,7 +819,7 @@ export function createBoardScene(options: {
 
 		const liftChanged = context.liftedIds !== lifted;
 		lifted = context.liftedIds;
-		if (structureChanged || liveSetChanged || liftChanged) applyChildOrder(scene);
+		if (structureChanged || liveSetChanged || liftChanged || platesChanged) applyChildOrder(scene);
 		for (const id of decorations.keys()) applyDecoration(id);
 		syncLiveStrokes(input);
 	}
@@ -957,7 +987,7 @@ export function createBoardScene(options: {
 		liveIds: () => new Set(cards.keys()),
 		counts: () => ({ live: cards.size, far: covered.size }),
 		get settling() {
-			return Boolean(plan?.deferred) || platesPending || pendingResolution.size > 0;
+			return Boolean(plan?.deferred) || resumePlate !== null || pendingResolution.size > 0;
 		},
 		get animated() {
 			return animatedIds.size > 0;

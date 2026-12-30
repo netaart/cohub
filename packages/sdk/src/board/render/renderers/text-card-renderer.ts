@@ -64,6 +64,12 @@ function revealUnits(lines: readonly string[], font: string, by: "char" | "word"
   return cached;
 }
 
+function revealedCount(props: BoardTextItem["props"], units: number) {
+  const progress = units * Math.max(0, props.reveal);
+  const whole = (props.revealMotion ?? "cut") === "cut" ? Math.round(progress) : Math.floor(progress);
+  return { progress, whole };
+}
+
 function syncReveal(parts: TextParts, item: SceneItem<BoardTextItem>, scale: number, anchor: number): { x: number; line: number } | null {
   const { props } = item;
   const layout = parts.layout;
@@ -83,8 +89,7 @@ function syncReveal(parts: TextParts, item: SceneItem<BoardTextItem>, scale: num
   const font = canvasFont(boardTextStyle(props));
   const { units, lineWidths } = revealUnits(layout.lines, font, props.revealBy ?? "char");
   const motion = props.revealMotion ?? "cut";
-  const progress = units.length * Math.max(0, props.reveal);
-  const whole = motion === "cut" ? Math.round(progress) : Math.floor(progress);
+  const { progress, whole } = revealedCount(props, units.length);
   const widest = Math.max(0, ...lineWidths);
   const left = item.frame.width * anchor - widest * scale * anchor;
   const lineLeft = (line: number) => left + (widest - (lineWidths[line] ?? 0)) * anchor * scale;
@@ -169,17 +174,26 @@ function sync(container: Container, item: SceneItem<BoardTextItem>, context: Boa
 }
 
 function farBars({ frame, props }: SceneItem<BoardTextItem>) {
+  if (props.reveal <= 0) return [];
   const layout = layoutBoardText(props);
+  let last: RevealUnit | undefined;
+  if (props.reveal < 1) {
+    const { units } = revealUnits(layout.lines, canvasFont(boardTextStyle(props)), props.revealBy ?? "char");
+    last = units[revealedCount(props, units.length).whole - 1];
+    if (!last) return [];
+  }
   const scale = frame.width / Math.max(0.0001, layout.width);
   const lines = layout.lines.slice(0, FAR_MAX_LINES);
   const widths = lines.map((line) => estimateTextWidth(line.trim(), props.fontSize));
   const widest = Math.max(0.0001, ...widths);
   const step = layout.lineHeight * scale;
   const height = step * 0.45;
-  return lines.flatMap((_, index) => {
-    const width = (frame.width * (widths[index] ?? 0)) / widest;
+  return lines.flatMap((line, index) => {
+    if (last && index > last.line) return [];
+    const full = (frame.width * (widths[index] ?? 0)) / widest;
+    const width = last?.line === index ? Math.min(full, frame.width * estimateTextWidth(line.slice(0, last.end).trim(), props.fontSize) / widest) : full;
     if (width <= 0) return [];
-    const x = props.align === "center" ? (frame.width - width) / 2 : props.align === "right" ? frame.width - width : 0;
+    const x = (frame.width - full) * ALIGN[props.align];
     return [{ x, y: index * step + (step - height) / 2, width, height }];
   });
 }

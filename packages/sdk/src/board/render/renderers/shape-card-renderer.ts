@@ -8,12 +8,11 @@ import { boardTextStyle, cssBaselineShift } from "../text-measurement.js";
 import { syncTextResolution } from "../text-resolution.js";
 import { positionShell } from "./base-card-renderer.js";
 import type { BoardCardRenderer, BoardRenderContext } from "./board-renderer-registry.js";
-import { drawFarPlate } from "./far-plate.js";
 
 type ShapeParts = {
 	root: Container;
 	shape: Graphics;
-	label: Text;
+	label: Text | null;
 	visualSig: string;
 	textSig: string;
 };
@@ -69,45 +68,63 @@ export function traceShapeOutline(graphics: Graphics, props: BoardShapeItem["pro
 	}
 }
 
-function sync(container: Container, item: SceneItem<BoardShapeItem>, context: BoardRenderContext) {
-	const parts = partsByContainer.get(container);
-	if (!parts) return;
-	positionShell(parts.root, item);
-	const { frame, size } = item;
-	const { width, height } = size;
-	parts.shape.scale.set(frame.width / width, frame.height / height);
-	const { props, style } = item;
+function shapePaint({ style }: BoardShapeItem, context: BoardRenderContext) {
 	const stroke = itemColor(context, style.stroke ?? style.fill, "brand");
 	const fill = itemColor(context, style.fill ?? style.stroke, "brand", "fill");
 	const fillOpacity = (style.fillOpacity ?? (style.fill ? 1 : 0)) * itemAlpha(context, style.fill ?? style.stroke);
 	const strokeAlpha = itemAlpha(context, style.stroke ?? style.fill);
 	const strokeWidth = style.strokeWidth ?? 1.75;
+	return { stroke, fill, fillOpacity, strokeAlpha, strokeWidth };
+}
 
+function drawShape(graphics: Graphics, { props, style, size }: BoardShapeItem, paint: ReturnType<typeof shapePaint>, strokeScale = 1) {
+	const { width, height } = size;
+	const { fill, fillOpacity, stroke, strokeAlpha, strokeWidth } = paint;
+	if (fillOpacity > 0) {
+		traceShapeOutline(graphics, props, width, height, style.radius);
+		graphics.fill({ color: fill, alpha: fillOpacity });
+	}
+	if (strokeWidth <= 0 || style.trim === 0) return;
+	const pattern = dashPattern(style.dash, strokeWidth);
+	const partial = style.trim !== undefined && style.trim < 1;
+	if ((pattern || partial) && props.geometry !== "path") {
+		const radius = style.radius ?? (props.geometry === "rounded" ? DEFAULT_ROUNDED_RADIUS : 0);
+		const points = trimPolyline(shapeOutlinePoints(props.geometry, width, height, radius), style.trim);
+		if (!tracePolyline(graphics, points, pattern)) return;
+	} else if (fillOpacity <= 0) {
+		// Pixi reuses an immediately preceding fill path for its stroke.
+		traceShapeOutline(graphics, props, width, height, style.radius);
+	}
+	graphics.stroke({
+		color: stroke,
+		width: strokeWidth * strokeScale,
+		alpha: 0.85 * strokeAlpha,
+		cap: partial || pattern ? "round" : "butt",
+		join: "round",
+	});
+}
+
+function sync(container: Container, item: SceneItem<BoardShapeItem>, context: BoardRenderContext) {
+	const parts = partsByContainer.get(container);
+	if (!parts) return;
+	positionShell(parts.root, item);
+	const { frame, size, props, style } = item;
+	const { width, height } = size;
+	parts.shape.scale.set(frame.width / width, frame.height / height);
+	const paint = shapePaint(item, context);
+	const { fill, fillOpacity, stroke, strokeAlpha, strokeWidth } = paint;
 	const visualSig = [width, height, props.geometry, props.path, fill, fillOpacity, stroke, strokeAlpha, strokeWidth, style.dash, style.radius, style.trim].join("|");
 	if (visualSig !== parts.visualSig) {
 		parts.visualSig = visualSig;
-		parts.shape.clear();
-		if (fillOpacity > 0) {
-			traceShapeOutline(parts.shape, props, width, height, style.radius);
-			parts.shape.fill({ color: fill, alpha: fillOpacity });
-		}
-		const pattern = dashPattern(style.dash, strokeWidth);
-		const partial = style.trim !== undefined && style.trim < 1;
-		if (strokeWidth > 0 && (!partial || style.trim)) {
-			if ((pattern || partial) && props.geometry !== "path") {
-				const radius = style.radius ?? (props.geometry === "rounded" ? DEFAULT_ROUNDED_RADIUS : 0);
-				tracePolyline(parts.shape, trimPolyline(shapeOutlinePoints(props.geometry, width, height, radius), style.trim), pattern);
-			} else traceShapeOutline(parts.shape, props, width, height, style.radius);
-			parts.shape.stroke({
-				color: stroke,
-				width: strokeWidth,
-				alpha: 0.85 * strokeAlpha,
-				cap: partial || pattern ? "round" : "butt",
-				join: "round",
-			});
-		}
+		drawShape(parts.shape.clear(), item, paint);
 	}
 
+	if (!props.text || context.editingId === item.id) {
+		if (parts.label) parts.label.visible = false;
+		return;
+	}
+	parts.label ??= parts.root.addChild(new Text({ text: "", resolution: context.textResolution, roundPixels: true }));
+	parts.label.visible = true;
 	parts.label.alpha = itemAlpha(context, style.stroke);
 	const label = itemColor(context, style.stroke, "neutral", "label");
 	const box = shapeLabelBox(frame, size);
@@ -124,7 +141,6 @@ function sync(container: Container, item: SceneItem<BoardShapeItem>, context: Bo
 			align: props.align,
 		});
 	}
-	parts.label.visible = props.text.length > 0 && context.editingId !== item.id;
 	parts.label.scale.set(box.scale);
 	syncTextResolution(parts.label, context.textResolution * box.scale);
 	const anchor = props.align === "left" ? 0 : props.align === "right" ? 1 : 0.5;
@@ -141,14 +157,8 @@ export const shapeCardRenderer: BoardCardRenderer = {
 	create: (item, context) => {
 		const root = new Container();
 		const shape = new Graphics();
-		const label = new Text({
-			text: "",
-			style: { fill: 0xffffff },
-			resolution: context.textResolution,
-			roundPixels: true,
-		});
-		root.addChild(shape, label);
-		partsByContainer.set(root, { root, shape, label, visualSig: "", textSig: "" });
+		root.addChild(shape);
+		partsByContainer.set(root, { root, shape, label: null, visualSig: "", textSig: "" });
 		if (item.type === "shape") sync(root, item as SceneItem<BoardShapeItem>, context);
 		return root;
 	},
@@ -157,16 +167,15 @@ export const shapeCardRenderer: BoardCardRenderer = {
 	},
 	resolution: (container, _item, context) => {
 		const parts = partsByContainer.get(container);
-		if (parts) syncTextResolution(parts.label, context.textResolution * parts.label.scale.x);
+		if (parts?.label?.visible) syncTextResolution(parts.label, context.textResolution * parts.label.scale.x);
 	},
 	renderFar: (graphics, item, context) => {
 		if (item.type !== "shape") return;
-		drawFarPlate(graphics, item.frame, {
-			fill: itemColor(context, item.style.fill ?? item.style.stroke, "brand", "fill"),
-			fillAlpha: Math.max(0.18, item.style.fillOpacity ?? 0) * itemAlpha(context, item.style.fill ?? item.style.stroke),
-			accent: itemColor(context, item.style.stroke, "brand"),
-			accentAlpha: 0.9 * itemAlpha(context, item.style.stroke),
-		});
+		const matrix = context.scene.layout.matrix(item.id);
+		graphics.setTransform(...matrix);
+		const scale = Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]));
+		drawShape(graphics, item, shapePaint(item, context), scale);
+		graphics.resetTransform();
 	},
 	destroy: (container) => {
 		partsByContainer.get(container)?.root.destroy({ children: true });

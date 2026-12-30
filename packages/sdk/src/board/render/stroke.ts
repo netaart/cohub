@@ -41,7 +41,7 @@ export function trimPolyline(path: readonly WorldPoint[], trim: number | undefin
 
 export function tracePolyline(graphics: Graphics, path: readonly WorldPoint[], pattern: [number, number] | null, closed = false, offset = 0) {
 	const points = closed && path.length > 2 ? [...path, path[0] as WorldPoint] : path;
-	if (points.length < 2) return;
+	if (points.length < 2) return false;
 	if (!pattern) {
 		const first = points[0] as WorldPoint;
 		graphics.moveTo(first.x, first.y);
@@ -50,8 +50,9 @@ export function tracePolyline(graphics: Graphics, path: readonly WorldPoint[], p
 			graphics.lineTo(point.x, point.y);
 		}
 		if (closed) graphics.closePath();
-		return;
+		return true;
 	}
+	let drawn = false;
 	const [dash, gap] = pattern;
 	const phase = Math.max(0, offset) % (dash + gap);
 	let penDown = phase < dash;
@@ -71,6 +72,7 @@ export function tracePolyline(graphics: Graphics, path: readonly WorldPoint[], p
 				const t1 = (travelled + step) / length;
 				if (fresh) graphics.moveTo(a.x + dx * t0, a.y + dy * t0);
 				fresh = false;
+				drawn = true;
 				graphics.lineTo(a.x + dx * t1, a.y + dy * t1);
 			}
 			travelled += step;
@@ -82,6 +84,7 @@ export function tracePolyline(graphics: Graphics, path: readonly WorldPoint[], p
 			}
 		}
 	}
+	return drawn;
 }
 
 export function traceArrowhead(graphics: Graphics, tip: WorldPoint, angle: number, size: number) {

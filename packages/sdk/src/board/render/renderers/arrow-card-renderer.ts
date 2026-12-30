@@ -9,7 +9,7 @@ import { dashPattern, endAngle, traceArrowhead, tracePolyline, trimPolyline } fr
 import { syncTextResolution } from "../text-resolution.js";
 import { drawCardSurface } from "../surface.js";
 import type { BoardCardRenderer, BoardRenderContext } from "./board-renderer-registry.js";
-import { drawFarStroke } from "./far-plate.js";
+import { farStrokeSamples } from "./far-plate.js";
 
 type ArrowParts = {
 	root: Container;
@@ -21,6 +21,24 @@ type ArrowParts = {
 };
 
 const partsByContainer = new WeakMap<Container, ArrowParts>();
+
+function drawArrow(line: Graphics, { props, style }: BoardArrowItem, path: ReturnType<typeof trimPolyline>, color: number, size: number, alpha = 1) {
+	if (!tracePolyline(line, path, dashPattern(style.dash, size))) return;
+	const stroke = { color, width: size, alpha: 0.92 * alpha, cap: "round", join: "round" } as const;
+	line.stroke(stroke);
+	const first = path[0];
+	const last = path[path.length - 1];
+	if (!first || !last) return;
+	const complete = style.trim === undefined || style.trim >= 1;
+	const end = props.arrowEnd ? endAngle(path, false) : null;
+	const start = props.arrowStart && complete ? endAngle(path, true) : null;
+	if (start === null && end === null) return;
+	const span = Math.hypot(last.x - first.x, last.y - first.y);
+	const headSize = Math.min(Math.max(14, size * 5.5), Math.max(10, span * 0.28));
+	if (end !== null) traceArrowhead(line, last, end, headSize);
+	if (start !== null) traceArrowhead(line, first, start, headSize);
+	line.stroke({ ...stroke, width: Math.max(1.5, size) });
+}
 
 function sync(container: Container, item: SceneItem<BoardArrowItem>, context: BoardRenderContext) {
 	const parts = partsByContainer.get(container);
@@ -39,23 +57,7 @@ function sync(container: Container, item: SceneItem<BoardArrowItem>, context: Bo
 	const lineSig = [path.map((point) => `${point.x},${point.y}`).join(";"), color, size, style.dash, props.arrowStart, props.arrowEnd].join("|");
 	if (lineSig !== parts.lineSig) {
 		parts.lineSig = lineSig;
-		parts.line.clear();
-		const width = size;
-		const stroke = { color, width, alpha: 0.92, cap: "round", join: "round" } as const;
-		tracePolyline(parts.line, path, dashPattern(style.dash, width));
-		parts.line.stroke(stroke);
-		const first = path[0];
-		const last = path[path.length - 1];
-		if (first && last) {
-			const span = Math.hypot(last.x - first.x, last.y - first.y);
-			const headSize = Math.min(Math.max(14, size * 5.5), Math.max(10, span * 0.28));
-			const complete = style.trim === undefined || style.trim >= 1;
-			const endDirection = endAngle(path, false);
-			const startDirection = endAngle(path, true);
-			if (props.arrowEnd && endDirection !== null && path.length > 1) traceArrowhead(parts.line, last, endDirection, headSize);
-			if (props.arrowStart && startDirection !== null && complete) traceArrowhead(parts.line, first, startDirection, headSize);
-			parts.line.stroke({ ...stroke, width: Math.max(1.5, width) });
-		}
+		drawArrow(parts.line.clear(), item, path, color, size);
 	}
 
 	const labelSig = [props.label, props.fontSize, context.themeKey].join("|");
@@ -108,11 +110,9 @@ export const arrowCardRenderer: BoardCardRenderer = {
 		if (item.type !== "arrow") return;
 		const arrow = item as SceneItem<BoardArrowItem>;
 		const resolved = resolveSceneArrow(arrow, context.scene);
-		drawFarStroke(graphics, trimPolyline(resolved.path, arrow.style.trim), {
-			color: itemColor(context, arrow.style.stroke, "brand"),
-			width: arrow.style.strokeWidth ?? BOARD_ARROW_STROKE_SIZE,
-			alpha: 0.85 * itemAlpha(context, arrow.style.stroke),
-		});
+		const path = farStrokeSamples(trimPolyline(resolved.path, arrow.style.trim));
+		drawArrow(graphics, arrow, path, itemColor(context, arrow.style.stroke, "brand"),
+			arrow.style.strokeWidth ?? BOARD_ARROW_STROKE_SIZE, itemAlpha(context, arrow.style.stroke));
 	},
 	destroy: (container) => {
 		partsByContainer.get(container)?.root.destroy({ children: true });

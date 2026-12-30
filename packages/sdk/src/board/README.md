@@ -119,8 +119,11 @@ A card stays live while it is legible on screen, not while few cards are in view
 (`media` for long edges of pictures, `text` for font size, `card` otherwise), and
 `lod.size` measures the item in world units. Cards below their threshold, with
 hysteresis, draw through `renderFar` onto far plates: one `Graphics` per z-order
-chunk, drawn at that chunk's depth and repainted only when its cards change.
-Text draws its lines as bars, and pictures as their average color once loaded
+chunk, split at live siblings, frame boundaries and changes in cumulative opacity.
+Hidden items never draw on plates. Shapes reuse their live outlines, fills and
+strokes; arrows keep their heads and dashes. A legible shape or arrow label can
+keep its item live even below the card threshold. Only changed plates repaint.
+Text draws its revealed lines as bars, and pictures as their average color once loaded
 (`farPictureTone`): the asset manager reads it while idle and keeps it after the
 texture leaves, and the stage repaints only the plates showing it. Beyond
 `BoardLod.live`, the on-screen cards nearest the view center stay live; pinned

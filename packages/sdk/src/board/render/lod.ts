@@ -36,8 +36,15 @@ export function boardLodSize(renderer: BoardLodRenderer, item: BoardSceneItem): 
 	return renderer.lod?.size?.(item) ?? boardLongEdge(item);
 }
 
-export function boardLodRatio(renderer: BoardLodRenderer, size: number, zoom: number, lod: BoardLod): number {
-	return (size * zoom) / lod[renderer.lod?.kind ?? "card"];
+export function boardLodRatio(renderer: BoardLodRenderer, size: number, zoom: number, lod: BoardLod, item?: BoardSceneItem): number {
+	const ratio = (size * zoom) / lod[renderer.lod?.kind ?? "card"];
+	if (ratio >= 1 || !item) return ratio;
+	if (item.type === "shape" && item.props.text) {
+		const scale = Math.min(item.frame.width / item.size.width, item.frame.height / item.size.height);
+		return Math.max(ratio, (item.props.fontSize * scale * zoom) / lod.text);
+	}
+	if (item.type === "arrow" && item.props.label) return Math.max(ratio, (item.props.fontSize * zoom) / lod.text);
+	return ratio;
 }
 
 export function boardTextSize(item: BoardSceneItem): number {

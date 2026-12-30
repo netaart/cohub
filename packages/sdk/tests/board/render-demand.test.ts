@@ -4,6 +4,7 @@ import { Container, Graphics } from "pixi.js";
 import { createBoardScene } from "../../src/board/stage/scene.js";
 import { buildBoardScene, buildFallbackShapeColors } from "../../src/board/model/index.js";
 import { DEFAULT_BOARD_LOD, DEFAULT_BOARD_RENDER_LABELS, defaultBoardPalette, defaultBoardRenderStyle, type BoardLod, type BoardRenderContext, type BoardCardRenderer } from "../../src/board/render/index.js";
+import { shapeCardRenderer } from "../../src/board/render/renderers/shape-card-renderer.js";
 import { boardDocument } from "./fixtures.js";
 
 test("scene render demand", async (t) => {
@@ -53,6 +54,20 @@ test("scene render demand", async (t) => {
     }
   };
   try {
+    await t.test("zoomed-out nodes stay circular and hidden signals stay hidden", () => {
+      const node = { type: "shape", size: { width: 34, height: 34 }, props: { geometry: "ellipse" }, style: { fill: "#FFFFFF" } };
+      const scene = buildBoardScene(boardDocument({ items: { node, signal: { ...node, opacity: 0 } } }));
+      const layer = new Container();
+      const view = createBoardScene({ world: layer, overlay: new Graphics(), getRenderer: () => shapeCardRenderer });
+      view.sync({ items: scene.items, scene, strokes: [], context: { ...context, scene, zoom: 0.31 },
+        getItem: (id) => scene.get(id) ?? null, visibleIds: null, pinnedIds: new Set(), globalSig: "same",
+        structureVersion: 1, gestureActive: false });
+      assert.equal(view.counts().far, 1);
+      const plate = layer.children[0];
+      assert.ok(plate instanceof Graphics && plate.containsPoint({ x: 17, y: 17 }) && !plate.containsPoint({ x: 0, y: 0 }));
+      view.destroy(context);
+      layer.destroy({ children: true });
+    });
     await t.test("resolution changes resume ticks without full card updates", () => {
       sync(few);
       context.zoom = 1.1;

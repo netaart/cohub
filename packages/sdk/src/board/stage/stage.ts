@@ -1399,7 +1399,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 			const item = editor.scene.get(id);
 			if (!item || rectsIntersect(itemBounds(item.frame), culled)) continue;
 			const renderer = resolveRenderer(item, context);
-			if (renderer.renderFar && boardLodRatio(renderer, boardLodSize(renderer, item), camera.zoom, lod) < 1) continue;
+			if (renderer.renderFar && boardLodRatio(renderer, boardLodSize(renderer, item), camera.zoom, lod, item) < 1) continue;
 			const { frame } = item;
 			const distance = (frame.x + frame.width / 2 - centerX) ** 2 + (frame.y + frame.height / 2 - centerY) ** 2;
 			wanted.push({ item, edge: Math.min(boardTextureEdge(item, scale), MEDIA_VARIANT_MAX), distance });
