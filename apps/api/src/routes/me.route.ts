@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { personalContributions } from "../contributions.js";
 import metadataRouter from "./user-metadata.route.js";
 import { Hono } from "hono";
 import { and, desc, eq, gte, isNull, lt, sql, type SQL } from "drizzle-orm";
@@ -420,6 +421,8 @@ async function loadUserWorkRankings(userId: string, startDate: Date, endDate: Da
     viewCount: finiteNumber(row.viewCount),
   }));
 }
+
+router.get("/contributions", personalContributions);
 
 router.get("/activity", async (c) => {
   const user = useAuth(c);

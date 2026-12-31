@@ -4,6 +4,7 @@ import { tick } from "svelte";
 import { ensureAuth } from "#lib/auth.ts";
 import { handleUnauthorizedError } from "#lib/auth-redirect.ts";
 import BalanceLedger from "#lib/features/billing/BalanceLedger.svelte";
+import ContributionStats from "#lib/features/billing/ContributionStats.svelte";
 import CreditSources from "#lib/features/billing/CreditSources.svelte";
 import { formatBalance } from "#lib/features/billing/format.ts";
 import { trackPurchase } from "#lib/features/billing/funnel.ts";
@@ -197,7 +198,7 @@ $effect(() =>
 );
 </script>
 
-<div class="flex-1 px-6 py-7">
+<div class="flex-1 px-4 py-7 sm:px-6">
 	<div class="max-w-4xl">
 		<h1 class="text-[18px] font-semibold tracking-tight text-text-primary">{m.page_title_billing({}, { locale })}</h1>
 
@@ -255,14 +256,14 @@ $effect(() =>
 			<p class="mt-4 text-[12px] text-error-soft" role="alert">{catalogError}</p>
 		{/if}
 
-		<div class="mt-2 flex items-center justify-between gap-3 border-b border-border-subtle" role="tablist">
+		<div class="mt-2 flex flex-wrap items-center justify-between gap-x-3 border-b border-border-subtle" role="tablist">
 			<div class="flex gap-1">
 				{#each tabs as [value, label] (value)}
 					<button type="button" role="tab" aria-selected={tab === value} onclick={() => setTab(value)} class="-mb-px border-b-2 px-3 py-2 text-[12px] font-medium transition-colors {tab === value ? 'border-brand text-text-primary' : 'border-transparent text-text-tertiary hover:text-text-secondary'}">{label}</button>
 				{/each}
 			</div>
 			{#if tab === "activity"}
-				<a href="/settings/activity" class="inline-flex items-center gap-1.5 text-[11px] text-text-tertiary transition-colors hover:text-text-secondary">
+				<a href="/settings/activity" class="inline-flex min-h-8 items-center gap-1.5 text-[11px] text-text-tertiary transition-colors hover:text-text-secondary">
 					<BarChart3 class="h-3.5 w-3.5" />{m.billing_usage_breakdown({}, { locale })}
 				</a>
 			{/if}
@@ -272,7 +273,11 @@ $effect(() =>
 			{#if credit}<CreditSources {credit} {locale} />{/if}
 			<BalanceLedger {locale} />
 		{:else if tab === "gifts"}
-			<SentGifts {locale} />
+			<div class="divide-y divide-border-subtle">
+				<ContributionStats>
+					<SentGifts {locale} initialOpen={page.url.hash === "#cards"} />
+				</ContributionStats>
+			</div>
 		{:else}
 			<section class="py-5">
 				<PurchasePanel flow={purchase} {locale} signedIn focus={planFocus ?? purchase.focus()} onbuy={buy} />

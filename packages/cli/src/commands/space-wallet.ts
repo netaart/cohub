@@ -4,6 +4,7 @@ import { authSource } from "../auth.js";
 import { createClient } from "../client.js";
 import { ATTRIBUTION_COLUMN } from "../model-usage.js";
 import { handleHttp, json as outJson, jsonRequested, ok, table, warn } from "../output.js";
+import { registerContributions } from "./contributions.js";
 import { resolveSpace } from "../space.js";
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -18,6 +19,7 @@ function retryHint(command: string, requestId: string) {
 
 export function registerSpaceWallet(spaces: Command): void {
   const wallet = spaces.command("wallet").description("Space wallet balance, funding, and activity");
+  registerContributions(wallet, spaces);
   const space = async () => createClient().space(await resolveSpace(spaces)).wallet;
 
   wallet.command("balance").option("--json", "Output as JSON").action(async (opts: { json?: boolean }) => {

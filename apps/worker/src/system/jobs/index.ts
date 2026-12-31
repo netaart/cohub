@@ -22,4 +22,5 @@ import "./session-asks/index.js";
 import "./desktop-command-reply/index.js";
 import "./workspace-usage/index.js";
 import "./space-wallet-transfer-recover/index.js";
+import "./contributions.js";
 import "./gift-recover/index.js";

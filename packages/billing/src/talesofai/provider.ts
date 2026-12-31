@@ -94,6 +94,7 @@ import {
   type BillingUsageRecordInput,
   type BillingUsageRecordResult,
   type BillingUserRef,
+  type BillingWalletOrder,
   type BillingWebhookEvent,
 } from "../interfaces.js";
 import type { TalesofaiProviderModule } from "../client.js";
@@ -1370,6 +1371,17 @@ function checkFeatureLimitFromEntitlement(input: {
     limit,
     unlimited,
     entitlement: input.entitlement,
+  };
+}
+
+function walletOrder(order: GetOrderResponse["order"]): BillingWalletOrder | null {
+  const { actor_user_id: actor, space_id: space, wallet_checkout_id: checkout, app_id: app } = order.meta ?? {};
+  if (!order.paid_at || (order.status !== "paid" && order.status !== "refunded") ||
+    typeof checkout !== "string" || !checkout || typeof actor !== "string" || !actor || typeof space !== "string") return null;
+  return {
+    id: order.id, customerId: order.customer_id, userId: order.external_user_id,
+    actorUserId: actor, spaceId: space, appId: typeof app === "string" ? app : null,
+    paidAt: order.paid_at, refunded: order.status === "refunded",
   };
 }
 
@@ -3042,6 +3054,40 @@ export function createTalesofaiBillingOperations(
           : null,
         groups: groupCreditGrants(grantStatuses),
       };
+    },
+
+    async listWalletCredits({ from, to, page }) {
+      const result = await sdk.admin.credits.listTransactions({
+        business_key: businessKey, type: "grant", token_type: COHUB_BILLING_TOKEN_TYPES.usdMicroCent,
+        created_at_from: from, created_at_to: to, sorting: "created_at", page, limit: 100, include_count: false,
+      });
+      const items = result.items.flatMap((row) => {
+        if (!row.source_id || (row.source_type !== "manual" && row.source_type !== "order")) return [];
+        return [{ id: row.id, customerId: row.customer_id, source: row.source_type, sourceId: row.source_id,
+          operationId: row.operation_id, reason: row.reason, amount: row.amount, createdAt: row.created_at }];
+      });
+      return { items, hasMore: result.pagination.has_more };
+    },
+
+    async getWalletOrder(orderId) {
+      try {
+        return walletOrder(await sdk.admin.orders.get({ business_key: businessKey, order_id: orderId }));
+      } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+      }
+    },
+
+    async listWalletRefunds({ from, to, page }) {
+      const result = await sdk.admin.orders.list({
+        business_key: businessKey, status: "refunded", sorting: "-updated_at", page, limit: 100, include_count: false,
+      });
+      const start = from ? Date.parse(from) : -Infinity;
+      const end = Date.parse(to);
+      const recent = result.items.filter((row) => Date.parse(row.updated_at) >= start);
+      const items = recent.filter((row) => Date.parse(row.updated_at) < end)
+        .map(walletOrder).filter((row): row is BillingWalletOrder => row !== null);
+      return { items, hasMore: result.pagination.has_more && recent.length === result.items.length };
     },
 
     async confirmSpaceWalletOrder(input) {

@@ -1,4 +1,10 @@
 export type {
+  ContributionQuery,
+  ContributionPage,
+  ContributionGroup,
+  ContributionHistory,
+  ContributionPeriod,
+  ContributionPeer,
   Gift,
   GiftCatalog,
   GiftCreateInput,

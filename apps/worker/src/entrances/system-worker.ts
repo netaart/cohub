@@ -22,7 +22,7 @@ import { assertRequiredConfig, config } from "../config.js";
 import { getRegisteredSystemJobs, getSystemJobHandler } from "../system/registry.js";
 import { SANDBOX_IDLE_REAPER_JOB } from "../system/jobs/sandbox-idle-reaper/types.js";
 import { SPACE_SUSPENSION_JOB } from "../system/space-suspensions.js";
-import { ASK_SYSTEM_JOBS } from "@cohub/protocol";
+import { ASK_SYSTEM_JOBS, CONTRIBUTION_SYNC_JOB } from "@cohub/protocol";
 import { startSystemReferralRewardRetryLoop } from "../system/referral-reward-retry.js";
 import { startWorkspaceUsage } from "../system/jobs/workspace-usage/index.js";
 import {
@@ -291,6 +291,14 @@ const stopWorkspaceUsage = await startWorkspaceUsage(systemQueue).catch((error) 
   });
   return async () => undefined;
 });
+
+for (const stream of ["wallet", "gifts"]) {
+  await systemQueue.upsertJobScheduler(`contributions-${stream}`, { every: 60_000 }, {
+    name: CONTRIBUTION_SYNC_JOB,
+    data: { stream },
+    opts: { attempts: 1, ...defaultJobRetention },
+  }).catch((error) => logger.error("Failed to schedule contribution sync", { stream, error }));
+}
 
 const stopReferralRewardRetry = startSystemReferralRewardRetryLoop();
 

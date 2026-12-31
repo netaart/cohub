@@ -715,6 +715,28 @@ export type BillingCodeRedemption = {
   redeemedAt: string;
 };
 
+export type ContributionWindow = { from?: string; to: string; page: number };
+export type BillingWalletCredit = {
+  id: string;
+  customerId: string;
+  source: "manual" | "order";
+  sourceId: string;
+  operationId: string | null;
+  reason: string | null;
+  amount: number;
+  createdAt: string;
+};
+export type BillingWalletOrder = {
+  id: string;
+  customerId: string;
+  userId: string;
+  actorUserId: string;
+  spaceId: string;
+  appId: string | null;
+  paidAt: string;
+  refunded: boolean;
+};
+
 export type BillingWebhookEvent = {
   id: string;
   type: string;
@@ -757,6 +779,10 @@ export interface BillingOperations {
   listSubscriptions(input: BillingHistoryListInput): Promise<BillingSubscriptionHistoryList>;
   purchaseAddon(input: BillingCheckoutInput): Promise<BillingCheckoutResult>;
   createSubscription(input: BillingCheckoutInput): Promise<BillingCheckoutResult>;
+  listGiftRedemptions(input: ContributionWindow): Promise<{ items: BillingCodeRedemption[]; hasMore: boolean }>;
+  listWalletCredits(input: ContributionWindow): Promise<{ items: BillingWalletCredit[]; hasMore: boolean }>;
+  getWalletOrder(orderId: string): Promise<BillingWalletOrder | null>;
+  listWalletRefunds(input: ContributionWindow): Promise<{ items: BillingWalletOrder[]; hasMore: boolean }>;
   confirmSpaceWalletOrder(input: BillingUserRef & { requestId: string; actorUserId: string; spaceId: string }): Promise<{ settled: boolean; pending: boolean }>;
   resolveCheckoutConfirmation(input: BillingUserRef & { productKey: string; checkoutId: string }): Promise<BillingCheckoutConfirmation>;
   cancelSubscriptionCheckout(input: BillingUserRef & { subscriptionId: string }): Promise<BillingSubscriptionHistoryStatus>;

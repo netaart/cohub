@@ -1890,6 +1890,30 @@ export const machineRuns = v2.table(
   }),
 );
 
+export const contributions = v2.table(
+  "contributions",
+  {
+    source: text("source").$type<"gift" | "transfer" | "checkout">().notNull(),
+    sourceId: text("source_id").notNull(),
+    senderId: varchar("sender_id", { length: 255 }).notNull(),
+    recipientUserId: varchar("recipient_user_id", { length: 255 }),
+    recipientSpaceId: uuid("recipient_space_id"),
+    appId: uuid("app_id"),
+    // Billing usd_micro_cent. A refunded order stays at zero, even on late replay.
+    amount: bigint("amount", { mode: "bigint" }).notNull(),
+    creditParts: jsonb("credit_parts").$type<Record<string, number>>().notNull().default({}),
+    settledAt: timestamp("settled_at", { withTimezone: true }).notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.source, t.sourceId] }),
+    target: check("contributions_target", sql`(${t.source} = 'gift' and ${t.recipientUserId} is not null and ${t.recipientSpaceId} is null) or (${t.source} in ('transfer', 'checkout') and ${t.recipientUserId} is null and ${t.recipientSpaceId} is not null)`),
+    positive: check("contributions_amount", sql`${t.amount} > 0 or (${t.source} = 'checkout' and ${t.amount} = 0)`),
+    sent: index("v2_idx_contributions_sent").on(t.senderId, t.settledAt),
+    received: index("v2_idx_contributions_received").on(t.recipientUserId, t.settledAt).where(sql`${t.recipientUserId} is not null`),
+    space: index("v2_idx_contributions_space").on(t.recipientSpaceId, t.settledAt).where(sql`${t.recipientSpaceId} is not null`),
+  }),
+);
+
 export const userConnections = v2.table(
   "user_connections",
   {

@@ -275,6 +275,11 @@ export function createDisabledBillingOperations(
       return [];
     },
 
+    listWalletCredits: unavailable,
+    getWalletOrder: unavailable,
+    listWalletRefunds: unavailable,
+    listGiftRedemptions: unavailable,
+
     async confirmSpaceWalletOrder() {
       throw new BillingConfigurationError("Space wallet billing is not configured");
     },

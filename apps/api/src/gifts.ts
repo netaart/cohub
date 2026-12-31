@@ -16,7 +16,7 @@ import {
 import { config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { redisCommandClient } from "./redis.js";
-import { trialCredit } from "./space-wallet-billing.js";
+import { requestContributionSync, trialCredit } from "./space-wallet-billing.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "./user-profiles.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -27,7 +27,10 @@ const systemQueue = createBullmqQueue<GiftRecoverJobData | NotificationSendJobDa
 });
 
 async function onGiftEvent(event: GiftEvent) {
-  if (event.type === "redeemed") await trialCredit.forget(event.recipientId);
+  if (event.type === "redeemed") {
+    requestContributionSync("gifts");
+    await trialCredit.forget(event.recipientId);
+  }
   const items = giftNotices(event);
   if (items.length) {
     await systemQueue.add(NOTIFICATION_SEND_JOB, { items }, { attempts: 3, backoff: { type: "exponential", delay: 5_000 }, ...defaultJobRetention });

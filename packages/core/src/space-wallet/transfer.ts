@@ -18,7 +18,7 @@ import { SPACE_WALLET_TRANSFER_BENEFIT_PREFIX, SPACE_WALLET_TRANSFER_USAGE_TYPE 
 
 export { transferableUsd } from "../balance-transfer.js";
 
-const MAX_PIECES = 16;
+export const MAX_TRANSFER_PIECES = 16;
 
 export type SpaceWalletTransferInput = Omit<SpaceWalletTransferRecoverJobData, "trace">;
 
@@ -43,7 +43,7 @@ export function planSpaceWalletTransfer(amountUsd: number, denominations: Billin
   let remainingCents = Math.round(amountUsd * 100);
   for (const denomination of denominations) {
     const cents = Math.round(denomination.amountUsd * 100);
-    while (cents > 0 && remainingCents >= cents && pieces.length < MAX_PIECES) {
+    while (cents > 0 && remainingCents >= cents && pieces.length < MAX_TRANSFER_PIECES) {
       pieces.push(denomination);
       remainingCents -= cents;
     }
@@ -79,7 +79,7 @@ export function createSpaceWalletTransfers(input: {
     const ops = spaceWalletTransferOps(transfer.spaceId, transfer.id);
     let count = 0;
     let total = 0;
-    for (; count < MAX_PIECES; count += 1) {
+    for (; count < MAX_TRANSFER_PIECES; count += 1) {
       const { grantUsd } = await walletBilling.sumTransactions({ userId: spaceWalletCustomerId(transfer.spaceId), operationId: ops.credit(count) });
       if (grantUsd <= 0) break;
       total += grantUsd;
@@ -122,7 +122,7 @@ export function createSpaceWalletTransfers(input: {
     const remaining = usd(consumption.amountUsd - done.usd);
     if (remaining <= 0) return completed;
     const plan = planSpaceWalletTransfer(remaining, await denominations());
-    if (!plan || done.count + plan.length > MAX_PIECES) return refund(transfer, consumption.amountUsd, guard);
+    if (!plan || done.count + plan.length > MAX_TRANSFER_PIECES) return refund(transfer, consumption.amountUsd, guard);
     for (const [offset, piece] of plan.entries()) {
       await guard();
       try {

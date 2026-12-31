@@ -1,12 +1,13 @@
 <script lang="ts" module>
 import type { SpaceWalletFunding } from "@neta-art/cohub";
-import { getCacheUserKey } from "#lib/cache/keys.ts";
+import { canUseUserScopedCache, getCacheUserKey } from "#lib/cache/keys.ts";
 
 const fundingCache = new Map<string, SpaceWalletFunding>();
 const cacheKey = (spaceId: string) => `${getCacheUserKey()}:${spaceId}`;
 </script>
 
 <script lang="ts">
+import { CONTRIBUTIONS_UPDATED_EVENT } from "@cohub/protocol";
 import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import {
 	HttpError,
@@ -44,10 +45,9 @@ const {
 } = $props();
 
 const locale = $derived(getLocale());
-const api = untrack(() => sdk.space(spaceId).wallet);
-let funding = $state.raw<SpaceWalletFunding | null>(
-	untrack(() => fundingCache.get(cacheKey(spaceId)) ?? null),
-);
+const api = $derived(sdk.space(spaceId).wallet);
+const cachedFunding = () => canUseUserScopedCache() ? (fundingCache.get(cacheKey(spaceId)) ?? null) : null;
+let funding = $state.raw<SpaceWalletFunding | null>(untrack(cachedFunding));
 let loadState = $state<"ready" | "loading" | "denied" | "error">(
 	untrack(() => (funding ? "ready" : "loading")),
 );
@@ -123,18 +123,20 @@ function money(value: number, digits = 0) {
 }
 
 async function load() {
+	const owner = cacheKey(spaceId);
 	try {
 		const next = await api.funding();
-		if (disposed) return;
+		if (disposed || owner !== cacheKey(spaceId)) return;
 		funding = next;
-		fundingCache.set(cacheKey(spaceId), next);
+		if (canUseUserScopedCache()) fundingCache.set(owner, next);
 		loadState = "ready";
 	} catch (error) {
-		if (disposed || funding) return;
-		loadState =
-			error instanceof HttpError && (error.status === 401 || error.status === 403)
-				? "denied"
-				: "error";
+		if (disposed || owner !== cacheKey(spaceId)) return;
+		if (error instanceof HttpError && (error.status === 401 || error.status === 403 || error.status === 404)) {
+			fundingCache.delete(owner);
+			funding = null;
+			loadState = "denied";
+		} else if (!funding) loadState = "error";
 	}
 }
 
@@ -160,7 +162,7 @@ function spendAllowance(value: number) {
 			allowanceUsd: Math.max(0, funding.transfer.allowanceUsd - value),
 		},
 	};
-	fundingCache.set(cacheKey(spaceId), funding);
+	if (canUseUserScopedCache()) fundingCache.set(cacheKey(spaceId), funding);
 }
 
 async function payFromBalance(value: number) {
@@ -258,15 +260,31 @@ async function submit() {
 
 function reset() {
 	result = null;
+	void load();
 	notice = null;
 	customValue = "";
 }
 
 onMount(() => {
-	void authStore.ensureLoaded().then(load);
+	void authStore.ensureLoaded();
 	return () => {
 		disposed = true;
 	};
+});
+
+$effect(() => {
+	if (!authStore.loaded) return;
+	const cached = cachedFunding();
+	funding = cached;
+	loadState = cached ? "ready" : "loading";
+	untrack(() => void load());
+});
+
+$effect(() => {
+	if (!signedIn) return;
+	return sdk.onUserEvent((event) => {
+		if (event.type === CONTRIBUTIONS_UPDATED_EVENT && event.payload.stream === "wallet" && !busy && !result) void load();
+	});
 });
 </script>
 
@@ -288,6 +306,9 @@ onMount(() => {
 		</div>
 	{/if}
 	<p class="text-[12px] leading-5 text-text-tertiary">{m.wallet_fund_note({}, { locale })}</p>
+	{#if signedIn && funding?.myContribution && !result}
+		<p class="text-[12px] tabular-nums text-text-secondary">{m.contributions_mine({ amount: money(funding.myContribution.amountUsd, 2), count: funding.myContribution.count }, { locale })}</p>
+	{/if}
 
 	{#if result && result.state !== "none"}
 		<div class="flex flex-col items-start gap-3 py-2" role="status">

@@ -95,13 +95,30 @@ cohub -s <space> spaces wallet activity --json
 
 If `transfer` or `recharge` ends with an uncertain network or server error, the CLI prints a retry command with `--request-id <uuid>`. Reusing the same UUID resumes the original transfer or checkout without creating a duplicate charge.
 
+**Top supporters** ranks contributors by the amount credited to the wallet. The first five are shown by default. Choose the last 7 days, last 30 days or all time, and expand a row for individual amounts and dates. The ranking requires `space.view`. Public funding shows only the signed-in contributor's own lifetime total.
+
+```bash
+cohub -s <space> spaces wallet contributions --period all --limit 5
+cohub -s <space> spaces wallet contributions --peer-id <user-id>
+```
+
+## Gifts & funding
+
+**Settings → Billing → Gifts & funding** (`/settings/billing?tab=gifts`) groups your contributions by person and Space. Switch to **Received** for personal gifts only, not funding for Spaces you manage. Gifts count when claimed, not when a link is created. Pending, reclaimed and returned gifts are excluded. Stats may update shortly after your balance.
+
+```bash
+cohub me contributions --period 30d
+cohub me contributions --filter space --period all
+cohub me contributions --received --period 7d
+```
+
 ## Gifts and gift cards
 
-Give paid balance to someone else from **Gifts** (`/gifts`), also linked from **Settings → Billing → Gifts** and the pricing page. Pick an amount, add an optional note, and choose how to send it:
+Give paid balance to someone else from **Gifts** (`/gifts`), also linked from **Settings → Billing → Gifts & funding** and the pricing page. Pick an amount, add an optional note, and choose how to send it:
 
 | Send as | What happens |
 | --- | --- |
-| **A link** | Creates a gift card link (`/gifts/<id>#<code>`). Whoever opens it first and signs in can add it to their balance. Until then you can copy the link again or **Take back** the gift from **Settings → Billing → Gifts**; the credit returns to where it came from, with its original expiry. Gift cards do not expire. |
+| **A link** | Creates a gift card link (`/gifts/<id>#<code>`). Whoever opens it first and signs in can add it to their balance. Until then you can copy the link again or **Take back** the gift from **Settings → Billing → Gifts & funding → Gifts you've sent**; the credit returns to where it came from, with its original expiry. Gift cards do not expire. |
 | **A Cohub user** | Puts the amount straight into that user's balance by username. They are notified in their inbox, by push and by email (per their settings). |
 
 Rules:

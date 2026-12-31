@@ -132,6 +132,13 @@ function parse(code: BillingRedemptionCode): Parsed | null {
   };
 }
 
+export function giftContribution(code: BillingRedemptionCode) {
+  const parsed = parse(code);
+  if (!parsed || !code.redeemedCount) return null;
+  const { issuerId, recipientId, amountUsd } = parsed;
+  return { issuerId, recipientId, amountUsd };
+}
+
 export function createGifts(input: {
   billing: BillingOperations;
   redis: BalanceTransferRedis;

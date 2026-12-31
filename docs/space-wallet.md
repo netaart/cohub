@@ -1,6 +1,6 @@
 # Space wallet
 
-Space wallets fund Cohub usage independently of Space Commerce. This integration adds **no Cohub database tables, columns, or migrations**. Billing remains the source of truth for customers, orders, balances, and usage transactions.
+Space wallets fund Cohub usage independently of Space Commerce. Billing remains the source of truth for customers, orders, balances, and usage transactions. Cohub keeps a rebuildable reporting projection for delivered gifts and wallet contributions only.
 
 ## Behavior
 
@@ -86,8 +86,9 @@ Routes under `/api/spaces/:id/wallet`. *View* requires authentication and `space
 | --- | --- | --- | --- |
 | GET | `/` | view | Balance and usability |
 | GET | `/catalog` | view | Supported recharge products |
-| GET | `/activities?page=1` | view | Provider ledger activity |
-| GET | `/funding` | fund | Space identity, tiers, checkout availability, caller's transferable balance |
+| GET | `/activities?cursor=…` | view | Provider ledger activity |
+| GET | `/contributions` | view | Supporter totals or per-supporter history |
+| GET | `/funding` | fund | Space identity, tiers, checkout availability, caller's transferable balance and own lifetime contribution (direct sessions only) |
 | POST | `/orders` | fund | `{ id: UUID, productKey, returnPath?, appId? }`; reuse `id` on retries |
 | GET | `/orders/:orderId` | fund | Confirmation by contributor's request UUID |
 | POST | `/transfers` | fund, user session | `{ id: UUID, amountUsd, appId? }`; reuse `id` on retries |
@@ -114,10 +115,24 @@ cohub -s SPACE spaces wallet recharge PRODUCT
 cohub -s SPACE spaces wallet confirm REQUEST_UUID
 cohub -s SPACE spaces wallet public-funding on
 cohub -s SPACE spaces wallet activity --json
+cohub -s SPACE spaces wallet contributions --period all --limit 5
+cohub me contributions --filter space
+cohub me contributions --received
 ```
 
-## Verification
+## Contribution reporting
 
-No wallet database migration is required. The two never-deployed prototype migrations and all three prototype tables were removed before release; no shared database or financial records were changed.
+`GET /api/me/contributions` returns your sent contributions or, with `direction=received`, personal gifts only. Filter sent totals by `filter=user|space`. Wallet reports are separate, never part of the Host's personal receipts. Both APIs accept `period=7d|30d|all` (rolling, default 30d), `limit` (1–100) and `offset`. Add `peerId` for details; include `filter` for a sent history. SDK: `client.user.contributions()`, `wallet.contributions()` and the corresponding `contributionHistory({ peerId, ... })` methods.
+
+Apply `0112_contributions` before rolling out the API and system worker. The worker reconciles Billing grants, order refunds and redemptions every minute and on settlement hints. It needs business-wide read access to wallet transactions and orders and to personal redemption records and codes. Redis checkpoints advance only after a successful scan, with a short overlap. A missing checkpoint starts one hour back. **Backfill history after deployment** and rerun after a longer gap with a lost checkpoint:
+
+```bash
+pnpm --filter @cohub/api exec tsx scripts/backfill-contributions.ts          # dry run
+pnpm --filter @cohub/api exec tsx scripts/backfill-contributions.ts --write  # optional --from ISO --to ISO
+```
+
+The scan only reads Billing. One source key identifies a redeemed gift, a transfer across denomination grants, or a wallet order. Each wallet row merges its credit transaction IDs and integer amounts across overlapping pages and time windows. Include all windows to rebuild a complete history. Amounts are credited `usd_micro_cent`, not checkout prices or current balances. Uncredited remainders never enter totals. Refunded orders leave a zero marker so a late paid replay cannot restore them. Only gift redemptions carrying Cohub gift metadata count; no claim codes, links or messages are copied. Reconciliation never authorizes or retries a payment.
+
+## Verification
 
 Focused regression tests retain whole-charge routing, disabled personal paths, no fallback after an ambiguous debit, atomic message replay protection, and refund-only-the-remainder transfer recovery. Authorized live payment, transfer and reversal verification remain deployment acceptance tasks.

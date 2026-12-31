@@ -20,6 +20,7 @@ type RedemptionCodeOperations = Pick<
   | "revokeRedemptionCode"
   | "getCodeRedemption"
   | "findOrderRedemption"
+  | "listGiftRedemptions"
 >;
 
 const FIND_LIMIT = 20;
@@ -97,6 +98,14 @@ export function createRedemptionCodeOperations(input: { sdk: RedemptionSdk; busi
 
     async revokeRedemptionCode({ codeId, reason, reasonCode }) {
       await codes.revoke({ code_id: codeId }, { reason: reason.slice(0, 1024), ...(reasonCode ? { reason_code: reasonCode } : {}) });
+    },
+
+    async listGiftRedemptions({ from, to, page }) {
+      const result = await codes.records.list({
+        business_key: input.businessKey, item_kind: "one_time", created_at_from: from, created_at_to: to,
+        page, limit: 100, include_count: false,
+      });
+      return { items: result.items.map(mapRecord), hasMore: result.pagination.has_more };
     },
 
     async getCodeRedemption(codeId) {

@@ -5,6 +5,7 @@ let cachedCatalog: CachedCatalog | null = null;
 </script>
 
 <script lang="ts">
+import { parseUsername } from "@cohub/protocol/public-identifiers";
 import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import { replaceState } from "$app/navigation";
 import {
@@ -293,6 +294,11 @@ function again() {
 onMount(() => {
 	const url = new URL(window.location.href);
 	const returned = readCheckoutReturn(url);
+	const to = parseUsername(url.searchParams.get("to"));
+	if (!returned && to) {
+		mode = "user";
+		recipient = to;
+	}
 	if (returned)
 		replaceState(stripCheckoutReturn(url), {});
 	const first = load();
@@ -359,7 +365,7 @@ onMount(() => {
 					{/if}
 					<div class="flex flex-wrap items-center gap-4 pt-1 text-[13px]">
 						<button type="button" class="secondary-key h-9 px-4 text-[13px]" onclick={again}>{m.gift_another({}, { locale })}</button>
-						<a href="/settings/billing?tab=gifts" class="text-text-secondary underline-offset-2 hover:text-text-primary hover:underline">{m.gift_view_sent({}, { locale })}</a>
+						<a href="/settings/billing?tab=gifts#cards" class="text-text-secondary underline-offset-2 hover:text-text-primary hover:underline">{m.gift_view_sent({}, { locale })}</a>
 					</div>
 				</div>
 			{:else if finishing}
@@ -423,7 +429,7 @@ onMount(() => {
 								</button>
 							{/if}
 						</div>
-						<a href="/settings/billing?tab=gifts" class="self-start pt-2 text-[13px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline">{m.gift_view_sent({}, { locale })}</a>
+						<a href="/settings/billing?tab=gifts#cards" class="self-start pt-2 text-[13px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline">{m.gift_view_sent({}, { locale })}</a>
 					{/if}
 				</div>
 			{/if}
