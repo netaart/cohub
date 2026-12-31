@@ -3,9 +3,10 @@ import { boardMediaNaturalSize } from "@neta-art/cohub/board";
 import {
 	MEDIA_VARIANT_SIZES,
 	type MediaVariantSize,
+	type ResolvedFile,
 } from "@neta-art/cohub/media";
 import { ChevronLeft, ChevronRight, X } from "lucide-svelte";
-import { onMount } from "svelte";
+import { onMount, untrack } from "svelte";
 import type { BoardAssetSource } from "#lib/board/board-asset-source.ts";
 import { playableBoardMediaList } from "#lib/board/board-media-playback.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
@@ -13,6 +14,7 @@ import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
+import { streamAccess } from "#lib/media/stream-access.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 const {
@@ -39,7 +41,8 @@ let audioPlayer = $state<ReturnType<typeof AudioPlayer>>();
 const mediaEl = $derived<HTMLMediaElement | null>(videoEl ?? audioEl);
 let activeMediaId = $state<string | null>(null);
 let activeItemId: string | null = null;
-let src = $state<string | null>(null);
+let source = $state.raw<ResolvedFile | null>(null);
+const src = $derived(source?.url);
 let loading = $state(false);
 let error = $state<string | null>(null);
 
@@ -47,6 +50,18 @@ const item = $derived(playingId ? editor.itemById(playingId) : null);
 const playlist = $derived(playableBoardMediaList(item, assetSource));
 const media = $derived(
 	playlist.find((entry) => entry.id === activeMediaId) ?? playlist[0] ?? null,
+);
+const playbackKey = $derived(
+	media && `${playingId}:${media.id}:${media.sourceKey}`,
+);
+const target = $derived.by(() => {
+	playbackKey;
+	return untrack(() => media);
+});
+const stream = $derived(
+	source && target
+		? streamAccess(source, target.resolveSource, handleMediaError)
+		: undefined,
 );
 const natural = $derived(item ? boardMediaNaturalSize(item) : null);
 const poster = $derived.by(() => {
@@ -88,39 +103,47 @@ $effect(() => {
 });
 
 $effect(() => {
-	const target = media;
-	const id = playingId;
-	if (!target || !id) {
-		src = null;
-		loading = false;
-		error = null;
-		return;
-	}
-	let cancelled = false;
-	src = null;
-	loading = true;
+	const clip = target;
+	source = null;
+	loading = Boolean(clip);
 	error = null;
-	void target
-		.resolveUrl()
-		.then((url) => {
-			if (cancelled) return;
-			if (!url) {
-				error = m.board_media_not_ready({}, { locale });
-				return;
-			}
-			posterSize = screenVariantSize(
-				layout ? Math.max(layout.width, layout.height) : 0,
-			);
-			src = url;
-		})
-		.catch(() => {
-			if (!cancelled) error = m.board_media_load_failed({}, { locale });
-		})
-		.finally(() => {
-			if (!cancelled) loading = false;
+	if (!clip) return;
+
+	let generation = 0;
+	const load = async () => {
+		const request = ++generation;
+		const file = await clip.resolveSource();
+		if (generation !== request) return;
+		loading = false;
+		if (!file) {
+			source = null;
+			error = m.board_media_not_ready({}, { locale });
+			return;
+		}
+		if (
+			source &&
+			(file.readVersion
+				? file.readVersion === source.readVersion
+				: file.url === source.url)
+		)
+			return;
+		posterSize = screenVariantSize(
+			layout ? Math.max(layout.width, layout.height) : 0,
+		);
+		error = null;
+		source = file;
+	};
+	void load();
+	const stop =
+		clip.path &&
+		assetSource.subscribe?.((path) => {
+			if (path !== clip.path) return;
+			clip.invalidateUrl();
+			void load();
 		});
 	return () => {
-		cancelled = true;
+		generation++;
+		if (stop) stop();
 	};
 });
 
@@ -159,12 +182,15 @@ $effect(() => {
 	};
 });
 
+const mediaTime = $derived(
+	item?.type === "video" || item?.type === "audio"
+		? item.props.time
+		: undefined,
+);
+
 $effect(() => {
 	const element = mediaEl;
-	const time =
-		item?.type === "video" || item?.type === "audio"
-			? item.props.time
-			: undefined;
+	const time = mediaTime;
 	if (!element || time === undefined || !Number.isFinite(time)) return;
 	const seek = () => {
 		if (Math.abs(element.currentTime - time / 1000) < 0.05) return;
@@ -200,7 +226,7 @@ function handleEnded() {
 function handleMediaError() {
 	if (!src) return;
 	media?.invalidateUrl();
-	src = null;
+	source = null;
 	loading = false;
 	error = m.board_media_load_failed({}, { locale });
 }
@@ -263,7 +289,7 @@ function stopPropagation(event: Event) {
 			</button>
 		</div>
 		{#if src}
-			{#key `${playingId}:${media.id}:${src}`}
+			{#key `${playbackKey}:${source?.readVersion ?? src}`}
 				{#if media.kind === "video"}
 					<VideoPlayer
 						bind:element={videoEl}
@@ -278,7 +304,7 @@ function stopPropagation(event: Event) {
 						preload="metadata"
 						aria-label={media.title}
 						onended={handleEnded}
-						onerror={handleMediaError}
+						{stream}
 					>
 						<track kind="captions" src="data:text/vtt,WEBVTT" srclang="en" label="Captions" />
 					</VideoPlayer>
@@ -292,7 +318,7 @@ function stopPropagation(event: Event) {
 							{src}
 							title={media.title}
 							onended={handleEnded}
-							onerror={handleMediaError}
+							{stream}
 						/>
 					</div>
 				{/if}

@@ -10,6 +10,7 @@ import {
 	VolumeX,
 } from "lucide-svelte";
 import { untrack } from "svelte";
+import type { Attachment } from "svelte/attachments";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { mediaClock as clock, nextPlaybackRate } from "#lib/media/playback.ts";
@@ -19,6 +20,7 @@ import { usesMediaDeck } from "#lib/theme.svelte.ts";
 
 let {
 	src,
+	stream,
 	title,
 	subtitle,
 	cover,
@@ -30,6 +32,7 @@ let {
 	onerror,
 }: {
 	src: string;
+	stream?: Attachment<HTMLMediaElement>;
 	title?: string | null;
 	subtitle?: string | null;
 	cover?: string | null;
@@ -174,8 +177,10 @@ $effect(() => {
 		<audio
 			bind:this={element}
 			{src}
+			{@attach stream}
 			hidden
 			preload="metadata"
+			onloadedmetadata={() => (failed = false)}
 			ondurationchange={({ currentTarget: audio }) =>
 				(duration = Number.isFinite(audio.duration) ? audio.duration : 0)}
 			ontimeupdate={({ currentTarget: audio }) => (time = audio.currentTime)}

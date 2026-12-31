@@ -4,7 +4,7 @@ import {
 	canKeepStreamPreview,
 	classifyInlineFileFsChange,
 } from "../lib/features/space/modules/file-workspace-utils.ts";
-import type { FileView } from "../lib/space-file-text.ts";
+import { type FileView, fileContentKey } from "../lib/space-file-text.ts";
 
 const video: FileView = {
 	path: "movie.mp4",
@@ -18,6 +18,20 @@ const video: FileView = {
 	urlExpiresAt: Date.now() + 60_000,
 };
 const fresh = { ...video, url: "stream-2", urlExpiresAt: Date.now() + 120_000 };
+
+test("preview identity follows the file version, not its access URL", () => {
+	const key = fileContentKey(video, "space-a");
+	assert.equal(key, fileContentKey(fresh, "space-a"));
+	assert.notEqual(key, fileContentKey(fresh, "space-b"));
+	assert.notEqual(
+		key,
+		fileContentKey({ ...fresh, readVersion: "v2" }, "space-a"),
+	);
+	assert.notEqual(
+		fileContentKey({ ...video, readVersion: undefined }),
+		fileContentKey({ ...fresh, readVersion: undefined }),
+	);
+});
 
 test("resync keeps a valid stream but renews expired or changed previews", () => {
 	assert.ok(canKeepStreamPreview(video, fresh));

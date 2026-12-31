@@ -1,5 +1,13 @@
 import type { Info } from "lucide-svelte";
+import type { Attachment } from "svelte/attachments";
 import type { MediaRef } from "#lib/media/media-ask.svelte.ts";
+
+type GallerySource = {
+	src: string;
+	stream?: Attachment<HTMLMediaElement>;
+	urlExpiresAt?: number;
+	resolveDownload?: () => Promise<string>;
+};
 
 export type MediaType = "image" | "video" | "audio" | "3d";
 
@@ -13,7 +21,7 @@ export interface MediaItem {
 	type: MediaType;
 	/** Direct source. Omit it and provide `resolve` to load on demand. */
 	src?: string;
-	resolve?: () => Promise<string | null>;
+	resolve?: () => Promise<string | GallerySource | null>;
 	alt?: string;
 	/** Video poster, audio cover, or 3D model thumbnail. */
 	poster?: string;
@@ -33,7 +41,7 @@ export interface MediaItem {
 }
 
 export type MediaSource =
-	| { status: "ready"; src: string }
+	| ({ status: "ready" } & GallerySource)
 	| { status: "loading" }
 	| { status: "error" };
 
@@ -41,7 +49,7 @@ let open = $state(false);
 let items = $state.raw<MediaItem[]>([]);
 let index = $state(0);
 /** Resolved sources by index; `null` marks a failed resolve. */
-let resolved = $state.raw<ReadonlyMap<number, string | null>>(new Map());
+let resolved = $state.raw<ReadonlyMap<number, GallerySource | null>>(new Map());
 let pending = new Set<number>();
 /** Bumped per `show`, so a late resolve can't leak into another gallery. */
 let session = 0;
@@ -88,23 +96,27 @@ export const mediaLightbox = {
 	source(at: number): MediaSource {
 		const item = items[at];
 		if (item?.src) return { status: "ready", src: item.src };
-		const src = resolved.get(at);
-		if (src) return { status: "ready", src };
-		return item?.resolve && src === undefined
+		const source = resolved.get(at);
+		if (source) return { status: "ready", ...source };
+		return item?.resolve && source === undefined
 			? { status: "loading" }
 			: { status: "error" };
 	},
-	/** Resolve an on-demand source once per gallery. */
 	load(at: number) {
 		const item = items[at];
-		if (!item?.resolve || item.src || resolved.has(at) || pending.has(at))
+		if (!item?.resolve || item.src || pending.has(at)) return;
+		const cached = resolved.get(at);
+		if (cached !== undefined && (cached?.urlExpiresAt ?? Infinity) > Date.now())
 			return;
 		const owner = session;
 		pending.add(at);
-		const settle = (src: string | null) => {
+		const settle = (result: string | GallerySource | null) => {
 			if (owner !== session) return;
 			pending.delete(at);
-			resolved = new Map(resolved).set(at, src);
+			resolved = new Map(resolved).set(
+				at,
+				typeof result === "string" ? { src: result } : result,
+			);
 		};
 		item.resolve().then(settle, () => settle(null));
 	},

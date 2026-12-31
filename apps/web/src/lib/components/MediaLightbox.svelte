@@ -362,7 +362,10 @@ function download() {
 		key: url,
 		name: mediaFilename({ ...item, src: url }),
 		mimeType: item.mimeType,
-		source: () => ({ kind: "url", url }),
+		source: async () => ({
+			kind: "url",
+			url: (await source.resolveDownload?.()) ?? url,
+		}),
 	});
 }
 
@@ -568,6 +571,7 @@ $effect(() => {
 		<!-- svelte-ignore a11y_media_has_caption: Generated and shared videos carry no caption tracks. -->
 		<VideoPlayer
 			src={source.src}
+			stream={source.stream}
 			poster={item.poster}
 			naturalWidth={item.width}
 			naturalHeight={item.height}

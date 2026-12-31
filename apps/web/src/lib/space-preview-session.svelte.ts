@@ -26,11 +26,22 @@ function isSameTarget(
 	);
 }
 
-function buildPreviewSrc(target: SpacePreviewTarget, token: string) {
+function buildPreviewSrc(target: SpacePreviewTarget) {
 	const path = target.path.split("/").map(encodeURIComponent).join("/");
-	return `${target.origin}/s/${encodeURIComponent(
-		target.spaceId,
-	)}/${path}?token=${encodeURIComponent(token)}`;
+	return `${target.origin}/s/${encodeURIComponent(target.spaceId)}/${path}`;
+}
+
+async function renewPreviewCookie(origin: string, token: string) {
+	const response = await fetch(`${origin}/__session`, {
+		method: "POST",
+		headers: { Authorization: `Bearer ${token}` },
+		credentials: "include",
+		redirect: "error",
+		signal: AbortSignal.timeout(30_000),
+	});
+	if (response.status !== 204) {
+		throw new Error(`Preview session renewal failed (${response.status})`);
+	}
 }
 
 export function createSpacePreviewSessionController(
@@ -58,27 +69,24 @@ export function createSpacePreviewSessionController(
 		const target = options.getTarget();
 		if (!target) return;
 		const existingSrc = src;
+		const isCurrent = () =>
+			current === loadVersion && isSameTarget(options.getTarget(), target);
 		try {
 			const session = await spacePreviewSessionCache.get(target.spaceId, () =>
 				sdk.space(target.spaceId).files.createPreviewSession(),
 			);
-			if (current !== loadVersion || !isSameTarget(options.getTarget(), target))
-				return;
+			if (!isCurrent()) return;
+			await renewPreviewCookie(target.origin, session.token);
+			if (!isCurrent()) return;
+			if (!existingSrc) src = buildPreviewSrc(target);
 			error = null;
-			src = buildPreviewSrc(target, session.token);
 			timer = setTimeout(
 				() => void load(),
 				Math.max(30_000, session.expiresAt - Date.now() - 60_000),
 			);
-		} catch (loadError) {
-			if (current !== loadVersion || !isSameTarget(options.getTarget(), target))
-				return;
-			if (!existingSrc) {
-				error =
-					loadError instanceof Error
-						? loadError.message
-						: options.errorMessage();
-			}
+		} catch {
+			if (!isCurrent()) return;
+			if (!existingSrc) error = options.errorMessage();
 			const attempt = loadOptions.attempt ?? 0;
 			timer = setTimeout(
 				() => void load({ attempt: attempt + 1 }),

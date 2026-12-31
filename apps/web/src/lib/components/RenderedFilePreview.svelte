@@ -15,6 +15,7 @@ import { PUBLIC_PREVIEW_ORIGIN } from "$app/env/public";
 let {
 	name,
 	source,
+	revision,
 	path = null,
 	spaceId = null,
 	readonly = false,
@@ -23,6 +24,7 @@ let {
 }: {
 	name: string;
 	source: string;
+	revision: string | null;
 	path?: string | null;
 	spaceId?: string | null;
 	readonly?: boolean;
@@ -42,6 +44,7 @@ let lastSrcdoc = "";
 const canUsePreviewOrigin = $derived(
 	Boolean(!readonly && previewOrigin && spaceId && path),
 );
+const savedHtml = $derived(canUsePreviewOrigin ? revision : null);
 const previewKey = $derived(`${previewOrigin}:${spaceId ?? ""}:${path ?? ""}`);
 const previewSession = createSpacePreviewSessionController({
 	getTarget: (): SpacePreviewTarget | null =>
@@ -91,6 +94,7 @@ $effect(() => {
 
 $effect(() => {
 	previewKey;
+	savedHtml;
 	void untrack(() => previewSession.reset());
 	return previewSession.stop;
 });

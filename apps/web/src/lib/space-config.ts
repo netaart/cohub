@@ -34,7 +34,7 @@ const MAX_RETRY_ATTEMPTS = 5;
 const RETRYABLE_ERROR_DELAY_MS = 1200;
 const listeners = new Set<SpaceConfigListener>();
 const backgroundActionListeners = new Set<NewChatBackgroundActionListener>();
-const boardFileListeners = new Set<(path: string) => void>();
+const backgroundFileListeners = new Set<(path: string) => void>();
 
 let activeSpaceId: string | null = null;
 let activeVersion = 0;
@@ -188,15 +188,15 @@ export function subscribeSpaceConfigBackgroundAction(
 	return () => backgroundActionListeners.delete(listener);
 }
 
-export function emitSpaceBoardFileChanged(path: string) {
-	for (const listener of boardFileListeners) listener(path);
+export function emitBackgroundFileChanged(path: string) {
+	for (const listener of backgroundFileListeners) listener(path);
 }
 
-export function subscribeSpaceBoardFileChanged(
+export function subscribeBackgroundFileChanged(
 	listener: (path: string) => void,
 ) {
-	boardFileListeners.add(listener);
-	return () => boardFileListeners.delete(listener);
+	backgroundFileListeners.add(listener);
+	return () => backgroundFileListeners.delete(listener);
 }
 
 async function readEditableSpaceConfig(spaceId: string): Promise<{

@@ -74,7 +74,12 @@ export function createActiveFsClient(input: {
 				? await files().resolve(path)
 				: await sdk.space(spaceId).files.resolve(path, { signal });
 		if (!file) throw new Error("Asset is not available");
-		return { src: file.url, mimeType: null };
+		return {
+			src: file.url,
+			mimeType: null,
+			readVersion: file.readVersion,
+			urlExpiresAt: file.urlExpiresAt,
+		};
 	};
 	return {
 		source,

@@ -1,3 +1,4 @@
+import { streamAccess } from "#lib/media/stream-access.ts";
 import {
 	normalizeWorkspaceFileLink,
 	parsePublicFileHref,
@@ -6,6 +7,8 @@ import {
 export type WorkspaceAsset = {
 	src: string;
 	mimeType: string | null;
+	readVersion?: string;
+	urlExpiresAt?: number;
 };
 
 export type ResolveWorkspaceAsset = ((
@@ -32,6 +35,18 @@ export class WorkspaceAssetAccessError extends Error {
 export const denyWorkspaceAsset: ResolveWorkspaceAsset = () =>
 	Promise.reject(new WorkspaceAssetAccessError());
 
+export function workspaceStream(
+	asset: WorkspaceAsset,
+	load: () => Promise<WorkspaceAsset>,
+) {
+	const access = ({ src, readVersion, urlExpiresAt }: WorkspaceAsset) => ({
+		url: src,
+		readVersion,
+		urlExpiresAt,
+	});
+	return streamAccess(access(asset), async () => access(await load()));
+}
+
 export function createWorkspaceAssetLoader(
 	resolve: ResolveWorkspaceAsset,
 	signal: AbortSignal,
@@ -48,10 +63,12 @@ export function createWorkspaceAssetLoader(
 		if (cached) return cached;
 		const lane = nextLane++ % lanes.length;
 		const request = lanes[lane].then(() => resolve(path, { signal }));
-		lanes[lane] = request.then(
-			() => undefined,
-			() => undefined,
-		);
+		const forget = () => {
+			if (pending.get(path) === request) pending.delete(path);
+		};
+		lanes[lane] = request.then((asset) => {
+			if (asset.urlExpiresAt !== undefined) forget();
+		}, forget);
 		pending.set(path, request);
 		return request;
 	};

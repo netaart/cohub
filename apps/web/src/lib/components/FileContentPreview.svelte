@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { AppRecord } from "@neta-art/cohub";
-import type { Snippet } from "svelte";
+import { type Snippet, untrack } from "svelte";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import ImageViewer from "#lib/components/ImageViewer.svelte";
 import MarkdownView from "#lib/components/MarkdownView.svelte";
@@ -13,8 +13,15 @@ import { createLazyModuleLoader, pending } from "#lib/lazy-module.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { fileModelSource } from "#lib/model3d/file-source.ts";
 import { m } from "#lib/paraglide/messages.js";
-import type { FileView } from "#lib/space-file-text.ts";
-import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
+import {
+	currentFileUrl,
+	type FileView,
+	fileContentKey,
+} from "#lib/space-file-text.ts";
+import {
+	type ResolveWorkspaceAsset,
+	workspaceStream,
+} from "#lib/workspace-assets.ts";
 import type {
 	WorkspaceFileLinkTarget,
 	WorkspaceFilePosition,
@@ -99,6 +106,22 @@ let {
 
 const locale = $derived(getLocale());
 const model = $derived(filePreviewModel(file));
+const version = $derived(fileContentKey(file, spaceId));
+const playback = $derived.by(() => {
+	version;
+	const resolve = resolveWorkspaceAsset;
+	return untrack(() => {
+		const { path, url, mimeType, readVersion, urlExpiresAt } = file;
+		const stream =
+			url && resolve && urlExpiresAt !== undefined
+				? workspaceStream(
+						{ src: url, mimeType, readVersion, urlExpiresAt },
+						() => resolve(path, { signal: AbortSignal.timeout(15_000) }),
+					)
+				: undefined;
+		return { url, stream };
+	});
+});
 const rich = $derived(render === "preview");
 const pdfBase64 = $derived(
 	file.url?.startsWith("data:")
@@ -132,7 +155,9 @@ const modelPromise = $derived.by(() => {
 	modelAttempt;
 	return loadModelPreview();
 });
-const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
+const modelSource = $derived(
+	fileModelSource(file, resolveWorkspaceAsset, spaceId),
+);
 </script>
 
 {#snippet LazyError(label: string, retry: () => void)}
@@ -175,6 +200,7 @@ const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
 				<RenderedPreview
 					name={file.name}
 					{source}
+					revision={file.text}
 					path={file.path}
 					{spaceId}
 					{readonly}
@@ -230,10 +256,11 @@ const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
 				class="self-stretch rounded-md"
 			/>
 		</div>
-	{:else if model.kind === "video" && model.mediaUrl}
+	{:else if model.kind === "video" && playback.url}
 		<div class="flex min-h-0 flex-1 items-center justify-center p-4">
 			<VideoPlayer
-				src={model.mediaUrl}
+				src={playback.url}
+				stream={playback.stream}
 				size={screenVariantSize(1024)}
 				naturalWidth={file.media?.width}
 				naturalHeight={file.media?.height}
@@ -244,11 +271,12 @@ const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
 				<track kind="captions" />
 			</VideoPlayer>
 		</div>
-	{:else if model.kind === "audio" && model.mediaUrl}
+	{:else if model.kind === "audio" && playback.url}
 		<div class="flex min-h-0 flex-1 items-center justify-center p-4">
 			<div class="w-full max-w-md">
 				<AudioPlayer
-					src={model.mediaUrl}
+					src={playback.url}
+					stream={playback.stream}
 					title={file.name}
 					subtitle={formatBytes(file.size)}
 					{onDownload}
@@ -261,9 +289,9 @@ const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
 				{@const PdfPreview = module.default}
 				<PdfPreview
 					name={file.name}
-					url={pdfBase64 === null ? file.url : null}
+					resolveUrl={pdfBase64 === null ? () => currentFileUrl(file, resolveWorkspaceAsset, AbortSignal.timeout(15_000)) : null}
 					base64={pdfBase64}
-					version={`${file.path}:${file.size}:${file.mtimeMs}`}
+					{version}
 					{isMobile}
 				/>
 			{:catch}
