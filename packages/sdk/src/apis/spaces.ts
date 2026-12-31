@@ -665,15 +665,17 @@ export class SpaceFilesApi {
     return { kind: "blob", blob: await response.blob(), filename, mimeType };
   }
 
-  write(input: SpaceFsWriteFileInput): Promise<SpaceFsWriteResult> {
-    return this.serve("write", (workspace) => workspace.fs.write(input), () => this.transport.request<SpaceFsWriteResult>(
-      `/api/spaces/${this.spaceId}/fs/file`,
-      {
-        method: "PUT",
+  async write({ exclusive = false, ...input }: SpaceFsWriteFileInput): Promise<SpaceFsWriteResult> {
+    if (typeof exclusive !== "boolean" || (exclusive && input.expected !== undefined)) {
+      throw new TypeError("exclusive must be a boolean and cannot be true with expected");
+    }
+    return this.serve("write", (workspace) => exclusive ? workspace.fs.create(input) : workspace.fs.write(input),
+      () => this.transport.request<SpaceFsWriteResult>(`/api/spaces/${this.spaceId}/fs/file`, {
+        method: exclusive ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
-      },
-    ));
+      }),
+    );
   }
 
   copy(input: SpaceFsCopyInput) {
@@ -1317,7 +1319,7 @@ export class SpaceSessionsApi {
     return this.transport.request<{ ok: true; session: SessionRecord }>(
       `/api/spaces/${this.spaceId}/sessions`,
       {
-        method: "POST",
+        method: input?.creationKey === undefined ? "POST" : "PUT",
         headers: {
           "Content-Type": "application/json",
         },

@@ -95,6 +95,8 @@ await session.messages.send({
 });
 ```
 
+Pass `creationKey` (1–128 ASCII letters, digits, dots, underscores or hyphens) to `space.sessions.create()` to prevent duplicates. Reusing a key for the same user and Space returns HTTP 409 without changing the session.
+
 ### Cold prompt cache estimates
 
 Use the Turns and selected model catalog entry you already have. The SDK makes
@@ -120,7 +122,11 @@ Web compacts by default while the estimate is cold; to do the same, pass
 
 ## Space files
 
+Use `write` to create or replace a file. To avoid overwriting, supply **one** condition: `exclusive: true` requires a new path; `expected: { size, mtimeMs }` requires an existing version. A conflict returns HTTP 409.
+
 ```ts
+await space.files.write({ path: "notes.md", content: "Hello", encoding: "utf-8", exclusive: true });
+
 const config = await space.files.get("cohub.json"); // SpaceFile | null
 const data = (await config?.json<Config>()) ?? DEFAULT_CONFIG;
 

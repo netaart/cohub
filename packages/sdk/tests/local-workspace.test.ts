@@ -33,6 +33,15 @@ test("a request that never reached the Runtime goes to the API", async () => {
   assert.deepEqual(remote, ["POST /api/spaces/space-1/fs/dir"]);
 });
 
+test("protected writes and session creation use methods older APIs reject", async () => {
+  const { space, remote } = client(null);
+  const input = { path: "a.txt", content: "hi", encoding: "utf-8", exclusive: true } as const;
+  await assert.rejects(space.files.write({ ...input, expected: { size: 1, mtimeMs: 1 } }), TypeError);
+  await space.files.write(input);
+  await space.sessions.create({ creationKey: "main" });
+  assert.deepEqual(remote, ["POST /api/spaces/space-1/fs/file", "PUT /api/spaces/space-1/sessions"]);
+});
+
 test("a mutation the Runtime may have run is never retried through the API", async () => {
   const { space, remote } = client({
     call: async (method) => {

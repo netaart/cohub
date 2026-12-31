@@ -245,7 +245,7 @@ cohub -s <spaceId> spaces files cp -r <otherSpaceId>:assets assets
 cohub -s <spaceId> spaces files diff
 ```
 
-`spaces files write` takes the content from `-c/--content`. Without `-c`, when stdin is not a terminal, it reads stdin, so `< file` and pipes work; there is no `--stdin` flag. `-e base64` writes binary content.
+`spaces files write` takes the content from `-c/--content`. Without `-c`, when stdin is not a terminal, it reads stdin, so `< file` and pipes work; there is no `--stdin` flag. `-e base64` writes binary content. Add `--exclusive` to create a new file and fail rather than overwrite an existing path.
 
 `cp` works like `scp`: the last path is the destination, and `<space>:<path>` names a Space by id, `username/slug`, or the slug of a Space you own. Bare paths address the current Space when `-s` or `COHUB_SPACE_ID` declares one, and local files otherwise, so one command uploads, downloads, or copies between Spaces. Copies between Spaces run server-side, so file content never passes through the CLI.
 
@@ -276,6 +276,8 @@ cohub -s <spaceId> spaces checkpoints ls
 cohub -s <spaceId> spaces sessions approvals ls <sessionId>
 cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept
 ```
+
+`sessions create --creation-key planning` prevents duplicate Chats per user and Space. Use 1–128 ASCII letters, digits, dots, underscores or hyphens. Reusing a key returns 409 without changing the existing Chat.
 
 `sessions approvals` lists what a [local Harness](/docs/workspace/local-runtime) waits on in a Chat and decides it with `accept`, `accept_for_session` or `decline`, like the card in the composer. Deciding needs full access to the Chat.
 

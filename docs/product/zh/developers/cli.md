@@ -245,7 +245,7 @@ cohub -s <spaceId> spaces files cp -r <otherSpaceId>:assets assets
 cohub -s <spaceId> spaces files diff
 ```
 
-`spaces files write` 用 `-c/--content` 给内容。不带 `-c`、且 stdin 不是终端时，它直接读 stdin，所以 `< file` 和管道都能用；没有 `--stdin` 这个参数。`-e base64` 用来写二进制内容。
+`spaces files write` 用 `-c/--content` 给内容。不带 `-c`、且 stdin 不是终端时，它直接读 stdin，所以 `< file` 和管道都能用；没有 `--stdin` 这个参数。`-e base64` 用来写二进制内容。加 `--exclusive` 仅新建文件，路径已存在时失败，不覆盖原文件。
 
 `cp` 与 `scp` 一致：最后一个路径是目标，`<space>:<path>` 指向某个 Space，`<space>` 可以是 ID、`username/slug`，或你名下 Space 的 slug。用 `-s` 或 `COHUB_SPACE_ID` 声明了当前 Space 时，不带前缀的路径指当前 Space，否则指本地文件，所以同一个命令就能上传、下载或在 Space 之间拷贝。Space 之间的拷贝在服务端完成，文件内容不经过 CLI。
 
@@ -276,6 +276,8 @@ cohub -s <spaceId> spaces checkpoints ls
 cohub -s <spaceId> spaces sessions approvals ls <sessionId>
 cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept
 ```
+
+`sessions create --creation-key planning` 防止同一用户在同一 Space 重复创建同一段聊天。键可用 1–128 位英文字母、数字、点、下划线或连字符；重复使用会返回 409，不会修改原聊天。
 
 `sessions approvals` 列出 [本地 Harness](/zh/docs/workspace/local-runtime) 在某个 Chat 里等待批准的请求，并用 `accept`、`accept_for_session` 或 `decline` 作出决定，与输入框上方的卡片相同。作出决定需要该 Chat 的完全访问权限。
 

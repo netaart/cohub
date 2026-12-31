@@ -1673,7 +1673,8 @@ Paths in output, such as ls --json, are from the Space root: pass one back as
     .description("Write file content")
     .option("-c, --content <text>", "File content")
     .option("-e, --encoding <enc>", "Encoding (utf-8 or base64)", "utf-8")
-    .action(async (path: string, opts: { content?: string; encoding?: string }) => {
+    .option("--exclusive", "Fail if the file already exists")
+    .action(async (path: string, opts: { content?: string; encoding?: string; exclusive?: boolean }) => {
       let content = opts.content ?? "";
       if (!content && !process.stdin.isTTY) {
         const chunks: Buffer[] = [];
@@ -1689,6 +1690,7 @@ Paths in output, such as ls --json, are from the Space root: pass one back as
           path: await resolveSpacePath(spaceId, path),
           content,
           encoding: opts.encoding as "utf-8" | "base64",
+          exclusive: opts.exclusive,
         });
         ok(`Written ${result.size} bytes to ${result.path}`);
       } catch (e: unknown) {
@@ -1783,6 +1785,7 @@ Paths in output, such as ls --json, are from the Space root: pass one back as
 // ── Session operations ──
 
 type SessionCreateOptions = {
+  creationKey?: string;
   label?: string[];
   image?: string[];
   json?: boolean;
@@ -1897,6 +1900,7 @@ function registerSessions(spacesCmd: Command): void {
   sessionsCmd
     .command("create [title]")
     .description("Create a session")
+    .option("--creation-key <key>", "Fail if you already created a session with this key in the Space")
     .option("--label <ref>", "Attach a label, e.g. Bug or Area/Frontend", collectOption, [])
     .option("--json", "Output as JSON")
     .action(async (title: string | undefined, opts: SessionCreateOptions) => {
@@ -1905,6 +1909,7 @@ function registerSessions(spacesCmd: Command): void {
       try {
         const result = await client.space(spaceId).sessions.create({
           title,
+          creationKey: opts.creationKey,
           labelRefs: opts.label?.length ? opts.label : undefined,
         });
         if (jsonRequested(opts)) return outJson(result);

@@ -21,6 +21,7 @@ import { checkpointFsJsonError } from "../../checkpoint-fs.js";
 import {
   assertSafeRelativePath,
   createSpaceDirectory,
+  createSpaceFileExclusive,
   deleteSpaceNode,
   isLocalSpace,
   listSpaceDirectory,
@@ -77,6 +78,7 @@ import {
   type SpaceFsCopySource,
   type SpaceFsCreateUploadInput,
   type SpaceFsCompleteUploadInput,
+  type SpaceFsWriteFileInput,
 } from "@cohub/protocol/fs";
 
 
@@ -317,7 +319,7 @@ router.post("/files", async (c) => {
   }
 });
 
-router.put("/file", bodyLimit({
+router.on(["PUT", "POST"], "/file", bodyLimit({
   maxSize: MAX_INLINE_WRITE_REQUEST_BYTES,
   onError: (c) => c.json({ message: "file exceeds 10MB limit" }, 413),
 }), async (c) => {
@@ -327,50 +329,47 @@ router.put("/file", bodyLimit({
   if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
   if (!(await hasPermission(user, "file.edit", { spaceId }))) return authzDenied(c);
 
-  const body = await c.req
-    .json<{
-      path: string;
-      content: string;
-      encoding: "utf-8" | "base64";
-      expected?: { mtimeMs: number; size: number };
-      mutationId?: string;
-    }>()
-    .catch(() => null);
-  if (!body?.path || typeof body.content !== "string" || !body.encoding) {
+  const body = await c.req.json<SpaceFsWriteFileInput & { exclusive?: boolean }>().catch(() => null);
+  if (
+    !body || typeof body.path !== "string" || !body.path || typeof body.content !== "string" ||
+    (body.encoding !== "utf-8" && body.encoding !== "base64")
+  ) {
     return c.json({ message: "path, content and encoding are required" }, 400);
+  }
+  const { path, content, encoding, expected, mutationId, exclusive = c.req.method === "POST" } = body;
+  if (typeof exclusive !== "boolean" || (c.req.method === "POST" && !exclusive)) {
+    return c.json({ message: "invalid exclusive flag" }, 400);
+  }
+  if (
+    expected !== undefined &&
+    (exclusive || !expected || !Number.isFinite(expected.mtimeMs) || !Number.isFinite(expected.size) || expected.size < 0)
+  ) {
+    return c.json({ message: "expected file version is invalid" }, 400);
+  }
+  if (!isValidMutationId(mutationId)) {
+    return c.json({ message: "mutationId is invalid" }, 400);
   }
   // Cap both the encoded string and the decoded payload: base64 decoding
   // ignores whitespace, so a huge whitespace-only string would otherwise
   // bypass the decoded-size check and reach Redis in full.
-  const rawBytes = Buffer.byteLength(body.content, "utf8");
+  const rawBytes = Buffer.byteLength(content, "utf8");
   if (rawBytes > INLINE_WRITE_MAX_BYTES * 2) {
     return c.json({ message: "file exceeds 10MB limit" }, 413);
   }
-  const writeBytes =
-    body.encoding === "base64"
-      ? Buffer.from(body.content, "base64").length
-      : rawBytes;
+  const writeBytes = encoding === "base64" ? Buffer.from(content, "base64").length : rawBytes;
   if (writeBytes > INLINE_WRITE_MAX_BYTES) {
     return c.json({ message: "file exceeds 10MB limit" }, 413);
   }
-  if (
-    body.expected &&
-    (!Number.isFinite(body.expected.mtimeMs) ||
-      !Number.isFinite(body.expected.size) ||
-      body.expected.size < 0)
-  ) {
-    return c.json({ message: "expected file version is invalid" }, 400);
-  }
-  if (!isValidMutationId(body.mutationId)) {
-    return c.json({ message: "mutationId is invalid" }, 400);
-  }
   try {
-    const result = await writeSpaceFile(spaceId, body);
+    const input = { path, content, encoding, mutationId };
+    const result = exclusive
+      ? await createSpaceFileExclusive(spaceId, input)
+      : await writeSpaceFile(spaceId, { ...input, expected });
     // The sandbox watcher owns realtime and hooks; the API only performs CDN invalidation here.
     const changes = buildFileMutationChanges(result);
     await dispatchSpaceFsChanged(spaceId, {
       source: "api-fs",
-      mutationId: body.mutationId,
+      mutationId,
       changes,
     }, result.executedBy === "sandbox" ? { skipHooks: true, skipRealtime: true } : undefined)
       .catch((error) => logger.error("[SpaceFS] failed to publish file-system change", error));

@@ -764,6 +764,7 @@ export type SpaceFsWriteFileInput = {
   path: string;
   content: string;
   encoding: SpaceFsEncoding;
+  exclusive?: boolean;
   expected?: {
     mtimeMs: number;
     size: number;
@@ -1299,6 +1300,7 @@ export type PaletteOverviewResponse = {
 };
 
 export type CreateSpaceSessionInput = {
+  creationKey?: string;
   title?: string | null;
   /** Optional channel; falls back to X-Cohub-Source-Via. */
   source?: string | null;

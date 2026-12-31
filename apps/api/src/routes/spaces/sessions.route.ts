@@ -1,6 +1,10 @@
+import { createHmac } from "node:crypto";
 import { Hono } from "hono";
+import { stableUuid } from "@cohub/model-runtime/prompt-cache";
 import { isUuid } from "@cohub/protocol";
+import { config } from "../../config.js";
 import { db } from "../../db/index.js";
+import { isPostgresUniqueViolation } from "../../db/postgres-error.js";
 import { spaceSessions } from "@cohub/db";
 import { eq } from "drizzle-orm";
 import { useAuth, getOptionalAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
@@ -26,7 +30,15 @@ const router = new Hono();
 
 const SESSION_IDS_LIMIT = 100;
 
-router.post("/:id/sessions", async (c) => {
+function keyedSessionId(spaceId: string, userId: string, key: string) {
+  if (!config.appEncryptionKey) throw new Error("Missing APP_ENCRYPTION_KEY for keyed sessions");
+  const digest = createHmac("sha256", config.appEncryptionKey)
+    .update(JSON.stringify(["session-create", spaceId, userId, key]))
+    .digest("hex");
+  return stableUuid(digest);
+}
+
+router.on(["POST", "PUT"], "/:id/sessions", async (c) => {
   const user = useAuth(c);
   if (user instanceof Response) return user;
   const spaceId = c.req.param("id");
@@ -36,11 +48,18 @@ router.post("/:id/sessions", async (c) => {
   const space = await getSpaceById(spaceId);
   if (!space) return c.json({ message: "space not found" }, 404);
 
-  let body: { title?: string | null; source?: string | null; labelRefs?: unknown };
-  try {
-    body = await c.req.json<{ title?: string | null; source?: string | null; labelRefs?: unknown }>();
-  } catch {
-    return c.json({ message: "invalid json body" }, 400);
+  const body = await c.req.json<{
+    title?: string | null;
+    source?: string | null;
+    labelRefs?: unknown;
+    creationKey?: string;
+  }>().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ message: "invalid json body" }, 400);
+  const { creationKey } = body;
+  if (c.req.method === "PUT" || creationKey !== undefined) {
+    if (typeof creationKey !== "string" || !/^[\w.-]{1,128}$/.test(creationKey)) {
+      return c.json({ message: "invalid creationKey" }, 400);
+    }
   }
 
   const userLabelIds = await resolveLabelRefIds(c, user, spaceId, null, body.labelRefs);
@@ -53,7 +72,7 @@ router.post("/:id/sessions", async (c) => {
     (scope) => hasPermission(user, "session.view", scope));
   const session = await createInitialSpaceSession({
     spaceId: space.id,
-    sessionId: crypto.randomUUID(),
+    sessionId: creationKey ? keyedSessionId(space.id, user.uuid, creationKey) : crypto.randomUUID(),
     userUuid: user.uuid,
     title: body.title ?? null,
     source,
@@ -64,7 +83,11 @@ router.post("/:id/sessions", async (c) => {
       ...(origin ? { origin } : {}),
       ...(oauthClientId ? { oauthClientId } : {}),
     },
+  }).catch((error) => {
+    if (creationKey && isPostgresUniqueViolation(error, "space_sessions_pkey")) return null;
+    throw error;
   });
+  if (!session) return c.json({ message: "session creation key already used" }, 409);
 
   await applySessionLabels({ spaceId, sessionId: session.id, labelIds: userLabelIds, userId: user.uuid });
 
