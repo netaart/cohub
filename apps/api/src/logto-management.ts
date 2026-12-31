@@ -18,6 +18,11 @@ const getRequiredEnv = (name: string) => {
   return value;
 };
 
+/** Management API calls are optional; self-hosted setups may keep profiles local. */
+export function isLogtoManagementConfigured() {
+  return Boolean(process.env.LOGTO_M2M_APP_ID?.trim() && process.env.LOGTO_M2M_APP_SECRET?.trim());
+}
+
 export async function getLogtoManagementToken() {
   const now = Date.now();
   if (cachedToken && cachedToken.expiresAt - 60_000 > now) return cachedToken.accessToken;

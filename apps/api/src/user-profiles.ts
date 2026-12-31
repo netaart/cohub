@@ -3,7 +3,7 @@ import { and, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import type { AuthUser } from "./lib/middleware.js";
 import { db } from "./db/index.js";
 import { userProfiles } from "@cohub/db";
-import { getLogtoUser, updateLogtoUserProfile } from "./logto-management.js";
+import { getLogtoUser, isLogtoManagementConfigured, updateLogtoUserProfile } from "./logto-management.js";
 import { createLogger } from "@cohub/infra/logging";
 import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "./db/postgres-error.js";
 import {
@@ -600,15 +600,19 @@ async function syncUserProfileFromLogto(input: {
   stored: UserProfile | null;
 }): Promise<UserProfile> {
   const stored = input.stored?.logtoUserId === input.logtoUserId ? input.stored : null;
-  let logtoUser: Record<string, unknown>;
-  try {
-    logtoUser = await getLogtoUser(input.logtoUserId);
-  } catch (error) {
-    logger.warn("[user-profile] Failed to refresh current user from Logto, using stored profile when available:", {
-      userUuid: input.user.uuid,
-      logtoUserId: input.logtoUserId,
-      error,
-    });
+  let logtoUser: Record<string, unknown> | null = null;
+  if (isLogtoManagementConfigured()) {
+    try {
+      logtoUser = await getLogtoUser(input.logtoUserId);
+    } catch (error) {
+      logger.warn("[user-profile] Failed to refresh current user from Logto, using stored profile when available:", {
+        userUuid: input.user.uuid,
+        logtoUserId: input.logtoUserId,
+        error,
+      });
+    }
+  }
+  if (!logtoUser) {
     if (stored) return stored;
 
     // A verified user token established this binding even when Logto is temporarily unavailable.
@@ -717,11 +721,84 @@ export async function ensureUserProfileByUuid(
   return await syncUserProfileFromLogto({ user, logtoUserId, stored });
 }
 
+async function assertUsernameUpdateAllowed(input: {
+  userUuid: string;
+  username: string | null | undefined;
+  currentUsername: string | null;
+  previousUsername: string | null;
+}) {
+  const { username } = input;
+  if (
+    username &&
+    username !== input.currentUsername &&
+    validatePublicIdentifierAssignment("username", username).reason === "reserved"
+  ) {
+    throw new UsernameReservedError("This username is reserved.");
+  }
+  if (username === null && input.previousUsername) {
+    throw new UsernameClearError("username cannot be cleared once set");
+  }
+  if (!username || username === input.currentUsername) return;
+
+  const existing = await db.select({ userUuid: userProfiles.userUuid }).from(userProfiles).where(
+    and(eq(userProfiles.username, username), ne(userProfiles.userUuid, input.userUuid)),
+  ).limit(1);
+  if (existing.length > 0) {
+    throw new UsernameConflictError("username is already taken");
+  }
+  if (input.currentUsername) {
+    const nextAllowedAt = await nextUsernameChangeAt(input.userUuid);
+    if (nextAllowedAt) throw new UsernameChangeTooSoonError(nextAllowedAt);
+  }
+}
+
+async function updateCurrentUserProfileLocally(input: {
+  user: AuthUser;
+  logtoUserId: string;
+  storedRow: UserProfileRow | null;
+  username: string | null | undefined;
+  displayName?: string;
+  avatarUrl?: string | null;
+}): Promise<UserProfile> {
+  const { user } = input;
+  const base: UserProfileFields = input.storedRow
+    ? {
+        username: input.storedRow.username ?? null,
+        displayName: input.storedRow.displayName,
+        avatarUrl: input.storedRow.avatarUrl ?? null,
+        source: asRecord(input.storedRow.source),
+      }
+    : normalizeSyncedUserProfile({
+        userUuid: user.uuid,
+        source: sourceFromAuthUser(user),
+      });
+
+  await assertUsernameUpdateAllowed({
+    userUuid: user.uuid,
+    username: input.username,
+    currentUsername: base.username,
+    previousUsername: base.username,
+  });
+
+  return await upsertUserProfile({
+    userUuid: user.uuid,
+    logtoUserId: input.logtoUserId,
+    fields: mergeAuthEmailIntoFields(user, {
+      ...base,
+      username: input.username === undefined ? base.username : input.username,
+      displayName: input.displayName ?? base.displayName,
+      avatarUrl: input.avatarUrl === undefined ? base.avatarUrl : input.avatarUrl,
+    }),
+    limitUsernameChange: input.username !== undefined,
+  });
+}
+
 export async function updateCurrentUserProfile(user: AuthUser, input: { displayName?: string; avatarUrl?: string | null; username?: string | null }) {
   // Logto access tokens carry `sub`; execution / work / preview principals only have
   // actor uuid, so fall back to the stored profile's logtoUserId for those cases.
   const logtoUserIdFromToken = typeof user.sub === "string" && user.sub.trim() ? user.sub.trim() : null;
-  const storedProfile = await getStoredUserProfile(user.uuid);
+  const storedRow = await getStoredUserProfileRow(user.uuid);
+  const storedProfile = storedRow ? toUserProfile(storedRow) : null;
   const logtoUserId = resolveTrustedLogtoUserId({
     userUuid: user.uuid,
     tokenLogtoUserId: logtoUserIdFromToken,
@@ -735,32 +812,25 @@ export async function updateCurrentUserProfile(user: AuthUser, input: { displayN
   }
 
   const trustedStoredProfile = storedProfile?.logtoUserId === logtoUserId ? storedProfile : null;
-  const previousLogtoUser = await getLogtoUser(logtoUserId);
-  const previousFields = normalizeUserProfile({ userUuid: user.uuid, source: previousLogtoUser });
-  const previousUsername = trustedStoredProfile?.username ?? previousFields.username;
-  if (
-    username &&
-    username !== trustedStoredProfile?.username &&
-    validatePublicIdentifierAssignment("username", username).reason === "reserved"
-  ) {
-    throw new UsernameReservedError("This username is reserved.");
-  }
-  if (input.username !== undefined && !username && previousUsername) {
-    throw new UsernameClearError("username cannot be cleared once set");
+  if (!isLogtoManagementConfigured()) {
+    return await updateCurrentUserProfileLocally({
+      user,
+      logtoUserId,
+      storedRow: trustedStoredProfile ? storedRow : null,
+      username,
+      displayName: input.displayName,
+      avatarUrl: input.avatarUrl,
+    });
   }
 
-  if (username && username !== trustedStoredProfile?.username) {
-    const existing = await db.select({ userUuid: userProfiles.userUuid }).from(userProfiles).where(
-      and(eq(userProfiles.username, username), ne(userProfiles.userUuid, user.uuid)),
-    ).limit(1);
-    if (existing.length > 0) {
-      throw new UsernameConflictError("username is already taken");
-    }
-    if (trustedStoredProfile?.username) {
-      const nextAllowedAt = await nextUsernameChangeAt(user.uuid);
-      if (nextAllowedAt) throw new UsernameChangeTooSoonError(nextAllowedAt);
-    }
-  }
+  const previousLogtoUser = await getLogtoUser(logtoUserId);
+  const previousFields = normalizeUserProfile({ userUuid: user.uuid, source: previousLogtoUser });
+  await assertUsernameUpdateAllowed({
+    userUuid: user.uuid,
+    username,
+    currentUsername: trustedStoredProfile?.username ?? null,
+    previousUsername: trustedStoredProfile?.username ?? previousFields.username,
+  });
 
   await updateLogtoUserProfile(logtoUserId, {
     displayName: input.displayName,
