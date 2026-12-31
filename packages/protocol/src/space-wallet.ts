@@ -38,6 +38,7 @@ export type SpaceWalletFundingTier = {
 export type SpaceWalletFunding = {
   space: { id: string; name: string; avatarUrl: string | null; description: string | null };
   publicFunding: boolean;
+  myContribution?: { amountUsd: number; count: number };
   checkout: boolean;
   tiers: SpaceWalletFundingTier[];
   transfer: { allowanceUsd: number; minUsd: number; maxUsd: number } | null;

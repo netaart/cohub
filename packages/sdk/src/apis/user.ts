@@ -1,4 +1,6 @@
 import { LIKED_LABEL_NAME, LIKED_LABEL_SYSTEM_KEY, PINNED_LABEL_NAME, PINNED_LABEL_SYSTEM_KEY, type LikeResourceType } from "@cohub/protocol";
+import { contributionPath } from "../contributions.js";
+import type { ContributionHistory, ContributionPage, ContributionQuery } from "../types.js";
 import { isMetadataNamespace } from "@cohub/protocol/public-identifiers";
 import { HttpError, type HttpTransport, type Fetch } from "../transport.js";
 import type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
@@ -36,6 +38,14 @@ export class UserApi {
     this.labels = new UserLabelsApi(transport);
     this.likes = new UserLikesApi(this.labels);
     this.pins = new UserPinsApi(transport, this.labels);
+  }
+
+  contributions(options: ContributionQuery = {}) {
+    return this.transport.request<ContributionPage>(contributionPath("/api/me", options));
+  }
+
+  contributionHistory(options: ContributionQuery & { peerId: string; filter: "user" | "space" }) {
+    return this.transport.request<ContributionHistory>(contributionPath("/api/me", options));
   }
 
   getMe(

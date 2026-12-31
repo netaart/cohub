@@ -20,6 +20,7 @@ import { sdk } from "#lib/sdk.ts";
 import { buildSpaceRootRoute } from "#lib/space-routes.ts";
 import { cacheSpaceRecordSoon } from "#lib/stores/space-record-cache.ts";
 import { ActivityFeed } from "./activity-feed.svelte.ts";
+import ContributionStats from "./ContributionStats.svelte";
 import { formatBalance } from "./format.ts";
 import SpaceFundPanel from "./SpaceFundPanel.svelte";
 import { fundLink } from "./space-fund.ts";
@@ -43,6 +44,7 @@ const space = untrack(
 			sdk.space(spaceId).get(),
 		),
 );
+let stats = $state<ContributionStats>();
 let nearEnd = $state(false);
 let profilesVersion = $state(0);
 let savingFunding = $state(false);
@@ -72,6 +74,7 @@ function actor(userUuid: string) {
 }
 
 function refresh() {
+	stats?.refresh();
 	if (!balance.refreshing) void balance.load({ force: true });
 	void activity.refresh();
 }
@@ -177,6 +180,8 @@ onMount(() => {
       {/if}
       <SpaceFundPanel {spaceId} identity="none" onFunded={refresh} />
     </section>
+
+    <ContributionStats bind:this={stats} {spaceId} />
 
     <section aria-labelledby="wallet-activity-heading">
       <h2 id="wallet-activity-heading" class="text-sm font-medium text-text-primary">{m.billing_activity_heading({}, { locale })}</h2>

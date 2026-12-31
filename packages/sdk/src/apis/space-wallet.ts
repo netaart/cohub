@@ -1,4 +1,8 @@
+import { contributionPath } from "../contributions.js";
 import type {
+  ContributionHistory,
+  ContributionPage,
+  ContributionQuery,
   BillingCatalogProduct,
   BillingCheckoutResult,
   SpaceWalletActivityPage,
@@ -21,6 +25,14 @@ export class SpaceWalletApi {
 
   funding() {
     return this.transport.request<SpaceWalletFunding>(`/api/spaces/${this.spaceId}/wallet/funding`);
+  }
+
+  contributions(options: Pick<ContributionQuery, "period" | "limit" | "offset"> = {}) {
+    return this.transport.request<ContributionPage>(contributionPath(`/api/spaces/${this.spaceId}/wallet`, options));
+  }
+
+  contributionHistory(options: Pick<ContributionQuery, "period" | "limit" | "offset"> & { peerId: string }) {
+    return this.transport.request<ContributionHistory>(contributionPath(`/api/spaces/${this.spaceId}/wallet`, options));
   }
 
   activities(cursor?: string | null) {

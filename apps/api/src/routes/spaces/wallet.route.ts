@@ -13,6 +13,7 @@ import {
   type SpaceWalletSummary,
 } from "@cohub/protocol";
 import { eq } from "drizzle-orm";
+import { contributionResponse, myContribution } from "../../contributions.js";
 import { config } from "../../config.js";
 import { db } from "../../db/index.js";
 import { authzDenied, getOptionalAuth, getSpacePublicProfile, requireValidId, useAuth, type RequestPrincipal } from "../../lib/middleware.js";
@@ -127,14 +128,17 @@ router.get("/funding", async (c) => {
   const space = c.get("walletSpace");
   const user = getOptionalAuth(c);
   const transfersOn = !!user && isDirectUser(c) && spaceWalletTransfers.configured();
-  const [catalog, allowanceUsd] = await Promise.all([
+  c.header("Cache-Control", "private, no-store");
+  const [catalog, allowanceUsd, mine] = await Promise.all([
     walletCatalog(),
     transfersOn ? spaceWalletTransfers.allowance(user.uuid).catch((error) => {
       logger.warn("Space wallet allowance unavailable", { spaceId: space.id, error });
       return null;
     }) : null,
+    user && isDirectUser(c) ? myContribution(user.uuid, space.id).catch(() => undefined) : undefined,
   ]);
   return c.json({
+    myContribution: mine,
     space: { id: space.id, name: space.name, avatarUrl: space.avatarUrl, description: space.description },
     publicFunding: space.publicFunding,
     checkout: catalog.paymentAvailable,
@@ -143,6 +147,12 @@ router.get("/funding", async (c) => {
       .sort((a, b) => a.amountUsd - b.amountUsd),
     transfer: allowanceUsd === null ? null : { allowanceUsd, minUsd: SPACE_WALLET_TRANSFER_MIN_USD, maxUsd: SPACE_WALLET_TRANSFER_MAX_USD },
   } satisfies SpaceWalletFunding);
+});
+
+router.get("/contributions", async (c) => {
+  const user = await requireViewer(c);
+  if (user instanceof Response) return user;
+  return contributionResponse(c, user.uuid, c.get("walletSpace").id);
 });
 
 router.get("/activities", async (c) => {

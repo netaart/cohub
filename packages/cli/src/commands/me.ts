@@ -1,5 +1,6 @@
 import { type BillingBalanceActivity, type BillingBalanceActivityFilter, isSessionInitiator, isSessionSourceKey, SESSION_INITIATORS, SESSION_SOURCE_KEYS } from "@neta-art/cohub";
 import type { Command } from "commander";
+import { registerContributions } from "./contributions.js";
 import { createClient } from "../client.js";
 import { activityDetail, ATTRIBUTION_COLUMN, printAttributionRankings } from "../model-usage.js";
 import { formatLocalDateTime, handleHttp, json as outJson, jsonRequested, table } from "../output.js";
@@ -29,6 +30,7 @@ const usd = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(value).toFixe
 
 export function registerMe(program: Command): void {
   const meCmd = program.command("me").description("Account-level data across your spaces");
+  registerContributions(meCmd);
 
   meCmd
     .command("sessions")

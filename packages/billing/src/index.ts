@@ -76,6 +76,8 @@ export type {
   BillingUsageRecordInput,
   BillingUsageRecordResult,
   BillingUserRef,
+  BillingWalletCredit,
+  BillingWalletOrder,
   BillingWebhookEvent,
   BillingBalanceActivityFilter,
   BillingCreditGrantKind,

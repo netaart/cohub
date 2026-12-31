@@ -4,7 +4,7 @@ import { isFreeLlmUsage } from "@cohub/core/usage-pricing";
 import { COHUB_SYSTEM_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
 import { createLogger } from "@cohub/infra/logging";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
-import { SPACE_WALLET_TRANSFER_RECOVER_ATTEMPTS, SPACE_WALLET_TRANSFER_RECOVER_JOB, SPACE_WALLET_UPDATED_EVENT, type SpaceWalletTransferRecoverJobData } from "@cohub/protocol";
+import { CONTRIBUTION_SYNC_JOB, SPACE_WALLET_TRANSFER_RECOVER_ATTEMPTS, SPACE_WALLET_TRANSFER_RECOVER_JOB, SPACE_WALLET_UPDATED_EVENT, type SpaceWalletTransferRecoverJobData } from "@cohub/protocol";
 import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
@@ -31,12 +31,19 @@ export const spaceWalletBilling = createSpaceWalletBilling({
   isFreeUsage: isFreeLlmUsage(usagePricing),
 });
 
-const recoveryQueue = createBullmqQueue<SpaceWalletTransferRecoverJobData>(COHUB_SYSTEM_QUEUE, {
+const recoveryQueue = createBullmqQueue<SpaceWalletTransferRecoverJobData | { stream: "wallet" | "gifts" }>(COHUB_SYSTEM_QUEUE, {
   redisUrl: config.bullmqRedisUrl,
   telemetryServiceName: "cohub-api-space-wallet",
 });
 
+export function requestContributionSync(stream: "wallet" | "gifts") {
+  void recoveryQueue.add(CONTRIBUTION_SYNC_JOB, { stream }, {
+    delay: 500, deduplication: { id: `contributions-${stream}`, ttl: 2_000 }, ...defaultJobRetention,
+  }).catch((error) => logger.warn("Contribution sync deferred", { stream, error }));
+}
+
 export async function dispatchSpaceWalletUpdated(spaceId: string) {
+  requestContributionSync("wallet");
   spaceWalletBilling.invalidate(spaceId);
   await dispatchSpaceDomainEvent({
     id: randomUUID(),

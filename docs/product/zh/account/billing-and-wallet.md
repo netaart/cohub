@@ -95,13 +95,30 @@ cohub -s <space> spaces wallet activity --json
 
 当 `transfer` 或 `recharge` 遇到网络超时或 5xx 导致结果未知时，CLI 会打印带 `--request-id <uuid>` 的重试命令。复用同一个 UUID 会继续原有划转或订单，不会重复扣款。
 
+**助力榜**按实际到账金额排序，默认显示最近 30 天的前 5 位支持者。可切换最近 7 天或累计，展开查看每笔金额和时间。只有具备 `space.view` 权限的登录用户能查看榜单。公开助力页面只向本人显示自己的累计助力。
+
+```bash
+cohub -s <space> spaces wallet contributions --period all --limit 5
+cohub -s <space> spaces wallet contributions --peer-id <user-id>
+```
+
+## 赠送与助力
+
+**设置 → 账单 → 赠送与助力**（`/settings/billing?tab=gifts`）按用户和 Space 汇总你送出的礼物和助力。选择「我收到的」查看别人送给你的礼品卡，不包含你管理的 Space 收到的助力。礼品卡按领取时间统计，等待领取、已撤回或已退回的不计入。统计可能稍晚于余额更新。
+
+```bash
+cohub me contributions --period 30d
+cohub me contributions --filter space --period all
+cohub me contributions --received --period 7d
+```
+
 ## 礼物与礼品卡
 
-在**礼品卡**页面（`/gifts`）把付费余额送给别人，**设置 → 账单 → 礼品卡**和定价页也有入口。选一个金额，可选写一句留言，再选择发送方式：
+在**礼品卡**页面（`/gifts`）把付费余额送给别人，**设置 → 账单 → 赠送与助力**和定价页也有入口。选一个金额，可选写一句留言，再选择发送方式：
 
 | 发送方式 | 结果 |
 | --- | --- |
-| **生成链接** | 生成礼品卡链接（`/gifts/<id>#<code>`）。最先打开并登录的人可以把它领进自己的余额。被领取之前，你可以在**设置 → 账单 → 礼品卡**里再次复制链接，或**撤回**：金额按原路退回，保留原有的有效期。礼品卡不会过期。 |
+| **生成链接** | 生成礼品卡链接（`/gifts/<id>#<code>`）。最先打开并登录的人可以把它领进自己的余额。被领取之前，你可以在**设置 → 账单 → 赠送与助力 → 我送出的礼品卡**里再次复制链接，或**撤回**：金额按原路退回，保留原有的有效期。礼品卡不会过期。 |
 | **直接给某个用户** | 按用户名把金额直接打进对方的余额，对方会按自己的设置收到收件箱、推送和邮件通知。 |
 
 规则：

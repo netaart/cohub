@@ -1,7 +1,8 @@
 <script lang="ts">
+import { CONTRIBUTIONS_UPDATED_EVENT } from "@cohub/protocol";
 import type { Gift } from "@neta-art/cohub";
-import { Check, Copy, Loader2 } from "lucide-svelte";
-import { onMount } from "svelte";
+import { Check, ChevronRight, Copy, Loader2 } from "lucide-svelte";
+import { untrack } from "svelte";
 import { announceBillingChange } from "#lib/features/billing/refresh.ts";
 import { sentGifts } from "#lib/features/settings/account-data.ts";
 import { formatCurrency, formatDate } from "#lib/i18n/format.ts";
@@ -9,7 +10,11 @@ import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 
-const { locale }: { locale: Locale } = $props();
+const {
+	locale,
+	initialOpen = false,
+}: { locale: Locale; initialOpen?: boolean } = $props();
+let open = $state(untrack(() => initialOpen));
 
 let copiedId = $state<string | null>(null);
 let reclaiming = $state<string | null>(null);
@@ -75,17 +80,34 @@ async function reclaim(gift: Gift) {
 	}
 }
 
-onMount(() => {
-	void sentGifts.refresh();
+$effect(() => {
+	if (!open) return;
+	untrack(() => void sentGifts.load());
+	return sdk.onUserEvent((event) => {
+		if (
+			event.type === CONTRIBUTIONS_UPDATED_EVENT &&
+			event.payload.stream === "gifts"
+		)
+			void sentGifts.refresh();
+	});
 });
 </script>
 
-<section class="py-5" aria-labelledby="sent-gifts-heading">
+<section id="cards" class="py-5" aria-labelledby="sent-gifts-heading">
 	<div class="flex flex-wrap items-center justify-between gap-3">
-		<h2 id="sent-gifts-heading" class="text-[13px] font-medium text-text-primary">{m.gift_sent_heading({}, { locale })}</h2>
+		<h2 id="sent-gifts-heading" class="text-[13px] font-medium text-text-primary">
+			<button type="button" class="flex min-h-9 items-center gap-1.5" aria-expanded={open} onclick={() => (open = !open)}>
+				<ChevronRight class="h-3.5 w-3.5 text-text-secondary {open ? 'rotate-90' : ''}" aria-hidden="true" />
+				{m.gift_sent_heading({}, { locale })}
+			</button>
+		</h2>
 		<a href="/gifts" class="primary-key h-8 px-3 text-[12px]">{m.gift_send_action({}, { locale })}</a>
 	</div>
 
+	{#if open}{@render list()}{/if}
+</section>
+
+{#snippet list()}
 	{#if sentGifts.loading && items.length === 0}
 		<div class="mt-4 flex flex-col gap-2" aria-busy="true">
 			{#each [0, 1, 2] as index (index)}<div class="h-12 rounded-[6px] bg-bg-hover-strong"></div>{/each}
@@ -99,12 +121,12 @@ onMount(() => {
 			{#each items as gift (gift.id)}
 				<li class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-subtle py-3 last:border-b-0">
 					<span class="w-16 shrink-0 text-[14px] font-semibold tabular-nums {gift.state === 'reclaimed' || gift.state === 'refunded' ? 'text-text-tertiary' : 'text-text-primary'}">{money(gift.amountUsd)}</span>
-					<span class="min-w-0 flex-1">
+					<span class="min-w-36 flex-1">
 						<span class="block truncate text-[12px] text-text-primary">{gift.kind === "direct" ? m.gift_to({ name: person(gift) ?? "" }, { locale }) : m.gift_as_link({}, { locale })}{#if gift.message}<span class="text-text-tertiary"> · {gift.message}</span>{/if}</span>
 						<span class="mt-0.5 block text-[11px] text-text-tertiary">{status(gift)} · {formatDate(gift.createdAt, locale)}</span>
 					</span>
 					{#if gift.state === "available"}
-						<span class="flex shrink-0 items-center gap-1.5">
+						<span class="ml-auto flex shrink-0 items-center gap-1.5">
 							{#if gift.url}
 								<button type="button" class="secondary-key h-7 gap-1 px-2.5 text-[11px]" onclick={() => copy(gift)}>
 									{#if copiedId === gift.id}<Check class="h-3 w-3" aria-hidden="true" />{m.gift_copied({}, { locale })}{:else}<Copy class="h-3 w-3" aria-hidden="true" />{m.gift_copy({}, { locale })}{/if}
@@ -124,4 +146,4 @@ onMount(() => {
 			<button type="button" class="mt-3 text-[12px] text-text-tertiary hover:text-text-secondary" disabled={sentGifts.loadingMore} onclick={() => sentGifts.loadMore()}>{m.gift_load_more({}, { locale })}</button>
 		{/if}
 	{/if}
-</section>
+{/snippet}

@@ -48,6 +48,10 @@
       "types": "./dist/sessions/service.d.ts",
       "default": "./dist/sessions/service.js"
     },
+    "./contributions": {
+      "types": "./dist/contributions/index.d.ts",
+      "default": "./dist/contributions/index.js"
+    },
     "./gifts": {
       "types": "./dist/gifts/index.d.ts",
       "default": "./dist/gifts/index.js"
