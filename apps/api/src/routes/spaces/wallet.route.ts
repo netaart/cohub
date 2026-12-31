@@ -137,7 +137,7 @@ router.get("/funding", async (c) => {
   return c.json({
     space: { id: space.id, name: space.name, avatarUrl: space.avatarUrl, description: space.description },
     publicFunding: space.publicFunding,
-    checkout: catalog.paymentAvailable,
+    checkout: catalog.paymentAvailable && (!user || isDirectUser(c)),
     tiers: catalog.products
       .map((product) => ({ productKey: product.key, amountUsd: creditedUsd(product), priceUsd: product.pricing.amountUsd }))
       .sort((a, b) => a.amountUsd - b.amountUsd),
@@ -177,6 +177,7 @@ router.post("/orders", async (c) => {
   const user = await requireFunder(c);
   if (user instanceof Response) return user;
   const spaceId = c.get("walletSpace").id;
+  if (!isDirectUser(c)) return c.json({ message: "Sign in to pay for this Space", code: "payment_user_session_required" }, 403);
   const parsed = orderSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ message: "Invalid wallet order" }, 400);
   if (!spaceWalletBillingOperations.status.configured) return c.json({ message: "Space wallet billing business is not configured", code: "wallet_business_unavailable" }, 409);
@@ -197,11 +198,27 @@ router.post("/orders", async (c) => {
     url.searchParams.set("wallet_space", spaceId);
     returnUrl = url.toString();
   }
-  const checkout = await spaceWalletBillingOperations.purchaseAddon({ userId, productKey, returnUrl,
-    walletCheckout: { id, actorUserId: user.uuid, spaceId, app: await fundingApp(spaceId, parsed.data.appId) },
-  });
-  return c.json({ checkout, orderId: id });
+  try {
+    const checkout = await spaceWalletBillingOperations.purchaseAddon({ userId, productKey, returnUrl,
+      walletCheckout: { id, actorUserId: user.uuid, spaceId, app: await fundingApp(spaceId, parsed.data.appId) },
+    });
+    return c.json({ checkout, orderId: id });
+  } catch (error) {
+    if (isBillingApiError(error) && error.code === "wallet_checkout_finished") {
+      return c.json({ message: "Wallet checkout has ended. Confirm the original order.", code: error.code }, 409);
+    }
+    return walletOrderError(c, error);
+  }
 });
+
+function walletOrderError(c: Context, error: unknown) {
+  if (!isBillingApiError(error)) throw error;
+  if (error.status === 403) return c.json({ message: "Wallet checkout denied", code: "wallet_checkout_denied" }, 403);
+  if (error.status === 409 && error.code !== "idempotency_conflict") {
+    return c.json({ message: "Wallet order conflict", code: "wallet_order_conflict" }, 409);
+  }
+  return c.json({ message: "Check the original wallet order", code: "wallet_checkout_processing" }, 503);
+}
 
 router.get("/orders/:orderId", async (c) => {
   const user = await requireFunder(c);
@@ -216,7 +233,7 @@ router.get("/orders/:orderId", async (c) => {
     return c.json(confirmation);
   } catch (error) {
     if (isBillingApiError(error) && error.status === 404) return c.json({ message: "Order not found" }, 404);
-    throw error;
+    return walletOrderError(c, error);
   }
 });
 

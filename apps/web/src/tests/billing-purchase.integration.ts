@@ -218,3 +218,56 @@ test("renewal loads preserve Credits selection and reconcile a Provider-unresolv
 	await flow.load({ force: true });
 	assert.equal(flow.renewalPaymentPending, false);
 });
+
+test("wallet checkout pins a verified credential and requires durable request storage", async (t) => {
+	let token = "A";
+	t.mock.module("../lib/auth.ts", {
+		namedExports: { getAuthToken: async () => token },
+	});
+	t.mock.module("../lib/cache/keys.ts", {
+		namedExports: { getCacheUserKey: () => "A" },
+	});
+	t.mock.module("../lib/sdk.ts", {
+		namedExports: {
+			createWebClient: ({
+				getAccessToken,
+			}: {
+				getAccessToken: (options?: { forceRefresh: boolean }) => string | null;
+			}) => ({
+				user: { getMe: async () => ({ uuid: getAccessToken()?.[0] }) },
+				space: () => ({
+					wallet: {
+						token: getAccessToken(),
+						retry: getAccessToken({ forceRefresh: true }),
+					},
+				}),
+			}),
+		},
+	});
+	const { walletCheckoutSession, takeRequestId, currentRequestId } =
+		await import("../lib/features/billing/space-fund.ts");
+	const session = walletCheckoutSession("A", "space");
+	const pinned = await session();
+	assert.deepEqual(pinned, { token: "A", retry: null });
+	token = "B";
+	assert.equal(await session(), null);
+	token = "A2";
+	assert.deepEqual(await session(), { token: "A2", retry: null });
+
+	const previous = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"sessionStorage",
+	);
+	t.after(() => {
+		if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+		else Reflect.deleteProperty(globalThis, "sessionStorage");
+	});
+	Object.defineProperty(globalThis, "sessionStorage", {
+		configurable: true,
+		get() {
+			throw new Error("Storage blocked");
+		},
+	});
+	assert.equal(takeRequestId("checkout", "space", "tier"), "");
+	assert.equal(currentRequestId("checkout", "space", "tier"), null);
+});

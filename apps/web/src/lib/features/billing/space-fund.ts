@@ -1,4 +1,6 @@
+import { getAuthToken } from "#lib/auth.ts";
 import { getCacheUserKey } from "#lib/cache/keys.ts";
+import { createWebClient } from "#lib/sdk.ts";
 
 export const WALLET_RETURN_PARAMS = [
 	"wallet_order",
@@ -18,6 +20,40 @@ function requestKey(
 	return `cohub:wallet-${kind}:${getCacheUserKey()}:${spaceId}:${ref}`;
 }
 
+// Pin the wallet calls to the credential verified by /api/me. Another tab can
+// change the shared session without updating this tab's auth store.
+export function walletCheckoutSession(owner: string, spaceId: string) {
+	let verified:
+		| { token: string; client: ReturnType<typeof createWebClient> }
+		| undefined;
+	return async () => {
+		const token = await getAuthToken();
+		if (!token) return null;
+		if (token !== verified?.token) {
+			const client = createWebClient({
+				getAccessToken: (options) => (options?.forceRefresh ? null : token),
+				onUnauthorized: undefined,
+			});
+			const me = await client.user.getMe({ skipUnauthorizedHandler: true });
+			if (me.uuid !== owner || token !== (await getAuthToken())) return null;
+			verified = { token, client };
+		}
+		return verified.client.space(spaceId).wallet;
+	};
+}
+
+export function currentRequestId(
+	kind: "checkout" | "transfer",
+	spaceId: string,
+	ref: string,
+) {
+	try {
+		return sessionStorage.getItem(requestKey(kind, spaceId, ref));
+	} catch {
+		return null;
+	}
+}
+
 export function takeRequestId(
 	kind: "checkout" | "transfer",
 	spaceId: string,
@@ -31,7 +67,8 @@ export function takeRequestId(
 		sessionStorage.setItem(key, id);
 		return id;
 	} catch {
-		return crypto.randomUUID();
+		// Checkout must survive the cross-document redirect.
+		return kind === "checkout" ? "" : crypto.randomUUID();
 	}
 }
 
@@ -46,8 +83,8 @@ export function clearRequestId(
 }
 
 export function clearCheckoutOrder(spaceId: string, orderId: string) {
+	const prefix = requestKey("checkout", spaceId, "");
 	try {
-		const prefix = requestKey("checkout", spaceId, "");
 		for (let index = sessionStorage.length - 1; index >= 0; index--) {
 			const key = sessionStorage.key(index);
 			if (key?.startsWith(prefix) && sessionStorage.getItem(key) === orderId)

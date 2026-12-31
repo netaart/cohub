@@ -2282,11 +2282,41 @@ export function createTalesofaiBillingOperations(
     ])).digest("hex"),
   });
 
+  const walletOrderFinished = (status: string) =>
+    ["paid", "refunded", "checkout_expired", "checkout_canceled", "payment_canceled"].includes(status);
+
   const walletOrderIdentity = (checkout: NonNullable<BillingCheckoutInput["walletCheckout"]>) => ({
     space_id: checkout.spaceId,
     actor_user_id: checkout.actorUserId,
     wallet_checkout_id: checkout.id,
   });
+
+  const walletCheckoutResult = async (
+    input: BillingCheckoutInput,
+    response: GetOrderResponse | CreateOrderResponse,
+    originalId?: string,
+    inspect = false,
+  ): Promise<BillingCheckoutResult> => {
+    const wallet = input.walletCheckout;
+    const { order, checkout } = response;
+    if (!wallet || !order.id || (originalId && order.id !== originalId)
+      || order.external_user_id !== input.userId || order.product_key_snapshot !== input.productKey
+      || order.meta?.space_id !== wallet.spaceId || order.meta?.actor_user_id !== wallet.actorUserId
+      || order.meta?.wallet_checkout_id !== wallet.id || checkout?.provider_key !== "stripe"
+      || !("payer_external_user_id" in checkout) || checkout.payer_external_user_id !== wallet.actorUserId) {
+      throw billingApiError(409, "Wallet checkout identity mismatch", "wallet_checkout_mismatch");
+    }
+    if (walletOrderFinished(order.status)) {
+      throw billingApiError(409, "Wallet checkout has ended", "wallet_checkout_finished");
+    }
+    if (order.status === "pending_checkout" && checkout.checkout_ui_mode === "hosted_page") {
+      if (inspect && checkout.status === "checkout_retryable" && checkout.checkout_usable === false && !checkout.checkout_session_id) return createAddonCheckout(input, order);
+      if (checkout.checkout_usable === true && checkout.checkout_session_id && checkout.checkout_url?.startsWith("https://")) {
+        return checkoutResultFromOrder({ userId: input.userId, productKey: input.productKey, response, status, reused: !!originalId });
+      }
+    }
+    throw billingApiError(503, "Check the original wallet order", "wallet_checkout_processing");
+  };
 
   const findIdentifiedCheckout = async (
     input: BillingCheckoutInput,
@@ -2296,7 +2326,7 @@ export function createTalesofaiBillingOperations(
       ? walletOrderIdentity(input.walletCheckout)
       : input.purchaseId ? { cohub_purchase_id: input.purchaseId } : null;
     if (!identity) return null;
-    await ensureCustomer({ userId: input.userId });
+    if (!input.walletCheckout) await ensureCustomer({ userId: input.userId });
     const query = {
       business_key: businessKey,
       external_user_id: input.userId,
@@ -2318,7 +2348,11 @@ export function createTalesofaiBillingOperations(
       throw billingApiError(409, "Purchase intent differs from the original request", "purchase_intent_mismatch");
     }
     if (kind === "order") {
-      const inspected = await sdk.admin.orders.inspect({ business_key: businessKey, order_id: resource.id });
+      const inspected = await sdk.admin.orders.inspect({
+        business_key: businessKey, order_id: resource.id,
+        ...(input.walletCheckout ? { expected_payer_external_user_id: input.walletCheckout.actorUserId } : {}),
+      });
+      if (input.walletCheckout) return walletCheckoutResult(input, inspected, resource.id, true);
       return checkoutResultFromOrder({ userId: input.userId, productKey: input.productKey, response: inspected, status, reused: true });
     }
     const inspected = await sdk.admin.subscriptions.inspect({ business_key: businessKey, subscription_id: resource.id });
@@ -2427,8 +2461,13 @@ export function createTalesofaiBillingOperations(
   const purchaseAddonUnprotected = async (
     input: BillingCheckoutInput,
   ): Promise<BillingCheckoutResult> => {
-    const original = await findIdentifiedCheckout(input, "order");
-    if (original) return original;
+    return (await findIdentifiedCheckout(input, "order")) ?? createAddonCheckout(input);
+  };
+
+  const createAddonCheckout = async (
+    input: BillingCheckoutInput,
+    retryOrder?: GetOrderResponse["order"],
+  ): Promise<BillingCheckoutResult> => {
     const product = await findCheckoutProduct({
       productKey: input.productKey,
       kind: "addon",
@@ -2441,7 +2480,10 @@ export function createTalesofaiBillingOperations(
       });
     }
 
-    await ensureCustomer({ userId: input.userId });
+    if (!retryOrder) {
+      await ensureCustomer({ userId: input.userId });
+      if (input.walletCheckout) await ensureCustomer({ userId: input.walletCheckout.actorUserId });
+    }
     const discount = await resolveCheckoutDiscount(input, product);
     const reusableCheckout = input.walletCheckout || input.purchaseId ? null : await findReusableAddonCheckout({
       userId: input.userId,
@@ -2466,7 +2508,8 @@ export function createTalesofaiBillingOperations(
       billing_reason: "purchase",
       ...checkoutRedirects(input.returnUrl, input.productKey, input.purchaseId),
       ...(input.walletCheckout ? {
-        meta: {
+        payer_external_user_id: input.walletCheckout.actorUserId,
+        meta: retryOrder?.meta ?? {
           ...walletOrderIdentity(input.walletCheckout),
           ...(input.walletCheckout.app ? { app_id: input.walletCheckout.app.id } : {}),
           ...(input.walletCheckout.app?.versionId ? { app_version_id: input.walletCheckout.app.versionId } : {}),
@@ -2474,6 +2517,7 @@ export function createTalesofaiBillingOperations(
       } : input.purchaseId ? { meta: purchaseMeta(input) } : {}),
       ...(discount?.createSelector ?? {}),
     }, input.walletCheckout ? { idempotencyKey: `space-wallet:${input.walletCheckout.id}` } : input.purchaseId ? { idempotencyKey: `cohub:order:${input.userId}:${input.purchaseId}` } : undefined);
+    if (input.walletCheckout) return walletCheckoutResult(input, response, retryOrder?.id);
     return checkoutResultFromOrder({
       userId: input.userId,
       productKey: product.key,
@@ -3049,13 +3093,17 @@ export function createTalesofaiBillingOperations(
         business_key: businessKey,
         external_user_id: input.userId,
         meta_contains: { wallet_checkout_id: input.requestId, actor_user_id: input.actorUserId, space_id: input.spaceId },
-        page: 1, limit: 1, include_count: false,
+        page: 1, limit: 2, include_count: false,
       });
+      if (result.items.length > 1 || result.pagination.has_more) {
+        throw billingApiError(409, "Wallet order identity is ambiguous", "purchase_identity_ambiguous");
+      }
       const order = result.items[0];
       if (!order || order.external_user_id !== input.userId || order.meta?.actor_user_id !== input.actorUserId || order.meta?.space_id !== input.spaceId || order.meta?.wallet_checkout_id !== input.requestId) {
         throw billingApiError(404, "Wallet order not found", "wallet_order_not_found");
       }
-      return { settled: order.status === "paid", pending: order.status === "pending_checkout" };
+      const settled = order.status === "paid";
+      return { settled, pending: !walletOrderFinished(order.status) };
     },
 
     getCatalog,

@@ -1,6 +1,7 @@
 <script lang="ts">
 import { CheckCircle2, Loader2, X, XCircle } from "lucide-svelte";
 import { onMount } from "svelte";
+import { getCacheUserKey } from "#lib/cache/keys.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
@@ -28,13 +29,19 @@ onMount(() => {
 	let disposed = false;
 	void (async () => {
 		await authStore.ensureLoaded();
+		const owner = getCacheUserKey();
 		const api = sdk.space(spaceId).wallet;
 		for (let attempt = 0; attempt < POLLS && !disposed; attempt++) {
 			if (attempt > 0)
 				await new Promise((resolve) => setTimeout(resolve, POLL_DELAY_MS));
 			const result = await api.confirmOrder(orderId).catch(() => null);
+			if (disposed) return;
+			if (getCacheUserKey() !== owner || !authStore.isAuthenticated) {
+				state = null;
+				return;
+			}
 			if (!result) continue;
-			if (result.settled || !result.pending) {
+			if (result.settled || result.pending === false) {
 				clearCheckoutOrder(spaceId, orderId);
 				state = result.settled ? "settled" : "failed";
 				return;

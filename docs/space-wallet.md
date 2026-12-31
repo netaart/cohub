@@ -61,6 +61,12 @@ A transfer moves **purchased** personal balance into a wallet. It needs no Cohub
 - Retrying with the same request UUID resumes the same transfer; a different amount under that ID is rejected. `GET /transfers/:id` derives `completed | processing | refunded | none` from Billing.
 - If every attempt fails, the job logs `Space wallet transfer unrecovered` at error level with `spaceId`, `transferId` and `userId`; re-enqueue the job with those values once Billing is healthy. It is safe to repeat. There is no standing sweep.
 
+## Online payment
+
+Only a signed-in direct user may start or resume a wallet Checkout. The API supplies that user's UUID as `payer_external_user_id` and keeps the Space wallet as the order and credits owner. Stripe Hosted Checkout can offer the contributor's existing personal cards across Spaces. These orders do not request new card saving or provide an automatic top-up source. A refund follows the original payment and reverses the wallet grant.
+
+Use a trusted Billing key with `orders.use_payer` alongside the standard order scopes. Upgrade all Billing readers and writers before enabling wallet payment. Pause creation and recovery during cutover or rollback. Check outstanding shared Sessions before resuming. Legacy orders allow status confirmation only. Retry unknown outcomes with the same request ID.
+
 ## Funding source
 
 Funding started from the **Fund** button on a published App records that App and its live version. The client sends `appId`, and the API keeps it only when the App is published in the wallet's Space; otherwise the payment proceeds without a source. The `/fund` page, the wallet page and the CLI record none.

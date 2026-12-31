@@ -25,8 +25,10 @@ import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import {
 	clearRequestId,
+	currentRequestId,
 	currentReturnPath,
 	takeRequestId,
+	walletCheckoutSession,
 } from "./space-fund.ts";
 
 const {
@@ -213,29 +215,70 @@ async function watch(id: string, value: number) {
 
 async function payOnline(item: SpaceWalletFundingTier) {
 	const ref = appId ? `${item.productKey}:${appId}` : item.productKey;
-	let id = takeRequestId("checkout", spaceId, ref);
-	const previous = await api.confirmOrder(id).catch(() => null);
-	if (previous && (previous.settled || !previous.pending)) {
-		clearRequestId("checkout", spaceId, ref);
-		id = takeRequestId("checkout", spaceId, ref);
+	const owner = authStore.userUuid;
+	if (!owner) {
+		notice = m.wallet_checkout_failed({}, { locale });
+		return;
 	}
+	const id = takeRequestId("checkout", spaceId, ref);
+	if (!id) {
+		notice = m.wallet_checkout_failed({}, { locale });
+		return;
+	}
+	const session = walletCheckoutSession(owner, spaceId);
+	const current = () => !disposed && signedIn && authStore.userUuid === owner;
+	const finish = (settled: boolean) => {
+		clearRequestId("checkout", spaceId, ref);
+		notice = settled ? m.wallet_return_success({}, { locale }) : m.purchase_return_failed({}, { locale });
+		if (settled) onFunded?.();
+	};
+	const verifiedWallet = async () => {
+		const wallet = await session();
+		if (!current()) return null;
+		if (!wallet || currentRequestId("checkout", spaceId, ref) !== id) {
+			notice = m.wallet_checkout_failed({}, { locale });
+			return null;
+		}
+		return wallet;
+	};
 	try {
-		const { checkout } = await api.createOrder({
+		const reader = await verifiedWallet();
+		if (!reader) return;
+		const previous = await reader.confirmOrder(id).catch((error) => {
+			if (error instanceof HttpError && error.status === 404) return null;
+			throw error;
+		});
+		const wallet = await verifiedWallet();
+		if (!wallet) return;
+		if (previous && (previous.settled || previous.pending === false)) {
+			finish(previous.settled);
+			return;
+		}
+		const { checkout, orderId } = await wallet.createOrder({
 			id,
 			productKey: item.productKey,
 			returnPath: currentReturnPath(),
 			appId,
 		});
-		const url = checkout.checkoutUsable && checkout.checkoutUrl
-			? new URL(checkout.checkoutUrl)
-			: null;
-		if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
-			if (checkout.orderId) clearRequestId("checkout", spaceId, ref);
+		if (orderId !== id || !(await verifiedWallet())) return;
+		if (!checkout.checkoutUsable || !checkout.checkoutUrl?.startsWith("https://"))
 			throw new Error("Checkout unavailable");
+		window.location.assign(checkout.checkoutUrl);
+	} catch (error) {
+		if (!current()) return;
+		if (error instanceof HttpError && error.code === "wallet_checkout_finished") {
+			const wallet = await verifiedWallet().catch(() => null);
+			const status = await wallet?.confirmOrder(id).catch(() => null);
+			if (status && !status.pending && await verifiedWallet().catch(() => null)) {
+				finish(status.settled);
+				return;
+			}
+			notice = m.wallet_payment_pending({}, { locale });
+			return;
 		}
-		window.location.assign(url.toString());
-	} catch {
-		notice = m.wallet_checkout_failed({}, { locale });
+		notice = error instanceof HttpError && error.status < 500
+			? m.wallet_checkout_failed({}, { locale })
+			: m.wallet_payment_pending({}, { locale });
 	}
 }
 
