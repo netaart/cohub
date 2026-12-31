@@ -213,6 +213,9 @@ router.post("/orders", async (c) => {
 
 function walletOrderError(c: Context, error: unknown) {
   if (!isBillingApiError(error)) throw error;
+  if (error.status === 400 || error.status === 404 || error.status === 422) {
+    return c.json({ message: "Wallet order rejected", code: "wallet_order_rejected" }, error.status);
+  }
   if (error.status === 403) return c.json({ message: "Wallet checkout denied", code: "wallet_checkout_denied" }, 403);
   if (error.status === 409 && error.code !== "idempotency_conflict") {
     return c.json({ message: "Wallet order conflict", code: "wallet_order_conflict" }, 409);

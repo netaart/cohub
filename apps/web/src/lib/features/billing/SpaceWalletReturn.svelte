@@ -29,6 +29,11 @@ onMount(() => {
 	let disposed = false;
 	void (async () => {
 		await authStore.ensureLoaded();
+		if (disposed) return;
+		if (!authStore.isAuthenticated) {
+			state = null;
+			return;
+		}
 		const owner = getCacheUserKey();
 		const api = sdk.space(spaceId).wallet;
 		for (let attempt = 0; attempt < POLLS && !disposed; attempt++) {

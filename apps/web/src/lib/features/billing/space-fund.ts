@@ -26,10 +26,14 @@ export function walletCheckoutSession(owner: string, spaceId: string) {
 	let verified:
 		| { token: string; client: ReturnType<typeof createWebClient> }
 		| undefined;
-	return async () => {
-		const token = await getAuthToken();
+	let lastToken: string | null = null;
+	return async (refresh = false) => {
+		const token = await getAuthToken(
+			refresh ? { forceRefresh: true, rejectedToken: lastToken } : undefined,
+		);
+		lastToken = token;
 		if (!token) return null;
-		if (token !== verified?.token) {
+		if (refresh || token !== verified?.token) {
 			const client = createWebClient({
 				getAccessToken: (options) => (options?.forceRefresh ? null : token),
 				onUnauthorized: undefined,
@@ -42,24 +46,51 @@ export function walletCheckoutSession(owner: string, spaceId: string) {
 	};
 }
 
-export function currentRequestId(
-	kind: "checkout" | "transfer",
-	spaceId: string,
-	ref: string,
-) {
+function readCheckout(key: string) {
+	const raw = sessionStorage.getItem(key);
+	if (!raw) return null;
+	// Older tabs stored the request ID alone.
+	if (!raw.startsWith("{")) return { id: raw, returnPath: undefined };
+	const { id, returnPath } = JSON.parse(raw);
+	if (!id || typeof id !== "string" || typeof returnPath !== "string")
+		throw new Error("Invalid wallet checkout");
+	return { id, returnPath };
+}
+
+export function currentCheckoutId(spaceId: string, ref: string) {
 	try {
-		return sessionStorage.getItem(requestKey(kind, spaceId, ref));
+		return readCheckout(requestKey("checkout", spaceId, ref))?.id;
 	} catch {
 		return null;
 	}
 }
 
-export function takeRequestId(
-	kind: "checkout" | "transfer",
-	spaceId: string,
-	ref: string,
-) {
-	const key = requestKey(kind, spaceId, ref);
+export function takeCheckoutRequest(spaceId: string, ref: string) {
+	const key = requestKey("checkout", spaceId, ref);
+	try {
+		const existing = readCheckout(key);
+		const id = existing?.id ?? crypto.randomUUID();
+		const returnPath = existing?.returnPath ?? currentReturnPath();
+		if (!existing?.returnPath)
+			sessionStorage.setItem(key, JSON.stringify({ id, returnPath }));
+		return { id, returnPath, reused: !!existing };
+	} catch {
+		// Checkout must survive the cross-document redirect.
+		return null;
+	}
+}
+
+// A rejected redirect may be too long. Keep the ID, but let the next
+// attempt capture the corrected path just like an older ID-only entry.
+export function resetCheckoutPath(spaceId: string, ref: string, id: string) {
+	try {
+		if (currentCheckoutId(spaceId, ref) === id)
+			sessionStorage.setItem(requestKey("checkout", spaceId, ref), id);
+	} catch {}
+}
+
+export function takeTransferId(spaceId: string, ref: string) {
+	const key = requestKey("transfer", spaceId, ref);
 	try {
 		const existing = sessionStorage.getItem(key);
 		if (existing) return existing;
@@ -67,8 +98,7 @@ export function takeRequestId(
 		sessionStorage.setItem(key, id);
 		return id;
 	} catch {
-		// Checkout must survive the cross-document redirect.
-		return kind === "checkout" ? "" : crypto.randomUUID();
+		return crypto.randomUUID();
 	}
 }
 
@@ -87,7 +117,7 @@ export function clearCheckoutOrder(spaceId: string, orderId: string) {
 	try {
 		for (let index = sessionStorage.length - 1; index >= 0; index--) {
 			const key = sessionStorage.key(index);
-			if (key?.startsWith(prefix) && sessionStorage.getItem(key) === orderId)
+			if (key?.startsWith(prefix) && readCheckout(key)?.id === orderId)
 				sessionStorage.removeItem(key);
 		}
 	} catch {}
