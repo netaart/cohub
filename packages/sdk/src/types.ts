@@ -1336,6 +1336,7 @@ export type UserSessionSpaceSummary = {
   id: string;
   name: string;
   slug: string | null;
+  updatedAt?: string | null;
   publicProfile?: SpacePublicProfile | null;
 };
 

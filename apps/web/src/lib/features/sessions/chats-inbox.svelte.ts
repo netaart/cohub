@@ -15,7 +15,9 @@ import { getCacheUserKeyAsync } from "#lib/cache/keys.ts";
 import { openCommandPalette } from "#lib/command-palette/open.ts";
 import { subscribeSpaceChannel } from "#lib/features/session-chat/index.ts";
 import { nextSpaceChips } from "#lib/features/sessions/space-chips.ts";
+import { time } from "#lib/features/spaces/spaces-filter.ts";
 import { spacesInbox } from "#lib/features/spaces/spaces-inbox.svelte.ts";
+import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { type LiveChange, LiveList } from "#lib/lists/live-list.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
@@ -95,17 +97,41 @@ export function sessionOf({ space: _space, ...session }: UserSessionListItem) {
 	return session as SessionRecord;
 }
 
+const liveSpaces = new WeakMap<SpaceRecord, UserSessionSpaceSummary>();
+
+function spaceName(space: SpaceRecord) {
+	return (
+		space.name?.trim() ||
+		space.title?.trim() ||
+		m.spaces_default_name({}, { locale: getLocale() })
+	);
+}
+
+function liveSpace(row: UserSessionListItem) {
+	const record = spacesInbox.find(row.spaceId);
+	if (!record || time(record.updatedAt) < time(row.space?.updatedAt))
+		return row.space;
+	let summary = liveSpaces.get(record);
+	if (!summary || summary.name !== spaceName(record)) {
+		summary = spaceSummaryOf(record);
+		liveSpaces.set(record, summary);
+	}
+	return summary;
+}
+
 const liveRows = new WeakMap<
 	UserSessionListItem,
 	{ session: SessionRecord; row: UserSessionListItem }
 >();
 
 export function liveRow(row: UserSessionListItem): UserSessionListItem {
-	const session = sessionStore.get(row.id);
-	if (!session) return row;
+	const session = sessionStore.get(row.id) ?? row;
+	const space = liveSpace(row);
+	if (session === row && space === row.space) return row;
 	const cached = liveRows.get(row);
-	if (cached?.session === session) return cached.row;
-	const live = { ...session, space: row.space } as UserSessionListItem;
+	if (cached?.session === session && cached.row.space === space)
+		return cached.row;
+	const live = { ...session, space };
 	liveRows.set(row, { session, row: live });
 	return live;
 }
@@ -113,7 +139,8 @@ export function liveRow(row: UserSessionListItem): UserSessionListItem {
 export function spaceSummaryOf(space: SpaceRecord): UserSessionSpaceSummary {
 	return {
 		id: space.id,
-		name: space.name?.trim() || space.title?.trim() || m.spaces_default_name(),
+		name: spaceName(space),
+		updatedAt: space.updatedAt,
 		slug: space.slug ?? null,
 		publicProfile: getSpacePublicProfile(space),
 	};

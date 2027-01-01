@@ -168,6 +168,7 @@ export function parseChatsFilter(raw: string | null): ChatsFilter {
 				name?: unknown;
 				slug?: unknown;
 				publicProfile?: unknown;
+				updatedAt?: unknown;
 			} | null;
 		};
 		const space =
@@ -177,6 +178,10 @@ export function parseChatsFilter(raw: string | null): ChatsFilter {
 						name: typeof value.space.name === "string" ? value.space.name : "",
 						slug:
 							typeof value.space.slug === "string" ? value.space.slug : null,
+						updatedAt:
+							typeof value.space.updatedAt === "string"
+								? value.space.updatedAt
+								: null,
 						publicProfile:
 							value.space.publicProfile &&
 							typeof value.space.publicProfile === "object"

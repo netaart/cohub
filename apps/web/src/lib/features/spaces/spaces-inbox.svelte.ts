@@ -118,8 +118,21 @@ class SpacesInbox {
 		return this.#stop;
 	}
 
+	#byId = $derived.by(() => {
+		const records = new Map<string, SpaceRecord>();
+		for (const filter of SPACES_FILTERS) {
+			for (const space of this.list.view(filter).items) {
+				const known = records.get(space.id);
+				if (!known || time(space.updatedAt) > time(known.updatedAt)) {
+					records.set(space.id, space);
+				}
+			}
+		}
+		return records;
+	});
+
 	find(spaceId: string) {
-		return this.list.find(spaceId);
+		return this.#byId.get(spaceId);
 	}
 
 	applyViewerFlags(spaceIds: readonly string[], flags: ViewerFlags) {
@@ -249,7 +262,7 @@ class SpacesInbox {
 				return;
 			}
 			cacheSpaceRecordSoon(space);
-			const known = this.list.find(spaceId);
+			const known = this.find(spaceId);
 			if (!known) {
 				this.list.invalidate((filter) => filter !== "archived");
 				return;

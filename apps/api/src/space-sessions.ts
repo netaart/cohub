@@ -408,10 +408,11 @@ export type UserSessionSpaceSummary = {
   id: string;
   name: string;
   slug: string | null;
+  updatedAt: string | null;
   publicProfile: { avatarUrl: string | null };
 };
 
-export function toSpaceSummary(space: { id: string; name: string; slug: string | null; meta: unknown }): UserSessionSpaceSummary {
+export function toSpaceSummary(space: Pick<typeof spaces.$inferSelect, "id" | "name" | "slug" | "meta" | "updatedAt">): UserSessionSpaceSummary {
   const meta = space.meta && typeof space.meta === "object" && !Array.isArray(space.meta)
     ? space.meta as Record<string, unknown>
     : {};
@@ -421,7 +422,7 @@ export function toSpaceSummary(space: { id: string; name: string; slug: string |
   const avatarUrl = typeof profile.avatarUrl === "string" && profile.avatarUrl.trim()
     ? profile.avatarUrl.trim()
     : null;
-  return { id: space.id, name: space.name, slug: space.slug ?? null, publicProfile: { avatarUrl } };
+  return { id: space.id, name: space.name, slug: space.slug ?? null, updatedAt: space.updatedAt?.toISOString() ?? null, publicProfile: { avatarUrl } };
 }
 
 export const attachSpaceSummaries = async <T extends { spaceId: string | null }>(
@@ -436,6 +437,7 @@ export const attachSpaceSummaries = async <T extends { spaceId: string | null }>
       id: spaces.id,
       name: spaces.name,
       slug: spaces.slug,
+      updatedAt: spaces.updatedAt,
       meta: spaces.meta,
     })
     .from(spaces)
