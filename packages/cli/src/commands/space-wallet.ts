@@ -89,17 +89,18 @@ export function registerSpaceWallet(spaces: Command): void {
 
   wallet.command("recharge <product>").description("Open checkout for a funding tier").option("--request-id <uuid>", "Continue an earlier uncertain checkout").option("--json", "Output as JSON").action(async (productKey: string, opts: { requestId?: string; json?: boolean }) => {
     const id = opts.requestId ?? randomUUID();
-    let sent = false;
+    let spaceId: string | undefined;
     try {
-      const api = await space();
-      sent = true;
-      const value = await api.createOrder({ id, productKey });
+      spaceId = await resolveSpace(spaces);
+      const value = await createClient().space(spaceId).wallet.createOrder({ id, productKey });
       if (jsonRequested(opts)) return outJson(value);
       if (!value.checkout.checkoutUsable || !value.checkout.checkoutUrl) throw new Error(value.checkout.message ?? "Checkout is unavailable");
       console.log(value.checkout.checkoutUrl);
-      console.log(`After paying: cohub spaces wallet confirm ${value.orderId}`);
+      console.log(`After paying: cohub -s ${spaceId} spaces wallet confirm ${value.orderId}`);
     } catch (cause) {
-      if (sent && uncertain(cause)) retryHint(`cohub spaces wallet recharge ${productKey}`, id);
+      if (spaceId && (cause as { code?: string })?.code === "wallet_checkout_finished")
+        handleHttp(cause, `cohub -s ${spaceId} spaces wallet confirm ${id}`);
+      if (spaceId && uncertain(cause)) retryHint(`cohub -s ${spaceId} spaces wallet recharge ${productKey}`, id);
       handleHttp(cause);
     }
   });

@@ -699,18 +699,30 @@ for (const kind of ["order", "subscription"] as const) {
 
 test("a wallet order retry resolves the original order after its App changes", async () => {
   const originalFetch = globalThis.fetch;
+  let payer: string | undefined = "user";
+  let retryId: string | undefined;
+  let duplicate = false;
   let order: Record<string, unknown> | null = null;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
-    const checkout = { checkout_usable: true, checkout_url: "https://checkout.example.test/original" };
+    const checkout = { payer_external_user_id: payer, provider_key: "stripe", checkout_ui_mode: "hosted_page", checkout_session_id: "cs_test", checkout_usable: true, checkout_url: "https://checkout.example.test/original" };
     if (url.pathname === "/v1/customers") return response({ customer: { external_user_id: "wallet" } });
     if (url.pathname === "/v1/products/tier") return response({ product: product("tier", "one_time") });
     if (url.pathname === "/v1/providers/status") return response({ status: "available", checkout_available: true });
-    if (url.pathname === "/v1/orders/original") return response({ order, checkout });
-    if (url.pathname === "/v1/orders" && method === "GET") return response({ items: order ? [order] : [], pagination: { has_more: false } });
+    if (url.pathname === "/v1/orders/original") {
+      assert.equal(url.searchParams.get("expected_payer_external_user_id"), "user");
+      return response({ order, checkout: retryId ? { ...checkout, status: "checkout_retryable", checkout_session_id: undefined, checkout_url: undefined, checkout_usable: false } : checkout });
+    }
+    if (url.pathname === "/v1/orders" && method === "GET") return response({ items: order ? [order] : [], pagination: { has_more: duplicate } });
     if (url.pathname === "/v1/orders" && method === "POST") {
+      if (retryId) {
+        assert.deepEqual(JSON.parse(String(init?.body)).meta, order?.meta);
+        return response({order: {...order, id: retryId}, checkout});
+      }
       assert.equal(order, null);
+      assert.equal(JSON.parse(String(init?.body)).payer_external_user_id, "user");
+      assert.equal(new Headers(init?.headers).get("idempotency-key"), "space-wallet:request");
       const { meta } = JSON.parse(String(init?.body)) as { meta: Record<string, unknown> };
       order = { id: "original", status: "pending_checkout", external_user_id: "wallet", product_key_snapshot: "tier", meta };
       return response({ order, checkout });
@@ -729,5 +741,23 @@ test("a wallet order retry resolves the original order after its App changes", a
       assert.equal(retried.orderId, "original");
       assert.equal(retried.checkoutUrl, "https://checkout.example.test/original");
     }
+    retryId = "original";
+    assert.equal((await purchase({id:"app", versionId:"v2"})).orderId, "original");
+    retryId = "second";
+    await assert.rejects(purchase(), /identity mismatch/);
+    retryId = undefined;
+    for (payer of ["other", undefined]) await assert.rejects(purchase(), /identity mismatch/);
+    const confirm = () => operations.confirmSpaceWalletOrder({userId:"wallet",requestId:"request",spaceId:"space",actorUserId:"user"});
+    payer = "user";
+    for (const status of ["paid", "refunded", "checkout_canceled", "checkout_expired", "payment_canceled"]) {
+      Object.assign(order!, {status});
+      await assert.rejects(purchase(), {status: 409, code: "wallet_checkout_finished"});
+      assert.deepEqual(await confirm(), {settled: status === "paid", pending: false});
+    }
+    Object.assign(order!, {status:"payment_conflicted"});
+    await assert.rejects(purchase(), {status: 503, code: "wallet_checkout_processing"});
+    assert.deepEqual(await confirm(), {settled:false, pending:true});
+    duplicate = true;
+    await assert.rejects(confirm(), /identity is ambiguous/);
   } finally { globalThis.fetch = originalFetch; }
 });

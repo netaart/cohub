@@ -26,8 +26,11 @@ import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import {
 	clearRequestId,
-	currentReturnPath,
-	takeRequestId,
+	currentCheckoutId,
+	resetCheckoutPath,
+	takeCheckoutRequest,
+	takeTransferId,
+	walletCheckoutSession,
 } from "./space-fund.ts";
 
 const {
@@ -167,7 +170,7 @@ function spendAllowance(value: number) {
 
 async function payFromBalance(value: number) {
 	const ref = String(value);
-	const id = takeRequestId("transfer", spaceId, ref);
+	const id = takeTransferId(spaceId, ref);
 	try {
 		const status = await api.transfer({ id, amountUsd: value, appId });
 		if (status.state !== "processing")
@@ -215,29 +218,97 @@ async function watch(id: string, value: number) {
 
 async function payOnline(item: SpaceWalletFundingTier) {
 	const ref = appId ? `${item.productKey}:${appId}` : item.productKey;
-	let id = takeRequestId("checkout", spaceId, ref);
-	const previous = await api.confirmOrder(id).catch(() => null);
-	if (previous && (previous.settled || !previous.pending)) {
-		clearRequestId("checkout", spaceId, ref);
-		id = takeRequestId("checkout", spaceId, ref);
-	}
-	try {
-		const { checkout } = await api.createOrder({
-			id,
-			productKey: item.productKey,
-			returnPath: currentReturnPath(),
-			appId,
-		});
-		const url = checkout.checkoutUsable && checkout.checkoutUrl
-			? new URL(checkout.checkoutUrl)
-			: null;
-		if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
-			if (checkout.orderId) clearRequestId("checkout", spaceId, ref);
-			throw new Error("Checkout unavailable");
-		}
-		window.location.assign(url.toString());
-	} catch {
+	const owner = authStore.userUuid;
+	if (!owner) {
 		notice = m.wallet_checkout_failed({}, { locale });
+		return;
+	}
+	const request = takeCheckoutRequest(spaceId, ref);
+	if (!request) {
+		notice = m.wallet_checkout_failed({}, { locale });
+		return;
+	}
+	const { id, returnPath, reused } = request;
+	const session = walletCheckoutSession(owner, spaceId);
+	const current = () => !disposed && signedIn && authStore.userUuid === owner;
+	const finish = (settled: boolean) => {
+		clearRequestId("checkout", spaceId, ref);
+		notice = settled ? m.wallet_return_success({}, { locale }) : m.purchase_return_failed({}, { locale });
+		if (settled) onFunded?.();
+	};
+	const verifiedWallet = async (refresh = false) => {
+		const wallet = await session(refresh).catch((error) => {
+			if (error instanceof HttpError && error.status === 401) throw error;
+			return null;
+		});
+		if (!current()) return null;
+		if (!wallet || currentCheckoutId(spaceId, ref) !== id) {
+			notice = m.wallet_checkout_failed({}, { locale });
+			return null;
+		}
+		return wallet;
+	};
+	let authRetry: "none" | "refresh" | "done" = "none";
+	let finished = false;
+	while (current()) {
+		try {
+			let wallet = await verifiedWallet(authRetry === "refresh");
+			if (!wallet) return;
+			if (authRetry === "refresh") authRetry = "done";
+			if (reused || authRetry === "done" || finished) {
+				const previous = await wallet.confirmOrder(id).catch((error) => {
+					if (error instanceof HttpError && error.status === 404) return null;
+					throw error;
+				});
+				wallet = await verifiedWallet();
+				if (!wallet) return;
+				if (previous && (previous.settled || previous.pending === false)) {
+					finish(previous.settled);
+					return;
+				}
+				if (finished) {
+					notice = m.wallet_payment_pending({}, { locale });
+					return;
+				}
+			}
+			const { checkout, orderId } = await wallet.createOrder({
+				id,
+				productKey: item.productKey,
+				returnPath,
+				appId,
+			}).catch((error) => {
+				if (error instanceof HttpError && error.status === 400 && current())
+					resetCheckoutPath(spaceId, ref, id);
+				throw error;
+			});
+			if (!(await verifiedWallet())) return;
+			if (
+				orderId !== id ||
+				!checkout.checkoutUsable ||
+				!checkout.checkoutUrl?.startsWith("https://")
+			) {
+				notice = m.wallet_checkout_failed({}, { locale });
+				return;
+			}
+			window.location.assign(checkout.checkoutUrl);
+			return;
+		} catch (error) {
+			if (!current()) return;
+			if (error instanceof HttpError) {
+				if (error.status === 401 && authRetry === "none") {
+					authRetry = "refresh";
+					continue;
+				}
+				if (!finished && error.code === "wallet_checkout_finished") {
+					finished = true;
+					continue;
+				}
+			}
+			notice = error instanceof HttpError && error.status < 500
+				? m.wallet_checkout_failed({}, { locale })
+				: m.wallet_payment_pending({}, { locale });
+			return;
+		}
 	}
 }
 

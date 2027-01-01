@@ -218,3 +218,106 @@ test("renewal loads preserve Credits selection and reconcile a Provider-unresolv
 	await flow.load({ force: true });
 	assert.equal(flow.renewalPaymentPending, false);
 });
+
+test("wallet checkout pins a verified credential and requires durable request storage", async (t) => {
+	let token = "A";
+	t.mock.module("../lib/auth.ts", {
+		namedExports: {
+			getAuthToken: async (options?: { forceRefresh?: boolean }) => {
+				if (options?.forceRefresh) token += "2";
+				return token;
+			},
+		},
+	});
+	t.mock.module("../lib/cache/keys.ts", {
+		namedExports: { getCacheUserKey: () => "A" },
+	});
+	t.mock.module("../lib/sdk.ts", {
+		namedExports: {
+			createWebClient: ({
+				getAccessToken,
+			}: {
+				getAccessToken: (options?: { forceRefresh: boolean }) => string | null;
+			}) => ({
+				user: { getMe: async () => ({ uuid: getAccessToken()?.[0] }) },
+				space: () => ({
+					wallet: {
+						token: getAccessToken(),
+						retry: getAccessToken({ forceRefresh: true }),
+					},
+				}),
+			}),
+		},
+	});
+	const {
+		walletCheckoutSession,
+		takeCheckoutRequest,
+		currentCheckoutId,
+		clearCheckoutOrder,
+		resetCheckoutPath,
+	} = await import("../lib/features/billing/space-fund.ts");
+	const session = walletCheckoutSession("A", "space");
+	const pinned = await session();
+	assert.deepEqual(pinned, { token: "A", retry: null });
+	token = "B";
+	assert.equal(await session(), null);
+	token = "A";
+	assert.deepEqual(await session(true), { token: "A2", retry: null });
+
+	const previous = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"sessionStorage",
+	);
+	t.after(() => {
+		if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+		else Reflect.deleteProperty(globalThis, "sessionStorage");
+	});
+	Object.defineProperty(globalThis, "sessionStorage", {
+		configurable: true,
+		get() {
+			throw new Error("Storage blocked");
+		},
+	});
+	assert.equal(takeCheckoutRequest("space", "tier"), null);
+	assert.equal(currentCheckoutId("space", "tier"), null);
+	const storage = new Map<string, string>();
+	Object.defineProperty(globalThis, "sessionStorage", {
+		configurable: true,
+		value: {
+			getItem: (key: string) => storage.get(key) ?? null,
+			setItem: (key: string, value: string) => storage.set(key, value),
+			removeItem: (key: string) => storage.delete(key),
+			get length() {
+				return storage.size;
+			},
+			key: (index: number) => [...storage.keys()][index],
+		},
+	});
+	const location = { href: "https://example.test/spaces/space/wallet?tab=1" };
+	const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+	t.after(() => {
+		if (originalWindow)
+			Object.defineProperty(globalThis, "window", originalWindow);
+		else Reflect.deleteProperty(globalThis, "window");
+	});
+	Object.defineProperty(globalThis, "window", {
+		configurable: true,
+		value: { location },
+	});
+	const first = takeCheckoutRequest("space", "tier");
+	assert.ok(first && !first.reused);
+	location.href = "https://example.test/spaces/space/fund?tab=2";
+	assert.deepEqual(takeCheckoutRequest("space", "tier"), {
+		...first,
+		reused: true,
+	});
+	assert.equal(first.returnPath, "/spaces/space/wallet?tab=1");
+	resetCheckoutPath("space", "tier", first.id);
+	assert.deepEqual(takeCheckoutRequest("space", "tier"), {
+		id: first.id,
+		reused: true,
+		returnPath: "/spaces/space/fund?tab=2",
+	});
+	clearCheckoutOrder("space", first.id);
+	assert.equal(storage.size, 0);
+});

@@ -656,7 +656,14 @@ export function createSpaceWalletBillingOperations(config: BillingRuntimeConfig 
   const operations = clientConfig
     ? createTalesofaiBillingOperations(clientConfig)
     : createDisabledBillingOperations("A separate wallet billing business is required");
-  return Object.assign(operations, { businessKey: clientConfig?.businessKey ?? null });
+  const { purchaseAddon } = operations;
+  return Object.assign(operations, {
+    businessKey: clientConfig?.businessKey ?? null,
+    async purchaseAddon(input: BillingCheckoutInput) {
+      if (!input.walletCheckout?.actorUserId) throw new BillingConfigurationError("Wallet checkout identity required");
+      return purchaseAddon(input);
+    },
+  });
 }
 
 export const spaceWalletBillingOperations = new Proxy({} as SpaceWalletBillingOperations, {
