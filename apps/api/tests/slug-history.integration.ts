@@ -13,9 +13,11 @@ const db = drizzle(client, { schema });
 
 const logtoUsers = new Map<string, Record<string, unknown>>();
 let failLogtoUpdate = false;
+let localProfiles = false;
 mock.module("../src/db/index.js", { namedExports: { db } });
 mock.module("../src/logto-management.js", {
   namedExports: {
+    isLocalProfileMode: () => localProfiles,
     getLogtoUser: async (id: string) => ({ ...logtoUsers.get(id) }),
     updateLogtoUserProfile: async (id: string, input: { username?: string | null }) => {
       if (failLogtoUpdate) throw new Error("Logto management request failed: 500");
@@ -27,7 +29,7 @@ mock.module("../src/logto-management.js", {
 });
 
 const { recordSpaceSlugChange, resolveOwnerByUsername, resolvePublicSpace } = await import("../src/slug-history.js");
-const { updateCurrentUserProfile, UsernameChangeTooSoonError } = await import("../src/user-profiles.js");
+const { ensureCurrentUserProfile, updateCurrentUserProfile, UsernameChangeTooSoonError, UsernameClearError } = await import("../src/user-profiles.js");
 
 async function createUser(uuid: string, username: string) {
   logtoUsers.set(`logto-${uuid}`, { id: `logto-${uuid}`, username, name: uuid });
@@ -104,6 +106,22 @@ test("a failed Logto write leaves no history row", async () => {
   await assert.rejects(updateCurrentUserProfile(carol, { username: "carol2" }));
   failLogtoUpdate = false;
   assert.equal(await historyCount("carol-uuid"), 0);
+});
+
+test("concurrent local profile edits preserve both changes without updating Logto", async (t) => {
+  localProfiles = true;
+  t.after(() => { localProfiles = false; });
+  const user = await createUser("gina-uuid", "gina");
+  await Promise.all([
+    updateCurrentUserProfile(user, { username: "gina2" }),
+    updateCurrentUserProfile(user, { displayName: "Gina Local" }),
+  ]);
+  const profile = await ensureCurrentUserProfile(user);
+  assert.equal(profile.username, "gina2");
+  assert.equal(profile.displayName, "Gina Local");
+  assert.equal(logtoUsers.get("logto-gina-uuid")?.username, "gina");
+  assert.equal(await historyCount(user.uuid), 1);
+  await assert.rejects(updateCurrentUserProfile(user, { username: null }), UsernameClearError);
 });
 
 test("public Space paths resolve old username and slug in one step", async () => {

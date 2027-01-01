@@ -43,7 +43,7 @@ mock.module("@cohub/billing", { exports: { billingOperations } });
 mock.module("../src/sandbox-idle-scheduler.js", { exports: { enqueueSandboxIdleCheck } });
 
 mock.module("../src/db/index.js", { namedExports: { db: drizzle(client, { schema }) } });
-mock.module("../src/logto-management.js", { namedExports: { suspendLogtoUser, getLogtoUser: async () => ({}), updateLogtoUserProfile: async () => {} } });
+mock.module("../src/logto-management.js", { namedExports: { isLocalProfileMode: () => false, suspendLogtoUser, getLogtoUser: async () => ({}), updateLogtoUserProfile: async () => {} } });
 mock.module("../src/tasks.js", { namedExports: { disableCronJob } });
 mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: async () => ({ failed: 0 }) } });
 const deleteSpaceEnvCache = mock.fn(async (_spaceIds: string[]) => {});
