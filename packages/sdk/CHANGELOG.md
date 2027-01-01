@@ -1,5 +1,16 @@
 # @neta-art/cohub
 
+## 13.61.0
+
+### Minor Changes
+
+- e407529: Prevent overwrites with `space.files.write({ ..., exclusive: true })` or `cohub spaces files write --exclusive`. Prevent duplicate sessions with `space.sessions.create({ creationKey })` or `cohub spaces sessions create --creation-key`. Both return 409 on conflict.
+- fc708d6: View delivered gifts and Space funding with `user.contributions()`, `space.wallet.contributions()` and `contributionHistory()` or `cohub me contributions` and `cohub spaces wallet contributions`.
+
+### Patch Changes
+
+- 785a358: Expose content versions and expiry times on resolved file URLs. Keep same-version stream renewals from invalidating live previews, and resolve Board playback links again on replay.
+
 ## 13.60.0
 
 ### Minor Changes

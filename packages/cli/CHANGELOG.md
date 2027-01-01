@@ -1,5 +1,20 @@
 # @neta-art/cohub-cli
 
+## 10.64.0
+
+### Minor Changes
+
+- e407529: Prevent overwrites with `space.files.write({ ..., exclusive: true })` or `cohub spaces files write --exclusive`. Prevent duplicate sessions with `space.sessions.create({ creationKey })` or `cohub spaces sessions create --creation-key`. Both return 409 on conflict.
+- fc708d6: View delivered gifts and Space funding with `user.contributions()`, `space.wallet.contributions()` and `contributionHistory()` or `cohub me contributions` and `cohub spaces wallet contributions`.
+
+### Patch Changes
+
+- ec8f9c2: Show the target Space and original request ID when confirming a wallet recharge or retrying an uncertain checkout.
+- Updated dependencies [e407529]
+- Updated dependencies [fc708d6]
+- Updated dependencies [785a358]
+  - @neta-art/cohub@13.61.0
+
 ## 10.63.0
 
 ### Minor Changes
