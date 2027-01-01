@@ -13,15 +13,19 @@ configureBillingRuntime({ config });
 if (!billingOperations.status.configured) throw new Error("Billing is not configured");
 let found = 0;
 let changed = 0;
+const rowsBySource = { gift: 0, checkout: 0, transfer: 0, refund: 0 };
 const write = async (rows: Contribution[]) => {
   found += rows.length;
+  for (const row of rows) rowsBySource[row.amount === 0n ? "refund" : row.source]++;
   if (values.write) changed += (await saveContributions(db, rows)).length;
 };
 try {
-  await syncGifts(billingOperations, { from, to }, write);
-  if (spaceWalletBillingOperations.status.configured) await syncWallet(spaceWalletBillingOperations, { from, to }, write);
-  else console.warn("Wallet billing is not configured; checked gifts only");
-  console.log({ dryRun: !values.write, from, to, found, changed });
+  const gifts = await syncGifts(billingOperations, { from, to }, write);
+  const wallet = spaceWalletBillingOperations.status.configured
+    ? await syncWallet(spaceWalletBillingOperations, { from, to }, write)
+    : null;
+  if (!wallet) console.warn("Wallet billing is not configured; checked gifts only");
+  console.log({ dryRun: !values.write, from, to, found, changed, rowsBySource, skipped: { gifts, wallet } });
 } finally {
   await db.$client.end();
 }

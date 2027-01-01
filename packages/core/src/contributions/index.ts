@@ -1,4 +1,5 @@
 import {
+  billingOrderIdFromSource,
   COHUB_BILLING_CREDIT_UNITS,
   type BillingOperations,
   type BillingWalletCredit,
@@ -16,7 +17,13 @@ import { MAX_TRANSFER_PIECES, spaceWalletTransferOps } from "../space-wallet/tra
 export type Contribution = typeof contributions.$inferInsert;
 type Window = { from?: string; to: string };
 type Write = (rows: Contribution[]) => Promise<void>;
+type Skipped = Record<string, number>;
 const units = COHUB_BILLING_CREDIT_UNITS.usdMicroCent.unitsPerUsd;
+
+function skip(skipped: Skipped, reason: string): null {
+  skipped[reason] = (skipped[reason] ?? 0) + 1;
+  return null;
+}
 
 export async function saveContributions(db: PostgresJsDatabase<Record<string, unknown>>, rows: Contribution[]) {
   if (!rows.length) return [];
@@ -49,13 +56,15 @@ async function batches<T>(items: T[], project: (item: T) => Promise<Contribution
 }
 
 export async function syncGifts(billing: Pick<BillingOperations, "listGiftRedemptions" | "getRedemptionCode">, window: Window, write: Write) {
+  const skipped: Skipped = {};
   for (let page = 1; ; page++) {
     const result = await billing.listGiftRedemptions({ ...window, page });
     const distinct = new Map(result.items.map((item) => [item.codeId, item]));
     await batches([...distinct.values()], async ({ codeId, userId, redeemedAt }) => {
       const code = await billing.getRedemptionCode(codeId);
       const gift = code && giftContribution(code);
-      if (!gift || !userId || gift.issuerId === userId || (gift.recipientId && gift.recipientId !== userId)) return null;
+      if (!gift) return skip(skipped, "notRedeemedGift");
+      if (!userId || gift.issuerId === userId || (gift.recipientId && gift.recipientId !== userId)) return skip(skipped, "invalidRecipient");
       return {
         source: "gift", sourceId: codeId, senderId: gift.issuerId, recipientUserId: userId,
         amount: BigInt(Math.round(gift.amountUsd * units)), settledAt: new Date(redeemedAt),
@@ -63,10 +72,11 @@ export async function syncGifts(billing: Pick<BillingOperations, "listGiftRedemp
     }, write);
     if (!result.hasMore) break;
   }
+  return skipped;
 }
 
-function checkout(order: BillingWalletOrder, amount: bigint, creditParts?: Record<string, number>): Contribution | null {
-  if (!isUuidLike(order.spaceId) || order.userId !== spaceWalletCustomerId(order.spaceId)) return null;
+function checkout(order: BillingWalletOrder, amount: bigint, skipped: Skipped, creditParts?: Record<string, number>): Contribution | null {
+  if (!isUuidLike(order.spaceId) || order.userId !== spaceWalletCustomerId(order.spaceId)) return skip(skipped, "invalidWallet");
   return {
     source: "checkout", sourceId: order.id, senderId: order.actorUserId, recipientSpaceId: order.spaceId,
     appId: isUuidLike(order.appId) ? order.appId : null, amount, creditParts, settledAt: new Date(order.paidAt),
@@ -75,23 +85,27 @@ function checkout(order: BillingWalletOrder, amount: bigint, creditParts?: Recor
 
 type Wallet = Pick<BillingOperations, "listWalletCredits" | "listWalletRefunds" | "getWalletOrder">;
 
-async function walletContribution(wallet: Wallet, credits: BillingWalletCredit[]): Promise<Contribution | null> {
+async function walletContribution(wallet: Wallet, key: string, credits: BillingWalletCredit[], skipped: Skipped): Promise<Contribution | null> {
   const first = credits[0];
   const latest = credits.at(-1);
-  if (!first || !latest || credits.some((row) => row.customerId !== first.customerId || !Number.isSafeInteger(row.amount) || row.amount <= 0)) return null;
+  if (!first || !latest || credits.some((row) => row.customerId !== first.customerId || !Number.isSafeInteger(row.amount) || row.amount <= 0)) {
+    return skip(skipped, "invalidCreditGroup");
+  }
   const creditParts = Object.fromEntries(credits.map((row) => [row.id, row.amount]));
   const amount = Object.values(creditParts).reduce((sum, part) => sum + BigInt(part), 0n);
   if (first.source === "order") {
-    const order = await wallet.getWalletOrder(first.sourceId);
-    if (!order || order.refunded || order.id !== first.sourceId || first.customerId !== order.customerId) return null;
-    return checkout(order, amount, creditParts);
+    const order = await wallet.getWalletOrder(key);
+    if (!order) return skip(skipped, "orderUnavailable");
+    if (order.id !== key || first.customerId !== order.customerId) return skip(skipped, "orderMismatch");
+    if (order.refunded) return skip(skipped, "refundedOrder");
+    return checkout(order, amount, skipped, creditParts);
   }
 
   const [, , spaceId, id] = first.sourceId.split(":");
-  if (!isUuidLike(spaceId) || !isUuidLike(id)) return null;
+  if (!isUuidLike(spaceId) || !isUuidLike(id)) return skip(skipped, "invalidTransfer");
   const ops = spaceWalletTransferOps(spaceId, id);
   const { actorUserId, attribution } = readUsageReason(first.reason);
-  if (!actorUserId || ops.sourceId !== first.sourceId) return null;
+  if (!actorUserId || ops.sourceId !== first.sourceId) return skip(skipped, "invalidTransfer");
   const pieces = new Set<number>();
   let appId = attribution?.kind === "app" && isUuidLike(attribution.id) ? attribution.id : null;
   for (const row of credits) {
@@ -99,7 +113,7 @@ async function walletContribution(wallet: Wallet, credits: BillingWalletCredit[]
     if (tags.attribution?.id !== appId) appId = null;
     const index = Number(row.operationId?.split(":").at(-1));
     if (!Number.isInteger(index) || index < 0 || index >= MAX_TRANSFER_PIECES || row.operationId !== ops.credit(index) ||
-      pieces.has(index) || tags.actorUserId !== actorUserId) return null;
+      pieces.has(index) || tags.actorUserId !== actorUserId) return skip(skipped, "invalidTransfer");
     pieces.add(index);
   }
   return {
@@ -109,22 +123,29 @@ async function walletContribution(wallet: Wallet, credits: BillingWalletCredit[]
 }
 
 export async function syncWallet(wallet: Wallet, window: Window, write: Write) {
+  const skipped: Skipped = {};
   for (let page = 1; ; page++) {
     const result = await wallet.listWalletCredits({ ...window, page });
     const groups = new Map<string, BillingWalletCredit[]>();
     for (const credit of result.items) {
       if (credit.source === "manual" && !credit.sourceId.startsWith("cohub:swt:")) continue;
-      const group = groups.get(credit.sourceId) ?? [];
+      const key = credit.source === "order" ? billingOrderIdFromSource(credit.sourceId) : credit.sourceId;
+      if (!key) {
+        skip(skipped, "invalidOrderSource");
+        continue;
+      }
+      const group = groups.get(key) ?? [];
       if (!group.some((row) => row.id === credit.id)) group.push(credit);
-      groups.set(credit.sourceId, group);
+      groups.set(key, group);
     }
-    await batches([...groups.values()], (items) => walletContribution(wallet, items), write);
+    await batches([...groups], ([key, credits]) => walletContribution(wallet, key, credits, skipped), write);
     if (!result.hasMore) break;
   }
   for (let page = 1; ; page++) {
     const result = await wallet.listWalletRefunds({ ...window, page });
-    const rows = result.items.filter((order) => order.refunded).map((order) => checkout(order, 0n));
+    const rows = result.items.filter((order) => order.refunded).map((order) => checkout(order, 0n, skipped));
     await write(rows.filter((row): row is Contribution => row !== null));
     if (!result.hasMore) break;
   }
+  return skipped;
 }

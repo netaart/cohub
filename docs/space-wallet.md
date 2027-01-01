@@ -137,7 +137,9 @@ pnpm --filter @cohub/api exec tsx scripts/backfill-contributions.ts          # d
 pnpm --filter @cohub/api exec tsx scripts/backfill-contributions.ts --write  # optional --from ISO --to ISO
 ```
 
-The scan only reads Billing. One source key identifies a redeemed gift, a transfer across denomination grants, or a wallet order. Each wallet row merges its credit transaction IDs and integer amounts across overlapping pages and time windows. Include all windows to rebuild a complete history. Amounts are credited `usd_micro_cent`, not checkout prices or current balances. Uncredited remainders never enter totals. Refunded orders leave a zero marker so a late paid replay cannot restore them. Only gift redemptions carrying Cohub gift metadata count; no claim codes, links or messages are copied. Reconciliation never authorizes or retries a payment.
+Keep `--from` and `--to` fixed across runs. `found` and `rowsBySource` count candidates per page, not distinct orders. Review `skipped` before writing; replaying unchanged data should yield `changed: 0`.
+
+The scan only reads Billing. One source key identifies a redeemed gift, a transfer across denomination grants, or a wallet order. Order grants may reference `<order UUID>` or `<order UUID>:<benefit UUID>`; only the order UUID is used for redemption lookup and wallet aggregation. Each wallet row merges its credit transaction IDs and integer amounts across overlapping pages and time windows. Include all windows to rebuild a complete history. Amounts are credited `usd_micro_cent`, not checkout prices or current balances. Uncredited remainders never enter totals. Refunded orders leave a zero marker so a late paid replay cannot restore them. Only gift redemptions carrying Cohub gift metadata count; no claim codes, links or messages are copied. Reconciliation never authorizes or retries a payment.
 
 ## Verification
 

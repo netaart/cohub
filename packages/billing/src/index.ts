@@ -114,6 +114,7 @@ export type {
 } from "./commerce.js";
 export { COHUB_BILLING_POLICY } from "./constants.js";
 export { decodeLedgerCursor as parseBalanceActivityCursor } from "./balance-ledger.js";
+export { billingOrderIdFromSource } from "./order-source.js";
 export {
   createBillingConversionIntent,
   createFeatureGateConversionIntent,

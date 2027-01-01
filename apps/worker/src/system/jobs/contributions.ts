@@ -31,14 +31,15 @@ registerSystemJob(CONTRIBUTION_SYNC_JOB, async (job: Job<{ stream: "gifts" | "wa
     id: randomUUID(), timestamp: Date.now(), sessionId: null, ...event,
   }));
   try {
-    if (wallet) await syncWallet(spaceWalletBillingOperations, window, write);
-    else await syncGifts(billingOperations, window, write);
+    const skipped = wallet
+      ? await syncWallet(spaceWalletBillingOperations, window, write)
+      : await syncGifts(billingOperations, window, write);
     await redis.zadd(key, "GT", now, stream);
+    return { users: users.size, spaces: spaces.size, skipped };
   } finally {
     await Promise.allSettled([
       ...Array.from(users, (id) => publish({ domain: "ui", type: CONTRIBUTIONS_UPDATED_EVENT, rooms: [getRealtimeUserRoom(id)], payload: { stream } })),
       ...Array.from(spaces, (spaceId) => publish({ domain: "space", type: SPACE_WALLET_UPDATED_EVENT, spaceId, payload: { spaceId } })),
     ]);
   }
-  return { users: users.size, spaces: spaces.size };
 });
