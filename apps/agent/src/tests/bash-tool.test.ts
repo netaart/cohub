@@ -52,6 +52,6 @@ test("bash explains truncated output without treating it as infrastructure failu
   assert.equal(details.outputTruncated, true);
   assert.equal(termination.outputTruncated, true);
   assert.notEqual(details.isError, true);
-  assert.match(text, /^\[Output omitted: first line exceeds 50\.0KB limit/);
+  assert.match(text, /^x+\n\[Middle omitted .*Redirect output.*\]\nshort\n/);
   assert.match(text, /Output truncated by sandbox transport/);
 });
