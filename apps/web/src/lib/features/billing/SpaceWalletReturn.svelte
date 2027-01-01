@@ -30,21 +30,16 @@ onMount(() => {
 	void (async () => {
 		await authStore.ensureLoaded();
 		if (disposed) return;
-		if (!authStore.isAuthenticated) {
-			state = null;
-			return;
-		}
 		const owner = getCacheUserKey();
+		const current = () =>
+			!disposed && authStore.isAuthenticated && getCacheUserKey() === owner;
 		const api = sdk.space(spaceId).wallet;
-		for (let attempt = 0; attempt < POLLS && !disposed; attempt++) {
+		for (let attempt = 0; attempt < POLLS; attempt++) {
 			if (attempt > 0)
 				await new Promise((resolve) => setTimeout(resolve, POLL_DELAY_MS));
+			if (!current()) break;
 			const result = await api.confirmOrder(orderId).catch(() => null);
-			if (disposed) return;
-			if (getCacheUserKey() !== owner || !authStore.isAuthenticated) {
-				state = null;
-				return;
-			}
+			if (!current()) break;
 			if (!result) continue;
 			if (result.settled || result.pending === false) {
 				clearCheckoutOrder(spaceId, orderId);
@@ -52,7 +47,7 @@ onMount(() => {
 				return;
 			}
 		}
-		if (!disposed) state = "pending";
+		if (!disposed) state = current() ? "pending" : null;
 	})();
 	return () => {
 		disposed = true;

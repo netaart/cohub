@@ -235,7 +235,10 @@ async function payOnline(item: SpaceWalletFundingTier) {
 		if (settled) onFunded?.();
 	};
 	const verifiedWallet = async (refresh = false) => {
-		const wallet = await session(refresh);
+		const wallet = await session(refresh).catch((error) => {
+			if (error instanceof HttpError && error.status === 401) throw error;
+			return null;
+		});
 		if (!current()) return null;
 		if (!wallet || currentCheckoutId(spaceId, ref) !== id) {
 			notice = m.wallet_checkout_failed({}, { locale });
@@ -277,12 +280,14 @@ async function payOnline(item: SpaceWalletFundingTier) {
 				throw error;
 			});
 			if (!(await verifiedWallet())) return;
-			if (orderId !== id) {
+			if (
+				orderId !== id ||
+				!checkout.checkoutUsable ||
+				!checkout.checkoutUrl?.startsWith("https://")
+			) {
 				notice = m.wallet_checkout_failed({}, { locale });
 				return;
 			}
-			if (!checkout.checkoutUsable || !checkout.checkoutUrl?.startsWith("https://"))
-				throw new Error("Checkout unavailable");
 			window.location.assign(checkout.checkoutUrl);
 			return;
 		} catch (error) {
