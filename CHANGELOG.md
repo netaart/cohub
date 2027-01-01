@@ -4,6 +4,21 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.147 — 2027-01-01
+
+- **Contribution history**: see delivered gifts, review who funded a Space wallet and compare contributions. The same records are available through the SDK and CLI.
+- **Safer automation**: use `cohub spaces files write --exclusive` to avoid overwriting a file and `cohub spaces sessions create --creation-key` to avoid creating duplicate chats on retry. The SDK supports `exclusive` and `creationKey`. Both operations return HTTP 409 on conflict.
+- **Uninterrupted previews**: running previews stay open when access credentials renew for the same file version. The SDK now returns content versions and expiry times with resolved file URLs.
+- **Channel replies**: channels can deliver completed portions of a reply while the agent continues working.
+- **Personal and Space settings**: the new `cohub-customize` skill helps configure themes, model providers, prompt templates and shortcuts.
+
+### Bug Fixes
+
+- Space wallet checkout verifies the signed-in payer, credits the target Space and keeps the original order on retry. Payment polling stops when you switch accounts.
+- Gallery downloads now match the video version on screen, and Board playback refreshes media links on replay.
+- Long Bash results retain both the beginning and the end, and image results include their file paths.
+- WeChat displays Markdown links on separate lines.
+
 ## v2.146 — 2026-12-30
 
 - **Automatic machine chat sync**: paired machines now import existing local Harness chats and sync new ones in folders they serve for their owner. Members with chat access can see imported history. Check progress in the runtime panel or with `cohub runtime status -s <space>`, and retry missing chats with `cohub machine import -s <space>`.
