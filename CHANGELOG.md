@@ -14,6 +14,8 @@ All notable changes to Cohub are documented in this file.
 
 ### Bug Fixes
 
+- Space wallet contribution history now counts all credits from the same order as one contribution, even when the order includes multiple benefits.
+- Balance history now shows the sender for gifts tied to individual order benefits and no longer labels refunds as gifts.
 - Space wallet checkout verifies the signed-in payer, credits the target Space and keeps the original order on retry. Payment polling stops when you switch accounts.
 - Gallery downloads now match the video version on screen, and Board playback refreshes media links on replay.
 - Long Bash results retain both the beginning and the end, and image results include their file paths.

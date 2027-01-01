@@ -2,7 +2,7 @@
 	{
 		"version": "2.147",
 		"date": "2027-01-01",
-		"tags": ["v2.147.0"],
+		"tags": ["v2.147.0", "v2.147.1"],
 		"highlights": [
 			"**Contribution history**: see delivered gifts, review who funded a Space wallet and compare contributions. The same records are available through the SDK and CLI.",
 			"**Safer automation**: use `cohub spaces files write --exclusive` to avoid overwriting a file and `cohub spaces sessions create --creation-key` to avoid creating duplicate chats on retry. The SDK supports `exclusive` and `creationKey`. Both operations return HTTP 409 on conflict.",
@@ -11,6 +11,8 @@
 			"**Personal and Space settings**: the new `cohub-customize` skill helps configure themes, model providers, prompt templates and shortcuts."
 		],
 		"fixes": [
+			"Space wallet contribution history now counts all credits from the same order as one contribution, even when the order includes multiple benefits.",
+			"Balance history now shows the sender for gifts tied to individual order benefits and no longer labels refunds as gifts.",
 			"Space wallet checkout verifies the signed-in payer, credits the target Space and keeps the original order on retry. Payment polling stops when you switch accounts.",
 			"Gallery downloads now match the video version on screen, and Board playback refreshes media links on replay.",
 			"Long Bash results retain both the beginning and the end, and image results include their file paths.",
