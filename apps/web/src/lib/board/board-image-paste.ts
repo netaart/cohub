@@ -6,11 +6,8 @@ import {
 	isComposerImageFile,
 	isSupportedComposerImageFile,
 } from "#lib/composer-attachments.ts";
-import {
-	prepareChatImageAttachment,
-	uploadChatAttachmentFile,
-	uploadChatImageDurable,
-} from "#lib/public-asset-images.ts";
+import { prepareChatImageAttachment } from "#lib/public-asset-images.ts";
+import { sdk } from "#lib/sdk.ts";
 
 function boardImageUrl(publicUrl: string): string {
 	const url = normalizeBoardRemoteUrl(publicUrl);
@@ -45,10 +42,10 @@ export async function uploadBoardImage(
 		: null;
 	if (prepared) {
 		URL.revokeObjectURL(prepared.previewUrl);
-		const { publicUrl } = await uploadChatImageDurable({
+		const { publicUrl } = await sdk.uploads.chatAttachment({
 			spaceId: options.spaceId,
 			file: prepared.file,
-			mediaType: prepared.mediaType,
+			mimeType: prepared.mediaType,
 			filename: prepared.name,
 			signal: options.signal,
 		});
@@ -63,7 +60,7 @@ export async function uploadBoardImage(
 			},
 		};
 	}
-	const asset = await uploadChatAttachmentFile({
+	const asset = await sdk.uploads.chatAttachment({
 		spaceId: options.spaceId,
 		file,
 		signal: options.signal,

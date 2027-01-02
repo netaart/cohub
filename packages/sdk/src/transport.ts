@@ -1,3 +1,4 @@
+import type { UploadOptions } from "./uploads/transport.js";
 import type { RequestSource } from "@cohub/protocol/provenance";
 import { requestSourceToHeaders } from "@cohub/protocol/provenance";
 import type { CohubEnvironment } from "./environment.js";
@@ -84,6 +85,7 @@ export type CohubClientOptions = {
   app?: AppRuntimeModeConfig;
   /** Optional X-Cohub-Source-* headers (static or per-request getter). */
   requestSource?: RequestSource | null | (() => RequestSource | null | undefined);
+  uploads?: UploadOptions;
   localWorkspace?: LocalWorkspaceResolver;
 };
 
@@ -206,7 +208,10 @@ export class HttpTransport {
     promise: Promise<string | null>;
   } | null = null;
 
+  readonly uploads?: UploadOptions;
+
   constructor(options: CohubClientOptions = {}) {
+    this.uploads = options.uploads;
     this.baseUrl = resolveApiBaseUrl(options);
     this.fetcher = options.fetch ?? fetch;
     this.getAccessToken = options.getAccessToken;

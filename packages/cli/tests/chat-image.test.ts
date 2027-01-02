@@ -27,8 +27,8 @@ async function upload(name: string, data: Buffer) {
   await writeFile(path, data);
   const sent: Array<{ mimeType: string; filename?: string; type: string }> = [];
   const client = {
-    publicAssets: {
-      uploadChatAttachment: async (input: { file: Blob; mimeType: string; filename?: string }) => {
+    uploads: {
+      chatAttachment: async (input: { file: Blob; mimeType: string; filename?: string }) => {
         sent.push({ mimeType: input.mimeType, filename: input.filename, type: input.file.type });
         return { purpose: "chat_attachment", objectKey: "k", publicUrl: "https://public.example/k" };
       },

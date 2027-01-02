@@ -634,10 +634,20 @@ async function handleDraftDrop(event: DragEvent) {
 				{#if activeSessionId}
 					<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={runsLocalHarnesses(host.runtimeCatalog)} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
 				{/if}
+				{#if host.canSkipImport}
+					<div class="chat-gutter-x">
+						<div class="mx-auto flex max-w-[var(--chat-content-max-width)] items-center justify-between gap-2 text-[12px] text-text-secondary" role="status">
+							{m.attach_status_importing({}, { locale })}
+							<button type="button" class="min-h-8 cursor-pointer text-text-primary underline underline-offset-2" onclick={host.sendAttachmentLinks}>{m.attach_send_links({}, { locale })}</button>
+						</div>
+					</div>
+				{/if}
 				<SessionComposer
 					bind:value={composerInput}
 					disabled={!activeSessionState && !isNewSessionRoute}
 					sending={host.sending}
+					oncancelsend={host.cancelPendingSend}
+					importing={host.importingAttachments}
 					isRunning={host.activeSessionIsRunning}
 					aborting={host.aborting}
 					streamError={host.composerNotice}

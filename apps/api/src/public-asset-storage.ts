@@ -377,6 +377,12 @@ export const assertPublicAssetUploadFile = (input: {
 const servesAsAttachment = (purpose: PublicAssetPurpose) =>
   purpose === "chat_attachment" || purpose === "app_source";
 
+export const assetUploadMetadata = (purpose: PublicAssetPurpose, file: CreatePublicAssetUploadInput["file"]) => ({
+  contentType: normalizeUploadMimeType(purpose, file),
+  cacheControl: IMMUTABLE_PUBLIC_CACHE_CONTROL,
+  contentDisposition: servesAsAttachment(purpose) ? chatAttachmentContentDisposition(file.filename) : undefined,
+});
+
 type PublicAssetPlanInput = {
   purpose: PublicAssetPurpose;
   userUuid: string;
@@ -403,11 +409,7 @@ const signPutUrl = (input: PublicAssetPlanInput, objectKey: string, mimeType: st
   const signed = createUserUploadPutUrl({
     kind: "chat_attachment",
     objectKey,
-    contentType: mimeType,
-    cacheControl: IMMUTABLE_PUBLIC_CACHE_CONTROL,
-    ...(servesAsAttachment(input.purpose)
-      ? { contentDisposition: chatAttachmentContentDisposition(input.file.filename) }
-      : {}),
+    ...assetUploadMetadata(input.purpose, input.file),
   });
   return { ...signed, publicUrl: buildChatAttachmentPublicUrl(objectKey) };
 };

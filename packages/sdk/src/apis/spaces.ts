@@ -1,3 +1,5 @@
+import { uploadEntries, type SpaceUploadOptions } from "../uploads/space.js";
+import { delay, retryUpload } from "../uploads/transport.js";
 import { listDirectory, type FileListOptions } from "./file-list.js";
 import type { SpaceFsTreePage } from "../types.js";
 import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
@@ -767,6 +769,37 @@ export class SpaceFilesApi {
         signal: options.signal,
       },
     );
+  }
+
+  uploadEntries(input: SpaceUploadOptions) {
+    return uploadEntries(this.transport, this.spaceId, this, input);
+  }
+
+  getUploadStatus(uploadId: string, options: { signal?: AbortSignal } = {}) {
+    return this.transport.request<SpaceFsCompleteUploadResponse | { phase: "queued" | "importing" }>(
+      `/api/spaces/${this.spaceId}/fs/uploads/${encodeURIComponent(uploadId)}/status`,
+      { signal: options.signal, cache: "no-store" },
+    );
+  }
+
+  /** Start once; subsequent calls attach to the same import even after a lost response. */
+  async finishUpload(uploadId: string, input: SpaceFsCompleteUploadInput, options: {
+    signal?: AbortSignal; onPhase?: (phase: "queued" | "importing") => void;
+  } = {}) {
+    const deadline = AbortSignal.timeout(60 * 60_000);
+    const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+    let state = await retryUpload(signal, () => this.transport.request<SpaceFsCompleteUploadResponse | { phase: "queued" | "importing" }>(
+      `/api/spaces/${this.spaceId}/fs/uploads/${encodeURIComponent(uploadId)}/complete?async=1`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) },
+    ));
+    while ("phase" in state) {
+      options.onPhase?.(state.phase);
+      const before = Date.now();
+      state = await retryUpload(signal, () => this.getUploadStatus(uploadId, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }));
+      if ("phase" in state && Date.now() - before < 500) await delay(500, signal);
+    }
+    return state;
   }
 
   completeUpload(uploadId: string, input: SpaceFsCompleteUploadInput) {

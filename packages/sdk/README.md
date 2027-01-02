@@ -151,6 +151,32 @@ realtime, resolved URLs are remembered per user across reloads, confirmed in the
 background and dropped when the file changes; call `clearFileUrlCache()` on
 sign-out.
 
+## Uploads
+
+Both `createCohubClient` and `createHttpClient` expose `uploads`. For an immediate upload, pass a browser `File`, a `Blob` with `filename` and `mimeType`, or `await openAsBlob(path)` from `node:fs`. Use `uploads.chatAttachment`, `uploads.generationInput` or `uploads.appSource` (the latter also requires `spaceId` and a UUID `sessionId`). The receipt contains `transferId`, `purpose`, `objectKey` and `publicUrl`, not a temporary PUT credential. Treat a committed URL as public to anyone with the link.
+
+```ts
+const asset = await client.uploads.chatAttachment({ file, signal, onProgress: render });
+```
+
+For draft attachments, create tasks on selection and keep them outside the view. This **transfers bytes immediately** but does not assemble a publicly accessible object until commit. If files must stay on-device until send, call the immediate API only at send time.
+
+```ts
+const tasks = files.map(file => client.uploads.prepareChatAttachment({ file }));
+const unsubscribe = tasks.map(task => task.subscribe(render));
+
+// In the send handler, wait for every file to stage before publishing any.
+const assets = await client.uploads.commitAll(tasks, { signal: sendSignal });
+// On view teardown (not a cancellation):
+unsubscribe.forEach(stop => stop());
+```
+
+- `task.getSnapshot()` returns a stable snapshot. `subscribe` emits the current snapshot immediately. `loadedBytes` includes in-flight bytes; only `confirmedBytes` have been acknowledged. `speed` is bytes/second. Neither a full bar nor `staged` means the object is available: await `task.commit()` for its receipt. Concurrent commits share a promise.
+- `pause()` / `resume()` preserve confirmed parts, `retry()` restarts a failed task and `cancel()` discards an uncommitted draft. Aborting `commitAll` stops waiting, **not** the individual tasks. Publication already started cannot be undone; a batch is not a transaction. Completed siblings keep their receipts. Retry the failed task and call `commitAll` again. No upload method sends a message.
+- To resume after a process restart, save `onCheckpoint` values for multipart tasks, scoped by API, user and draft. Pass the latest `checkpoint` with the same immutable file and options on re-selection. The SDK verifies the confirmed ranges using Web Crypto and matches server receipts. Drop checkpoints after completion, cancellation, expiry or `upload_source_changed`. A tab cannot upload while closed.
+- `uploads: { concurrency, idleTimeoutMs, put }` in client options configures the shared scheduler. The optional `put({url, headers, body, signal, onProgress})` adapter must honor cancellation, report cumulative bytes per attempt, reject failed responses with `UploadError`, and return the exact `{ etag }` for a part. Do not add API auth to storage requests. Without an adapter browsers use XHR and other runtimes use fetch (progress at part boundaries). A custom `file: {size, read(start, end, signal)}` must return a repeatable `Promise<Blob>` for the requested half-open interval.
+- `space.files.uploadEntries({destination, entries, signal, onProgress})` takes `{file, name, relativePath, size}` entries or `{downloadUrl, transferId, name, relativePath, size}` from an existing receipt. It batches, uploads, and waits for guarded installation. Low-level clients can use `finishUpload` and `getUploadStatus`. Existing `publicAssets` and inline `files.upload` contracts remain supported. See [the HTTP contract](https://github.com/netaart/cohub/blob/main/docs/upload-protocol.md) for non-JS clients.
+
 ## Chat images
 
 Models take JPEG, PNG, GIF and WebP only. In the browser, prepare an image
@@ -162,7 +188,7 @@ import { prepareImage } from "@neta-art/cohub/media";
 
 const prepared = await prepareImage(file, { maxEdge: 1984 });
 if (prepared.kind === "image") {
-	await client.publicAssets.uploadChatAttachment({ file: prepared.blob, mimeType: prepared.mimeType, filename: prepared.name });
+	await client.uploads.chatAttachment({ file: prepared.blob, mimeType: prepared.mimeType, filename: prepared.name });
 } else {
 	// "not_raster" (SVG, PDF…) or "undecodable" (TIFF outside Safari): upload `file` as a file.
 }

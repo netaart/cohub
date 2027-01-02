@@ -29,6 +29,7 @@ import { AppRealtimeApi } from "./apis/app-realtime.js";
 import { PublicInviteApi } from "./apis/invitations.js";
 import { ReferralsApi } from "./apis/referrals.js";
 import { GiftsApi } from "./apis/gifts.js";
+import { UploadsApi } from "./uploads/index.js";
 import { HttpTransport, sanitizeAccessToken, type CohubClientOptions } from "./transport.js";
 import { ensureRealtimeConnected } from "./realtime.js";
 import { createWebsocketClient, type WebsocketClientState, type WebsocketEventPayload } from "./websocket.js";
@@ -68,6 +69,7 @@ export class CohubClient {
   readonly models: ModelsApi;
   readonly prompts: PromptsApi;
   readonly skills: SkillsApi;
+  readonly uploads: UploadsApi;
   readonly publicAssets: PublicAssetsApi;
   readonly sessionAccess: SessionAccessApi;
   readonly search: SearchApi;
@@ -175,6 +177,7 @@ export class CohubClient {
     this.models = new ModelsApi(this.transport);
     this.prompts = new PromptsApi(this.transport);
     this.skills = new SkillsApi(this.transport);
+    this.uploads = new UploadsApi(this.transport);
     this.publicAssets = new PublicAssetsApi(this.transport);
     this.sessionAccess = new SessionAccessApi(this.transport);
     this.search = new SearchApi(this.transport);

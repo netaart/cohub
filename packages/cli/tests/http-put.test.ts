@@ -6,7 +6,6 @@ import { afterEach, test } from "node:test";
 import { HttpPutError, putLocalFile } from "../src/http-put.js";
 
 const tempDirs: string[] = [];
-const noSleep = { delayMs: 0, sleep: async () => {} };
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
@@ -46,7 +45,6 @@ test("sets content-length and retries transient PUT failures", async () => {
       }
       return new Response(null, { status: 200 });
     },
-    ...noSleep,
   });
   assert.equal(attempts, 3);
   assert.deepEqual(lengths, [String(file.size), String(file.size), String(file.size)]);
@@ -65,7 +63,6 @@ test("does not retry 403", async () => {
         attempts += 1;
         return new Response("no", { status: 403 });
       },
-      ...noSleep,
     }),
     (error: unknown) => error instanceof HttpPutError && error.status === 403 && attempts === 1,
   );

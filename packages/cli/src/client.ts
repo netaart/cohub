@@ -22,6 +22,7 @@ const clientOptions = (options?: ClientOptions) => {
         throw error;
       }
     },
+    uploads: { concurrency: 4 },
     localWorkspace: resolveLocalWorkspace,
     onUnauthorized: ({ matchesRejectedToken }: UnauthorizedContext) => {
       if (failedRefresh && matchesRejectedToken(failedRefresh.rejectedToken)) throw failedRefresh.error;

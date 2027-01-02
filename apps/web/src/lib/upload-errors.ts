@@ -7,18 +7,6 @@ import { formatByteLimit } from "#lib/format-bytes.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 
-/** A direct PUT to object storage failed; `status` is 0 when the connection dropped. */
-export class UploadTransferError extends Error {
-	override name = "UploadTransferError";
-	readonly status: number;
-	constructor(status: number) {
-		super(
-			status ? `Upload failed (${status})` : "Upload failed: network error",
-		);
-		this.status = status;
-	}
-}
-
 export const uploadFileLimitLabel = () =>
 	formatByteLimit(UPLOAD_MAX_FILE_BYTES);
 
@@ -26,10 +14,14 @@ export const exceedsUploadFileLimit = (file: Blob) =>
 	file.size > UPLOAD_MAX_FILE_BYTES;
 
 /** The structured fields an SDK `HttpError` carries from an api rejection. */
-type CodedError = { code?: unknown; body?: { retryAfterSeconds?: unknown } };
+type CodedError = {
+	code?: unknown;
+	retryAfterSeconds?: number;
+	body?: { retryAfterSeconds?: unknown };
+};
 
 function retryAfterMinutes(error: CodedError) {
-	const seconds = error.body?.retryAfterSeconds;
+	const seconds = error.retryAfterSeconds ?? error.body?.retryAfterSeconds;
 	return typeof seconds === "number" && seconds > 0
 		? Math.ceil(seconds / 60)
 		: null;
@@ -43,10 +35,14 @@ export function describeUploadError(
 	error: unknown,
 	locale: Locale,
 ): string | null {
-	if (error instanceof UploadTransferError)
-		return error.status === 0 ? m.upload_error_network({}, { locale }) : null;
 	if (typeof error !== "object" || error === null) return null;
 	const coded = error as CodedError;
+	if (coded.code === "upload_timeout" || coded.code === "upload_network_error")
+		return m.upload_error_network({}, { locale });
+	if (coded.code === "upload_source_changed")
+		return m.upload_error_source_changed({}, { locale });
+	if (coded.code === "upload_expired")
+		return m.upload_error_expired({}, { locale });
 	if (coded.code === UPLOAD_ERROR_FILE_TOO_LARGE)
 		return m.upload_error_file_too_large(
 			{ limit: uploadFileLimitLabel() },

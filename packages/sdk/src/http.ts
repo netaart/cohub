@@ -4,6 +4,8 @@ import { GenerationsApi } from "./apis/generations.js";
 import { ModelsApi } from "./apis/models.js";
 import { PromptsApi } from "./apis/prompts.js";
 import { SkillsApi } from "./apis/skills.js";
+import { UploadsApi } from "./uploads/index.js";
+export { UploadsApi, UploadError, type TransferAsset, type UploadInput, type UploadSource, type UploadCheckpoint, type UploadPhase, type UploadSnapshot, type UploadTask, type UploadOptions, type UploadPut } from "./uploads/index.js";
 import { PublicAssetsApi } from "./apis/public-assets.js";
 import { SearchApi } from "./apis/search.js";
 import { ReferencesApi } from "./apis/references.js";
@@ -39,6 +41,7 @@ export class CohubHttpClient {
   readonly models: ModelsApi;
   readonly prompts: PromptsApi;
   readonly skills: SkillsApi;
+  readonly uploads: UploadsApi;
   readonly publicAssets: PublicAssetsApi;
   readonly sessionAccess: SessionAccessApi;
   readonly search: SearchApi;
@@ -82,6 +85,7 @@ export class CohubHttpClient {
     this.models = new ModelsApi(this.transport);
     this.prompts = new PromptsApi(this.transport);
     this.skills = new SkillsApi(this.transport);
+    this.uploads = new UploadsApi(this.transport);
     this.publicAssets = new PublicAssetsApi(this.transport);
     this.sessionAccess = new SessionAccessApi(this.transport);
     this.search = new SearchApi(this.transport);
@@ -110,6 +114,8 @@ export class CohubHttpClient {
 export const createHttpClient = (options?: CohubClientOptions) =>
   new CohubHttpClient(options);
 
+export type { SpaceUploadOptions, SpaceUploadProgress, SpaceUploadEntry } from "./uploads/space.js";
+export { putSignedUpload } from "./uploads/transport.js";
 export { HttpTransport, HttpError };
 export type { CohubClientOptions, Fetch };
 export * from "./types.js";

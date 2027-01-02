@@ -114,6 +114,7 @@ Every module below is a property on the `CohubClient` object built in `packages/
 | `models` | LLM and multimodal model catalog and pricing |
 | `prompts` | Prompt templates |
 | `skills` | Skills available to slash commands |
+| `uploads` | Resumable direct uploads, attachment staging, progress and cancellation |
 | `publicAssets` | Uploads for public assets, App sources, attachments and Board previews |
 | `sessionAccess` | Per-Chat access policy |
 | `search` | Search Spaces, Chats and label items |
@@ -134,6 +135,20 @@ Every module below is a property on the `CohubClient` object built in `packages/
 | `navigation` | Ask the host to open an App or route |
 | `auth` | Sign-in helpers and `authorize()` for App runtime grants |
 | `app` | App runtime surface: realtime, callable methods, window state, appearance, composer, commerce |
+
+### Large uploads
+
+Pass a browser `File` or Node's `openAsBlob` from `node:fs`. To wait until send, call `await client.uploads.chatAttachment({ file })` in the send handler. For a head start, create a task on selection:
+
+```ts
+const task = client.uploads.prepareChatAttachment({ file });
+const stop = task.subscribe(render);
+// On send. For multiple files use client.uploads.commitAll(tasks, { signal }).
+const asset = await task.commit();
+stop();
+```
+
+Staging transfers bytes to storage immediately but doesn't assemble a public object until commit. Anyone with the committed `publicUrl` can access the asset. Unsubscribing does not cancel the task; use `task.cancel()` on removal. `pause()` / `resume()` retain confirmed parts. For recovery after reload, save the `onCheckpoint` value and supply `checkpoint` after reselecting the original file. Uploading does not dispatch a message.
 
 Inside a Space client:
 

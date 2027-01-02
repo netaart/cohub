@@ -61,7 +61,7 @@ const sandboxBashQueueEvents = new QueueEvents(COHUB_AGENT_TURNS_QUEUE, {
   connection: createBullmqConnectionOptions(config.bullmqRedisUrl),
 });
 
-export async function enqueueSandboxUploadFilesJob(input: Omit<SandboxBashUploadJobData, "requestId" | "trace">) {
+export async function startSandboxUploadFilesJob(input: Omit<SandboxBashUploadJobData, "requestId" | "trace">) {
   // Keep atomic uploads on a distinct job name: an older agent must reject the
   // job rather than execute the legacy unconditional mv path during rollout.
   const jobName = input.materialize === "atomic" ? AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME : AGENT_SANDBOX_BASH_JOB_NAME;
@@ -81,6 +81,26 @@ export async function enqueueSandboxUploadFilesJob(input: Omit<SandboxBashUpload
     ...defaultJobRetention,
   });
 
+  return job;
+}
+
+export async function pollSandboxUpload(jobId: string, waitMs: number) {
+  const job = await sandboxBashQueue.getJob(jobId);
+  if (!job) return null;
+  try {
+    return await job.waitUntilFinished(sandboxBashQueueEvents, waitMs);
+  } catch {
+    const latest = await sandboxBashQueue.getJob(jobId);
+    if (!latest) return null;
+    const state = await latest.getState();
+    if (state === "completed") return latest.returnvalue;
+    if (state === "failed") throw new Error(latest.failedReason);
+    return { phase: state === "active" ? "importing" : "queued" } as const;
+  }
+}
+
+export async function enqueueSandboxUploadFilesJob(input: Omit<SandboxBashUploadJobData, "requestId" | "trace">) {
+  const job = await startSandboxUploadFilesJob(input);
   try {
     return await job.waitUntilFinished(sandboxBashQueueEvents, 60 * 60 * 1000) as SandboxBashUploadJobResult;
   } catch (error) {

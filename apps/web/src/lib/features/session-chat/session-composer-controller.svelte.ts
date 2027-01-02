@@ -1,7 +1,6 @@
 import {
 	type ComposerAttachment,
 	type ComposerFileAttachment,
-	type ComposerImageAttachment,
 	createComposerAttachmentId,
 	isComposerImageFile,
 	isSupportedComposerAttachmentFile,
@@ -23,9 +22,8 @@ import {
 	uploadFileLimitLabel,
 } from "#lib/upload-errors.ts";
 
-export function revokeComposerAttachmentPreview(
-	attachment: ComposerAttachment,
-) {
+export function releaseComposerAttachment(attachment: ComposerAttachment) {
+	if (attachment.kind !== "text") attachment.upload?.cancel();
 	if (attachment.kind === "image") URL.revokeObjectURL(attachment.previewUrl);
 }
 
@@ -61,9 +59,21 @@ function rejectionNotices(
 	return notices;
 }
 
+type AttachmentDraft = { items: ComposerAttachment[] };
+const parked = new Map<
+	string,
+	{ draft: AttachmentDraft; timer: ReturnType<typeof setTimeout> }
+>();
+
+function discard(draft: AttachmentDraft) {
+	for (const item of draft.items) releaseComposerAttachment(item);
+	draft.items = [];
+}
+
 export function createSessionComposerController() {
 	let input = $state("");
-	let attachments = $state<ComposerAttachment[]>([]);
+	let draft = $state<AttachmentDraft>({ items: [] });
+	let scope: string | null = null;
 	let sending = $state(false);
 	let aborting = $state(false);
 	let error = $state("");
@@ -86,69 +96,41 @@ export function createSessionComposerController() {
 		errorHref = href;
 	}
 
+	// Scope keys include user, Space and Session. Leave File handles in memory, not in IndexedDB.
+	function switchDraft(key: string | null, carry = false) {
+		if (scope === key) return;
+		if (!carry) {
+			if (scope && draft.items.length) {
+				const previous = scope;
+				const parkedDraft = draft;
+				const timer = setTimeout(
+					() => {
+						if (parked.get(previous)?.draft === parkedDraft)
+							parked.delete(previous);
+						discard(parkedDraft);
+					},
+					24 * 60 * 60 * 1000,
+				);
+				parked.set(previous, { draft, timer });
+			}
+			const saved = key ? parked.get(key) : null;
+			if (saved && key) {
+				clearTimeout(saved.timer);
+				parked.delete(key);
+			}
+			draft = saved?.draft ?? { items: [] };
+			clearError();
+		}
+		scope = key;
+	}
+
 	function setAttachments(next: ComposerAttachment[]) {
-		attachments = next;
-	}
-
-	function setUploading(kind: "file" | "image") {
-		attachments = attachments.map((attachment) =>
-			attachment.kind === kind
-				? { ...attachment, status: "uploading" as const, progress: 0 }
-				: attachment,
-		);
-	}
-
-	function setAttachmentUploadProgress(id: string, progress: number) {
-		const normalizedProgress = Math.round(Math.max(0, Math.min(100, progress)));
-		const current = attachments.find(
-			(
-				attachment,
-			): attachment is ComposerFileAttachment | ComposerImageAttachment =>
-				(attachment.kind === "file" || attachment.kind === "image") &&
-				attachment.id === id,
-		);
-		if (
-			!current ||
-			(current.status === "uploading" &&
-				current.progress === normalizedProgress)
-		)
-			return;
-		attachments = attachments.map((attachment) =>
-			attachment === current
-				? {
-						...attachment,
-						status: "uploading" as const,
-						progress: normalizedProgress,
-					}
-				: attachment,
-		);
-	}
-
-	function setAttachmentFinalizing(id: string) {
-		attachments = attachments.map((attachment) =>
-			(attachment.kind === "file" || attachment.kind === "image") &&
-			attachment.id === id
-				? { ...attachment, status: "finalizing" as const, progress: 100 }
-				: attachment,
-		);
-	}
-
-	function setUploadedImageUrls(imageUrls: Map<string, string>) {
-		attachments = attachments.map((attachment) =>
-			attachment.kind === "image" && imageUrls.has(attachment.id)
-				? {
-						...attachment,
-						status: "finalizing" as const,
-						progress: 100,
-						uploadedUrl: imageUrls.get(attachment.id) ?? attachment.uploadedUrl,
-					}
-				: attachment,
-		);
+		draft.items = next;
 	}
 
 	function clearDraft() {
 		input = "";
-		attachments = [];
+		draft.items = [];
 	}
 
 	function restoreDraft(
@@ -156,19 +138,12 @@ export function createSessionComposerController() {
 		nextAttachments: ComposerAttachment[],
 	) {
 		input = nextInput;
-		attachments = nextAttachments;
-	}
-
-	function markAttachmentUploadsFailed() {
-		attachments = attachments.map((attachment) =>
-			attachment.kind === "file" || attachment.kind === "image"
-				? { ...attachment, status: "failed" as const, progress: undefined }
-				: attachment,
-		);
+		draft.items = nextAttachments;
 	}
 
 	async function handlePickAttachments(
 		files: FileList | File[] | LocalUploadEntry[] | null,
+		uploadedUrl?: string,
 	): Promise<ComposerAttachment[]> {
 		if (!files) return [];
 		const locale = getLocale();
@@ -195,7 +170,7 @@ export function createSessionComposerController() {
 		);
 		const notices = rejectionNotices(tooLarge, empty, locale);
 
-		const remainingSlots = MAX_COMPOSER_ATTACHMENTS - attachments.length;
+		const remainingSlots = MAX_COMPOSER_ATTACHMENTS - draft.items.length;
 		if (attachable.length > 0 && remainingSlots <= 0) {
 			notices.unshift(
 				m.attach_limit_reached({ max: MAX_COMPOSER_ATTACHMENTS }, { locale }),
@@ -216,72 +191,71 @@ export function createSessionComposerController() {
 		const acceptedEntries = attachable.slice(0, Math.max(0, remainingSlots));
 		if (acceptedEntries.length === 0) return [];
 
-		try {
-			const nextAttachments = await Promise.all(
-				acceptedEntries.map(async (entry): Promise<ComposerAttachment> => {
-					const { file, relativePath } = entry;
-					const fallbackFileAttachment = (): ComposerFileAttachment => ({
-						kind: "file",
-						id: createComposerAttachmentId(file),
-						name: file.name,
-						relativePath,
-						mediaType: file.type || null,
-						file,
-						size: file.size,
+		const origin = draft;
+		const placeholders = acceptedEntries.map(
+			({ file, relativePath }): ComposerFileAttachment => ({
+				kind: "file",
+				id: createComposerAttachmentId(file),
+				name: file.name,
+				relativePath,
+				mediaType: file.type || null,
+				file,
+				size: file.size,
+				status:
+					isSupportedComposerAttachmentFile(file) &&
+					(isSupportedComposerImageFile(file) ||
+						file.size <= MAX_COMPOSER_TEXT_ATTACHMENT_BYTES)
+						? "preparing"
+						: "ready",
+			}),
+		);
+		origin.items.push(...placeholders);
+		// Decode one image at a time. A large raster can require many times its file size in RAM.
+		for (const placeholder of placeholders) {
+			if (
+				placeholder.status !== "preparing" ||
+				!origin.items.some((item) => item.id === placeholder.id)
+			)
+				continue;
+			const { file, id } = placeholder;
+			let result: ComposerAttachment;
+			try {
+				if (isComposerImageFile(file)) {
+					const image = await prepareChatImageAttachment(file);
+					result = {
+						...image,
+						kind: "image",
+						id,
 						status: "ready",
-					});
-					if (!isSupportedComposerAttachmentFile(file))
-						return fallbackFileAttachment();
-					if (!isComposerImageFile(file)) {
-						return file.size > MAX_COMPOSER_TEXT_ATTACHMENT_BYTES
-							? fallbackFileAttachment()
-							: await readComposerTextAttachment(file);
-					}
-					if (!isSupportedComposerImageFile(file))
-						return fallbackFileAttachment();
-					try {
-						const compressed = await prepareChatImageAttachment(file);
-						return {
-							kind: "image",
-							id: createComposerAttachmentId(file),
-							name: compressed.name,
-							mediaType: compressed.mediaType,
-							file: compressed.file,
-							previewUrl: compressed.previewUrl,
-							size: compressed.size,
-							width: compressed.width,
-							height: compressed.height,
-							status: "ready",
-						} satisfies ComposerImageAttachment;
-					} catch (error) {
-						console.warn("[composer] image preprocessing failed", {
-							name: file.name,
-							type: file.type,
-							size: file.size,
-							error,
-						});
-						return fallbackFileAttachment();
-					}
-				}),
-			);
-			attachments = [...attachments, ...nextAttachments];
-			return nextAttachments;
-		} catch (error) {
-			console.warn("[composer] failed to read attachment", error);
-			setError(m.attach_read_failed({}, { locale }));
-			return [];
+						uploadedUrl,
+					};
+				} else result = { ...(await readComposerTextAttachment(file)), id };
+			} catch {
+				if (!isComposerImageFile(file)) {
+					origin.items = origin.items.filter((item) => item.id !== id);
+					if (origin === draft) setError(m.attach_read_failed({}, { locale }));
+					continue;
+				}
+				result = { ...placeholder, status: "ready" };
+			}
+			const index = origin.items.findIndex((item) => item.id === id);
+			if (index === -1) releaseComposerAttachment(result);
+			else origin.items[index] = result;
 		}
+		return origin.items.filter((item) =>
+			placeholders.some((p) => p.id === item.id),
+		);
 	}
 
 	function handleRemoveAttachment(id: string) {
-		const removed = attachments.find((attachment) => attachment.id === id);
-		if (removed) revokeComposerAttachmentPreview(removed);
-		attachments = attachments.filter((attachment) => attachment.id !== id);
+		const removed = draft.items.find((item) => item.id === id);
+		if (removed) releaseComposerAttachment(removed);
+		draft.items = draft.items.filter((item) => item.id !== id);
 	}
 
 	function dispose() {
-		for (const attachment of attachments)
-			revokeComposerAttachmentPreview(attachment);
+		if (scope) switchDraft(null);
+		else discard(draft);
 	}
 
 	return {
@@ -292,10 +266,10 @@ export function createSessionComposerController() {
 			input = value;
 		},
 		get attachments() {
-			return attachments;
+			return draft.items;
 		},
 		set attachments(value: ComposerAttachment[]) {
-			attachments = value;
+			draft.items = value;
 		},
 		get sending() {
 			return sending;
@@ -321,13 +295,9 @@ export function createSessionComposerController() {
 		clearError,
 		setError,
 		setAttachments,
-		setUploading,
-		setAttachmentUploadProgress,
-		setAttachmentFinalizing,
-		setUploadedImageUrls,
+		switchDraft,
 		clearDraft,
 		restoreDraft,
-		markAttachmentUploadsFailed,
 		handlePickAttachments,
 		handleRemoveAttachment,
 		dispose,

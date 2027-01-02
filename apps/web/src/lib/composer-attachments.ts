@@ -1,4 +1,5 @@
 import type { ContentBlock } from "@cohub/protocol/core";
+import type { UploadTask } from "@neta-art/cohub";
 import { isPreparableImageFile } from "@neta-art/cohub/media";
 
 export const MAX_COMPOSER_ATTACHMENTS = 14;
@@ -94,11 +95,7 @@ function getFileExtension(name: string) {
 
 export const COMPOSER_ATTACHMENT_ACCEPT = "";
 
-export type ComposerAttachmentUploadStatus =
-	| "ready"
-	| "uploading"
-	| "finalizing"
-	| "failed";
+export type ComposerAttachmentUploadStatus = "preparing" | "ready";
 
 export type ComposerImageAttachment = {
 	kind: "image";
@@ -112,7 +109,7 @@ export type ComposerImageAttachment = {
 	width?: number;
 	height?: number;
 	status: ComposerAttachmentUploadStatus;
-	progress?: number;
+	upload?: UploadTask;
 };
 
 export type ComposerTextAttachment = {
@@ -133,7 +130,7 @@ export type ComposerFileAttachment = {
 	file: File;
 	size: number;
 	status: ComposerAttachmentUploadStatus;
-	progress?: number;
+	upload?: UploadTask;
 };
 
 export type ComposerAttachment =

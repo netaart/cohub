@@ -107,10 +107,6 @@ import {
 } from "#lib/model-catalog.ts";
 import { liveOffer, multiplierLabel } from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
-import {
-	uploadChatAttachmentFile,
-	uploadChatImageDurable,
-} from "#lib/public-asset-images.ts";
 import { createRelatedSessions } from "#lib/related-sessions.ts";
 import { asRecord } from "#lib/resource-kit/core.ts";
 import { sdk } from "#lib/sdk.ts";
@@ -132,7 +128,10 @@ import {
 } from "#lib/session-turn-render.ts";
 import type { NewChatComposerApplyPayload } from "#lib/space-config.ts";
 import { buildSpaceTaskRoute } from "#lib/space-routes.ts";
-import { materializeSpaceEntries } from "#lib/space-upload.ts";
+import {
+	type MaterializeSpaceEntry,
+	materializeSpaceEntries,
+} from "#lib/space-upload.ts";
 import {
 	approvalChoiceKey,
 	readApprovalChoice,
@@ -212,8 +211,12 @@ import {
 } from "./queued-turn-draft.ts";
 import {
 	createSessionComposerController,
-	revokeComposerAttachmentPreview,
+	releaseComposerAttachment,
 } from "./session-composer-controller.svelte.ts";
+import {
+	commitAttachments,
+	stageAttachments,
+} from "./session-composer-uploads.ts";
 import { createSessionGenerationPolicyController } from "./session-generation-policy-controller.svelte.ts";
 import { createSessionGenerationRealtimeController } from "./session-generation-realtime-controller.svelte.ts";
 import {
@@ -455,12 +458,19 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const input = $derived(composer.input);
 	const attachments = $derived(composer.attachments);
 	const sending = $derived(composer.sending);
+	let pendingSend = $state.raw<AbortController | null>(null);
+	let importingAttachments = $state(false);
+	let skipImport = $state.raw<AbortController | null>(null);
+	function cancelPendingSend() {
+		pendingSend?.abort();
+	}
 	const aborting = $derived(composer.aborting);
 	const composerError = $derived(composer.error);
 	const composerErrorCode = $derived(composer.errorCode);
 	const composerNoticeHref = $derived(composer.errorHref);
 	const nextComposerDraftKey = $derived.by(() => {
-		if (sending && activeComposerDraftKey) return activeComposerDraftKey;
+		if (sending && !pendingSend && activeComposerDraftKey)
+			return activeComposerDraftKey;
 		if (isNewSessionRoute)
 			return sessionComposerDraftKey(spaceId, { kind: "new" });
 		if (activeSessionId) {
@@ -1171,7 +1181,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			const preserveInput = preserveComposerInputOnNextDraftKeyChange;
 			preserveComposerInputOnNextDraftKeyChange = false;
 			flushActiveComposerDraft();
+			cancelPendingSend();
 			activeComposerDraftKey = key;
+			composer.switchDraft(key, preserveInput);
 			viewport.setMediaScope(key, { carry: preserveInput });
 			if (preserveInput) {
 				if (key) writeSessionComposerDraftText(key, composer.input);
@@ -1180,6 +1192,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 			composer.input = key ? readSessionComposerDraftText(key) : "";
 		});
+	});
+	$effect(() => {
+		const items = attachments.slice();
+		const mode = composerMode;
+		const key = activeComposerDraftKey;
+		if (key) untrack(() => stageAttachments(items, mode, key));
 	});
 	$effect(() => {
 		const key = activeComposerDraftKey;
@@ -3181,13 +3199,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	async function materializeDurableUrlsToSandbox(
 		opSpaceId: string,
 		sessionId: string | null,
-		entries: Array<{
-			name: string;
-			relativePath: string;
-			size: number;
-			mimeType?: string | null;
-			downloadUrl: string;
-		}>,
+		entries: MaterializeSpaceEntry[],
+		signal: AbortSignal,
 	) {
 		if (entries.length === 0) return [] as string[];
 		// Deduplicate relative paths while keeping each entry's durable metadata.
@@ -3203,6 +3216,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			size: entries[index].size,
 			mimeType: entries[index].mimeType ?? null,
 			downloadUrl: entries[index].downloadUrl,
+			transferId: entries[index].transferId,
 		}));
 		const uploaded = await materializeSpaceEntries({
 			spaceId: opSpaceId,
@@ -3211,92 +3225,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				...(sessionId ? { sessionId } : {}),
 			},
 			entries: payload,
+			signal,
 		});
 		return uploaded.map((file) => file.path);
-	}
-
-	async function uploadComposerFileDurables(
-		opSpaceId: string,
-		sessionId: string | null,
-		fileAttachments: ComposerFileAttachment[],
-	) {
-		if (fileAttachments.length === 0) return new Map<string, string>();
-		composer.setUploading("file");
-		const urls = new Map<string, string>();
-		const results = await Promise.allSettled(
-			fileAttachments.map(async (attachment) => {
-				const asset = await uploadChatAttachmentFile({
-					spaceId: opSpaceId,
-					sessionId: sessionId ?? undefined,
-					file: attachment.file,
-					filename: attachment.name,
-					onProgress: ({ ratio }) =>
-						composer.setAttachmentUploadProgress(
-							attachment.id,
-							Math.round(ratio * 100),
-						),
-				});
-				urls.set(attachment.id, asset.publicUrl);
-				composer.setAttachmentFinalizing(attachment.id);
-			}),
-		);
-		const failed = results.find((result) => result.status === "rejected");
-		if (failed?.status === "rejected") throw failed.reason;
-		return urls;
-	}
-
-	async function uploadComposerImageDurables(
-		opSpaceId: string,
-		sessionId: string | null,
-		imageAttachments: ComposerImageAttachment[],
-	) {
-		if (imageAttachments.length === 0) {
-			return {
-				urls: new Map<string, string>(),
-				fileUrls: new Map<string, string>(),
-				demotedIds: new Set<string>(),
-			};
-		}
-		composer.setUploading("image");
-		const urls = new Map<string, string>();
-		const fileUrls = new Map<string, string>();
-		const demotedIds = new Set<string>();
-		await Promise.all(
-			imageAttachments.map(async (attachment) => {
-				if (attachment.uploadedUrl) {
-					urls.set(attachment.id, attachment.uploadedUrl);
-					composer.setAttachmentFinalizing(attachment.id);
-					return;
-				}
-				try {
-					const { publicUrl, demoted } = await uploadChatImageDurable({
-						spaceId: opSpaceId,
-						sessionId: sessionId ?? undefined,
-						file: attachment.file,
-						mediaType: attachment.mediaType,
-						filename: attachment.name,
-						onProgress: ({ ratio }) =>
-							composer.setAttachmentUploadProgress(
-								attachment.id,
-								Math.round(ratio * 100),
-							),
-					});
-					if (demoted) {
-						demotedIds.add(attachment.id);
-						fileUrls.set(attachment.id, publicUrl);
-					} else urls.set(attachment.id, publicUrl);
-					composer.setAttachmentFinalizing(attachment.id);
-				} catch (error) {
-					demotedIds.add(attachment.id);
-					console.warn("[composer] demoted image file durable failed", {
-						name: attachment.name,
-						error,
-					});
-				}
-			}),
-		);
-		if (urls.size > 0) composer.setUploadedImageUrls(urls);
-		return { urls, fileUrls, demotedIds };
 	}
 
 	function adoptPromptSession(input: {
@@ -3584,22 +3515,24 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		);
 		composer.sending = true;
 		let holdsLock = true;
+		const controller = new AbortController();
+		if (imageAttachments.length) pendingSend = controller;
 		composer.clearError();
 		try {
-			const { urls } = await uploadComposerImageDurables(
-				target.spaceId,
-				target.sessionId,
+			const { urlFor } = await commitAttachments(
 				imageAttachments,
+				activeComposerDraftKey,
+				controller.signal,
 			);
-			if (urls.size !== imageAttachments.length)
-				throw new Error("Failed to upload an image attachment.");
+			controller.signal.throwIfAborted();
+			pendingSend = null;
 			const request = prepareGenerationRequest({
 				model,
 				prompt: text,
 				references: imageAttachments.map((attachment) => ({
 					id: attachment.id,
 					type: "image",
-					url: urls.get(attachment.id) ?? "",
+					url: urlFor(attachment),
 					label: attachment.name,
 				})),
 				parameters,
@@ -3614,11 +3547,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 			await dispatchGeneration({ ...request, count }, target);
 		} catch (error) {
-			composer.setError(
-				error instanceof Error ? error.message : "Generation could not start.",
-			);
+			if (!controller.signal.aborted)
+				composer.setError(
+					describeUploadError(error, getLocale()) ??
+						m.attach_upload_failed({}, { locale: getLocale() }),
+				);
 		} finally {
-			if (holdsLock) composer.sending = false;
+			if (pendingSend === controller) pendingSend = null;
+			if (holdsLock && !pendingSend) composer.sending = false;
 		}
 	}
 
@@ -3675,18 +3611,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				failed = true;
 				continue;
 			}
-			const added = new Set(
-				(await composer.handlePickAttachments([result.value])).map(
-					({ id }) => id,
-				),
-			);
-			composer.setAttachments(
-				composer.attachments.map((attachment) =>
-					attachment.kind === "image" && added.has(attachment.id)
-						? { ...attachment, uploadedUrl: urls[index] }
-						: attachment,
-				),
-			);
+			await composer.handlePickAttachments([result.value], urls[index]);
 		}
 		if (failed)
 			composer.setError(m.attach_read_failed({}, { locale: getLocale() }));
@@ -3706,7 +3631,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			generationSettings.setCount(model.model, view.request.count);
 		} else if (composerMode !== "generate") setComposerMode("generate");
 		for (const attachment of composer.attachments)
-			revokeComposerAttachmentPreview(attachment);
+			releaseComposerAttachment(attachment);
 		composer.restoreDraft(view.request.prompt, []);
 		composer.clearError();
 		focusComposerSoon();
@@ -3870,6 +3795,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	async function handleSend(): Promise<boolean> {
+		if (
+			attachments.some(
+				(item) => item.kind !== "text" && item.status === "preparing",
+			)
+		)
+			return false;
 		if (composerMode === "generate") {
 			await handleDirectGenerationSend();
 			return false;
@@ -3940,7 +3871,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		let targetSessionState = activeSessionState;
 		const isNewChat = !sessionId;
 		const pendingInput = input;
-		const pendingAttachments = attachments;
+		const pendingAttachments = attachments.slice();
+		const controller = new AbortController();
+		if (pendingAttachments.some((item) => item.kind !== "text"))
+			pendingSend = controller;
 		const optimisticTurnId = crypto.randomUUID();
 		const optimisticSystemPromptTurnId = crypto.randomUUID();
 		const clientMessageId = crypto.randomUUID();
@@ -3952,110 +3886,72 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		let text = "";
 		let hadFileUpload = false;
 		let hadImageUpload = false;
+		let draftCleared = false;
 		let uploadCompleted = false;
 		let uploadedReferenceText = "";
-		let uploadedImageUrls = new Map<string, string>();
 		let optimisticTurn: SessionTurnRecord | null = null;
 		let hasActiveTurn = false;
 		try {
-			const fileAttachments = attachments.filter(
-				(attachment): attachment is ComposerFileAttachment =>
-					attachment.kind === "file",
+			const fileAttachments = pendingAttachments.filter(
+				(a): a is ComposerFileAttachment => a.kind === "file",
 			);
-			const imageAttachments = attachments.filter(
-				(attachment): attachment is ComposerImageAttachment =>
-					attachment.kind === "image",
+			const imageAttachments = pendingAttachments.filter(
+				(a): a is ComposerImageAttachment => a.kind === "image",
 			);
 			hadFileUpload = fileAttachments.length > 0;
 			hadImageUpload = imageAttachments.length > 0;
-
-			// Client uploads once to durable public storage.
-			// With space, server materializes from those URLs into sandbox (no second client upload).
-			const [fileDurableUrls, imageUpload] = await Promise.all([
-				uploadComposerFileDurables(opSpaceId, sessionId, fileAttachments),
-				uploadComposerImageDurables(opSpaceId, sessionId, imageAttachments),
-			]);
-			const imageUrls = imageUpload.urls;
-			const demotedImageIds = imageUpload.demotedIds;
-			const demotedImageFileUrls = imageUpload.fileUrls;
-			const durableFileUrls = [
-				...fileDurableUrls.values(),
-				...demotedImageFileUrls.values(),
-			];
-
-			const materializeSource = [
-				...fileAttachments.flatMap((attachment) => {
-					const url = fileDurableUrls.get(attachment.id);
-					if (!url) return [];
-					return [
-						{
-							name: attachment.name,
-							relativePath: attachment.relativePath,
-							size: attachment.size,
-							mimeType: attachment.mediaType,
-							downloadUrl: url,
-						},
-					];
-				}),
-				...imageAttachments.flatMap((attachment) => {
-					const url =
-						imageUrls.get(attachment.id) ??
-						demotedImageFileUrls.get(attachment.id);
-					if (!url) return [];
-					return [
-						{
-							name: attachment.name,
-							relativePath: attachment.name,
-							size: attachment.size,
-							mimeType: attachment.mediaType,
-							downloadUrl: url,
-						},
-					];
-				}),
-			];
-			const sandboxPaths =
-				materializeSource.length > 0 && !isNote && !isChat
-					? await materializeDurableUrlsToSandbox(
-							opSpaceId,
-							sessionId,
-							materializeSource,
-						).catch((error) => {
-							// Durable URL is enough without sandbox.
-							console.warn("[composer] sandbox materialize skipped", error);
-							return [] as string[];
-						})
-					: [];
-
-			// Per-attachment delivery: each binary must have durable URL (image or file).
-			// Sandbox is additive; durable is the always-on channel without space.
-			const undelivered = [
-				...fileAttachments.filter(
-					(attachment) => !fileDurableUrls.has(attachment.id),
-				),
-				...imageAttachments.filter(
-					(attachment) =>
-						!imageUrls.has(attachment.id) &&
-						!demotedImageFileUrls.has(attachment.id),
-				),
-			];
-			if (undelivered.length > 0) {
-				const names = undelivered
-					.map((attachment) => attachment.name)
-					.slice(0, 3)
-					.join(", ");
-				const more =
-					undelivered.length > 3 ? ` +${undelivered.length - 3} more` : "";
-				throw new Error(
-					`Failed to upload ${undelivered.length} attachment${undelivered.length === 1 ? "" : "s"}: ${names}${more}`,
-				);
+			const binaries = [...fileAttachments, ...imageAttachments];
+			const { urlFor, transferIdFor } = await commitAttachments(
+				binaries,
+				activeComposerDraftKey,
+				controller.signal,
+			);
+			controller.signal.throwIfAborted();
+			const durableFileUrls = fileAttachments.map(urlFor);
+			const imageUrls = new Map(imageAttachments.map((a) => [a.id, urlFor(a)]));
+			let sandboxPaths: string[] = [];
+			if (binaries.length && !isNote && !isChat) {
+				importingAttachments = true;
+				const sources = binaries.map((a) => ({
+					name: a.name,
+					relativePath: a.kind === "file" ? a.relativePath : a.name,
+					size: a.size,
+					mimeType: a.mediaType,
+					downloadUrl: urlFor(a),
+					transferId: transferIdFor(a),
+				}));
+				const skip = new AbortController();
+				const showSkip = setTimeout(() => {
+					skipImport = skip;
+				}, 10_000);
+				try {
+					sandboxPaths = await materializeDurableUrlsToSandbox(
+						opSpaceId,
+						sessionId,
+						sources,
+						AbortSignal.any([controller.signal, skip.signal]),
+					);
+				} catch (error) {
+					controller.signal.throwIfAborted();
+					// The confirmed durable URLs remain usable when the Runtime is offline.
+					if (!skip.signal.aborted)
+						console.warn("[composer] sandbox materialize skipped", error);
+				} finally {
+					clearTimeout(showSkip);
+					if (skipImport === skip) skipImport = null;
+				}
 			}
-			uploadedImageUrls = imageUrls;
-			uploadCompleted = true;
-			const userText = input.trim();
-			if (disposed || spaceId !== opSpaceId) {
-				// Host left this space while upload was in flight — drop results.
+			controller.signal.throwIfAborted();
+			if (
+				disposed ||
+				spaceId !== opSpaceId ||
+				activeSessionId !== opSessionIdAtStart
+			)
 				return false;
-			}
+			if (pendingSend === controller) pendingSend = null;
+			importingAttachments = false;
+			uploadCompleted = true;
+			const userText = pendingInput.trim();
 			const pendingViewportContexts = viewport.takeSendSnapshot();
 			// Prefer sandbox paths when available; otherwise durable public URLs.
 			const referenceText = isChat
@@ -4070,14 +3966,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 							.join("\n\n");
 			uploadedReferenceText = referenceText;
 			text = [userText, referenceText].filter(Boolean).join("\n\n");
-			const attachmentBlocks: ContentBlock[] = attachments.flatMap(
+			const attachmentBlocks: ContentBlock[] = pendingAttachments.flatMap(
 				(attachment) => {
 					if (attachment.kind === "file") return [];
 					if (attachment.kind === "text")
 						return [buildComposerTextContentBlock(attachment)];
-					// Image specialization only: durable URL → image content block.
-					// Demoted images keep durable file URL in text refs, no image block.
-					if (demotedImageIds.has(attachment.id)) return [];
 					const url = imageUrls.get(attachment.id);
 					if (!url) return [];
 					return [
@@ -4131,6 +4024,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			// feeling where the message shows in the list but lingers in the input.
 			if (shouldClearComposerDraftAfterSend(isNote ? "note" : "agent")) {
 				composer.clearDraft();
+				draftCleared = true;
 				clearActiveComposerDraft();
 			}
 
@@ -4269,7 +4163,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				}
 				announceAsk(sendResult.ask);
 				for (const attachment of pendingAttachments)
-					revokeComposerAttachmentPreview(attachment);
+					releaseComposerAttachment(attachment);
 				viewport.markSendSucceeded();
 				if (isNewChat && !disposed && spaceId === opSpaceId) {
 					resolvedNewSessionId = sendResult.sessionId;
@@ -4392,13 +4286,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				schedulePostSendRecoveryCheck(sessionId);
 			}
 			for (const attachment of pendingAttachments)
-				revokeComposerAttachmentPreview(attachment);
+				releaseComposerAttachment(attachment);
 			if (isNewChat) {
 				await tick();
 				requestBottomFollow({ immediate: true });
 			}
 			return true;
 		} catch (error) {
+			if (controller.signal.aborted) return false;
 			// Always persist failed draft against the originating space/session key so
 			// a mid-send space switch cannot permanently lose the message.
 			const failedDraftText =
@@ -4424,32 +4319,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 			// Restore input and attachments on failure so user doesn't lose their message
 			viewport.restoreAfterFailedSend();
-			if ((hadFileUpload || hadImageUpload) && uploadCompleted) {
-				composer.restoreDraft(
-					[pendingInput.trim(), uploadedReferenceText]
-						.filter(Boolean)
-						.join("\n\n"),
-					pendingAttachments
-						.filter((attachment) => attachment.kind !== "file")
-						.map((attachment) =>
-							attachment.kind === "image"
-								? {
-										...attachment,
-										status: "ready" as const,
-										uploadedUrl:
-											uploadedImageUrls.get(attachment.id) ??
-											attachment.uploadedUrl,
-									}
-								: attachment,
-						),
-				);
-			} else {
-				composer.restoreDraft(pendingInput, pendingAttachments);
-			}
-			preserveComposerInputOnNextDraftKeyChange = true;
-			if ((hadFileUpload || hadImageUpload) && !uploadCompleted) {
-				composer.markAttachmentUploadsFailed();
-			}
+			// Completed attachment tasks keep their receipts. Do not replace them with temporary paths.
+			const restored =
+				draftCleared && composer.input
+					? joinReturnedDraft([pendingInput], composer.input)
+					: pendingInput;
+			composer.restoreDraft(restored, pendingAttachments);
+			preserveComposerInputOnNextDraftKeyChange =
+				isNewChat && sessionId !== null;
 			const rawSendError =
 				error instanceof Error ? error.message : "Failed to send message";
 			// Safari often surfaces Headers/URL/FormData failures as this opaque TypeError.
@@ -4540,7 +4417,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 			return false;
 		} finally {
-			composer.sending = false;
+			if (pendingSend === controller) {
+				pendingSend = null;
+				importingAttachments = false;
+			}
+			if (!pendingSend && spaceId === opSpaceId) composer.sending = false;
 		}
 	}
 
@@ -4944,7 +4825,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	async function handlePickAttachments(
 		files: FileList | File[] | LocalUploadEntry[] | null,
 	) {
-		await composer.handlePickAttachments(files);
+		if (!sending) await composer.handlePickAttachments(files);
 	}
 
 	async function applyBackgroundComposerPayload(
@@ -5009,6 +4890,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	function handleRemoveAttachment(id: string) {
+		cancelPendingSend();
 		composer.handleRemoveAttachment(id);
 	}
 
@@ -5621,6 +5503,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	function dispose() {
 		if (disposed) return;
 		disposed = true;
+		cancelPendingSend();
 		if (pageHideHandler && typeof window !== "undefined") {
 			window.removeEventListener("pagehide", pageHideHandler);
 			pageHideHandler = null;
@@ -5806,6 +5689,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get attachments() {
 			return attachments;
 		},
+		get cancelPendingSend() {
+			return pendingSend ? cancelPendingSend : undefined;
+		},
+		get importingAttachments() {
+			return importingAttachments;
+		},
+		get canSkipImport() {
+			return !!skipImport;
+		},
+		sendAttachmentLinks: () => skipImport?.abort(),
 		get sending() {
 			return sending;
 		},

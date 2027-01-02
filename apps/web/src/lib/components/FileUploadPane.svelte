@@ -5,10 +5,7 @@ import UploadProgress from "#lib/components/UploadProgress.svelte";
 import { formatBytes } from "#lib/format-bytes.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
-import {
-	type SpaceUploadProgress,
-	uploadSpaceEntries,
-} from "#lib/space-upload.ts";
+import { uploadSpaceEntries } from "#lib/space-upload.ts";
 import type { LocalUploadEntry } from "#lib/upload-entries.ts";
 import {
 	describeUploadError,
@@ -129,7 +126,7 @@ function processNewFiles() {
 		(signature === lastSignature && targetDir === activeTargetDir)
 	)
 		return;
-	if (stage === "importing") {
+	if (busy || stage === "importing") {
 		const duplicate = queuedBatches.some(
 			(batch) => batch.signature === signature && batch.targetDir === targetDir,
 		);
@@ -150,44 +147,6 @@ $effect(() => {
 	void entries.length;
 	queueMicrotask(() => processNewFiles());
 });
-
-function queueItemState(
-	index: number,
-	size: number,
-	progress: SpaceUploadProgress,
-): Pick<UploadItem, "status" | "progress"> {
-	if (progress.stage === "done" || index < progress.importedFiles)
-		return { status: "done", progress: 100 };
-	if (index < progress.completedFiles)
-		return progress.stage === "importing"
-			? { status: "importing", progress: 100 }
-			: { status: "done", progress: 100 };
-	if (index === progress.activeFileIndex)
-		return {
-			status: "uploading",
-			progress:
-				size > 0
-					? Math.round((progress.activeFileUploadedBytes / size) * 100)
-					: 100,
-		};
-	return { status: "pending", progress: undefined };
-}
-
-function applyQueueState(
-	queue: UploadItem[],
-	stateOf: (
-		index: number,
-		item: UploadItem,
-	) => Pick<UploadItem, "status" | "progress">,
-) {
-	const next = new Map(
-		queue.map((item, index) => [item.id, stateOf(index, item)]),
-	);
-	items = items.map((item) => {
-		const state = next.get(item.id);
-		return state ? { ...item, ...state } : item;
-	});
-}
 
 async function uploadAll(batchId: string, uploadTargetDir: string) {
 	if (activeBatchId !== batchId) return;
@@ -220,9 +179,24 @@ async function uploadAll(batchId: string, uploadTargetDir: string) {
 				importedFiles = progress.importedFiles;
 				stage = progress.stage;
 				uploadedBytes = baseBytes + progress.uploadedBytes;
-				applyQueueState(queue, (index, item) =>
-					queueItemState(index, item.file.size, progress),
-				);
+				if (progress.activeFileIndex !== undefined) {
+					const item = queue[progress.activeFileIndex];
+					item.status = "uploading";
+					item.progress = item.file.size
+						? Math.floor(
+								(progress.activeFileUploadedBytes * 100) / item.file.size,
+							)
+						: 100;
+				} else {
+					queue.forEach((item, index) => {
+						if (index < importedFiles) item.status = "done";
+						else if (
+							progress.stage === "importing" &&
+							item.status === "uploading"
+						)
+							item.status = "importing";
+					});
+				}
 			},
 		});
 		if (activeBatchId !== batchId) return;
@@ -239,11 +213,9 @@ async function uploadAll(batchId: string, uploadTargetDir: string) {
 		uploadError = error;
 		// Earlier batches are already saved; refresh so they show up.
 		if (importedFiles > 0) onComplete?.();
-		applyQueueState(queue, (index) =>
-			index < importedFiles
-				? { status: "done", progress: 100 }
-				: { status: "error", progress: undefined },
-		);
+		queue.forEach((item, index) => {
+			item.status = index < importedFiles ? "done" : "error";
+		});
 	} finally {
 		if (uploadController === controller) uploadController = null;
 	}

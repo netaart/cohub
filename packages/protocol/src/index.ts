@@ -4,6 +4,7 @@ export * from "./gifts.js";
 export * from "./app-authorization.js";
 export * from "./attachments.js";
 export * from "./upload.js";
+export * from "./transfer.js";
 export * from "./upload-errors.js";
 export * from "./billing.js";
 export * from "./agent-turn-abort.js";

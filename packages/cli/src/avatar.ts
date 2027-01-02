@@ -115,7 +115,7 @@ export async function uploadChatImageAsset(input: {
 }) {
   const { body, mimeType, width, height } = await normalizeChatImageFile(input.path);
   const extension = mimeType === "image/jpeg" ? "jpg" : mimeType.slice("image/".length);
-  const asset = await input.client.publicAssets.uploadChatAttachment({
+  const asset = await input.client.uploads.chatAttachment({
     spaceId: input.spaceId,
     sessionId: input.sessionId,
     file: new Blob([new Uint8Array(body)], { type: mimeType }),

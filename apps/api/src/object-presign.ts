@@ -46,6 +46,7 @@ export const getBucketPublicEndpoint = (storage: PresignStorageConfig) => {
 };
 
 type PutConditions = {
+  part?: { uploadId: string; partNumber: number };
   contentLength?: number;
   forbidOverwrite?: boolean;
   contentMd5?: string;
@@ -87,6 +88,10 @@ const createPresignedObjectUrl = (
     ...(method === "PUT" ? Object.fromEntries(Object.entries(putConditions?.metadata ?? {}).map(([key, value]) => [`x-amz-meta-${key}`, value])) : {}),
   };
   const signedHeaders = Object.keys(headers).sort().join(";");
+  if (putConditions?.part) {
+    url.searchParams.set("uploadId", putConditions.part.uploadId);
+    url.searchParams.set("partNumber", String(putConditions.part.partNumber));
+  }
   url.searchParams.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256");
   if (storage.includeUnsignedPayloadQuery) {
     url.searchParams.set("X-Amz-Content-Sha256", "UNSIGNED-PAYLOAD");

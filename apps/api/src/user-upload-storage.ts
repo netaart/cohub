@@ -11,7 +11,7 @@ export class UserUploadConfigError extends Error {
   override name = "UserUploadConfigError";
 }
 
-const requireStorage = (kind: UserUploadBucket): PresignStorageConfig & {
+export const requireStorage = (kind: UserUploadBucket): PresignStorageConfig & {
   endpoint: string;
   bucket: string;
   accessKeyId: string;

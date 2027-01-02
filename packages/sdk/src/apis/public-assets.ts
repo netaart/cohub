@@ -1,3 +1,4 @@
+import { uploadPool } from "../uploads/transport.js";
 import type { HttpTransport } from "../transport.js";
 
 export type PublicAssetPurpose =
@@ -99,75 +100,6 @@ function createAbortError() {
   return error;
 }
 
-function uploadWithProgress(input: {
-  method: "PUT";
-  url: string;
-  headers?: Record<string, string>;
-  body: Blob;
-  fileBytes: number;
-  onProgress: (progress: PublicAssetUploadProgress) => void;
-  signal?: AbortSignal;
-}) {
-  return new Promise<void>((resolve, reject) => {
-    if (input.signal?.aborted) {
-      reject(createAbortError());
-      return;
-    }
-
-    const xhr = new XMLHttpRequest();
-    let settled = false;
-    let lastRatio = 0;
-    const handleSignalAbort = () => xhr.abort();
-    const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
-      input.signal?.removeEventListener("abort", handleSignalAbort);
-      callback();
-    };
-    const emitProgress = (loaded: number, total: number) => {
-      const ratio = Math.max(lastRatio, Math.min(1, total > 0 ? loaded / total : 0));
-      lastRatio = ratio;
-      try {
-        input.onProgress({
-          loadedBytes: Math.round(input.fileBytes * ratio),
-          totalBytes: input.fileBytes,
-          ratio,
-        });
-      } catch {
-        // Observers must not be able to interrupt the upload request.
-      }
-    };
-
-    try {
-      xhr.open(input.method, input.url);
-      for (const [key, value] of Object.entries(input.headers ?? {})) {
-        if (/[\r\n\0]/.test(value)) continue;
-        xhr.setRequestHeader(key, value);
-      }
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) emitProgress(event.loaded, event.total);
-      };
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          emitProgress(1, 1);
-          finish(resolve);
-          return;
-        }
-        const detail = xhr.responseText?.trim();
-        finish(() => reject(new Error(
-          `Public asset upload failed: HTTP ${xhr.status}${detail ? ` — ${detail}` : ""}`,
-        )));
-      };
-      xhr.onerror = () => finish(() => reject(new Error("Public asset upload failed")));
-      xhr.onabort = () => finish(() => reject(createAbortError()));
-      input.signal?.addEventListener("abort", handleSignalAbort, { once: true });
-      xhr.send(input.body);
-    } catch (error) {
-      finish(() => reject(error));
-    }
-  });
-}
-
 export class PublicAssetsApi {
   constructor(private readonly transport: HttpTransport) {}
 
@@ -194,29 +126,16 @@ export class PublicAssetsApi {
       },
     }, { signal: input.signal });
     if (input.signal?.aborted) throw createAbortError();
-    let response: Response;
-    if (input.onProgress && typeof XMLHttpRequest === "function") {
-      await uploadWithProgress({
-        method: "PUT",
-        url: plan.asset.uploadUrl,
-        headers: plan.asset.uploadHeaders,
-        body: input.file,
-        fileBytes: input.file.size,
-        onProgress: input.onProgress,
-        signal: input.signal,
-      });
-      return plan.asset;
-    }
-    response = await fetch(plan.asset.uploadUrl, {
-      method: "PUT",
-      headers: plan.asset.uploadHeaders,
-      body: input.file,
-      signal: input.signal,
+    let last = 0;
+    await uploadPool(this.transport).put({
+      url: plan.asset.uploadUrl, headers: plan.asset.uploadHeaders, body: input.file, signal: input.signal,
+      onProgress: input.onProgress && (bytes => {
+        if (bytes <= last) return;
+        last = bytes;
+        try { input.onProgress?.({ loadedBytes: bytes, totalBytes: input.file.size, ratio: bytes / input.file.size }); }
+        catch { /* A listener must not interrupt a transfer. */ }
+      }),
     });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      throw new Error(`Public asset upload failed: HTTP ${response.status}${detail ? ` — ${detail}` : ""}`);
-    }
     return plan.asset;
   }
 
@@ -265,8 +184,7 @@ export class PublicAssetsApi {
       signal: input.signal,
     });
     if ("stored" in plan) return plan.asset;
-    const response = await fetch(plan.asset.uploadUrl, { method: "PUT", headers: plan.asset.uploadHeaders, body: input.file, signal: input.signal });
-    if (!response.ok) throw new Error(`Board preview upload failed: HTTP ${response.status}`);
+    await uploadPool(this.transport).put({ url: plan.asset.uploadUrl, headers: plan.asset.uploadHeaders, body: input.file, signal: input.signal });
     const { purpose, objectKey, publicUrl } = plan.asset;
     return { purpose, objectKey, publicUrl };
   }

@@ -42,6 +42,8 @@ import { buildCreatedDirectoryChanges, buildFileMutationChanges } from "../../sp
 import { dispatchSpaceFsChanged } from "../../space-events.js";
 import {
   beginSpaceUploadComplete,
+  readSpaceImport,
+  saveSpaceImport,
   buildSpaceUploadObjectKey,
   cancelSpaceUploadComplete,
   createPresignedGetUrl,
@@ -58,12 +60,17 @@ import { getSpaceFsCopy, startSpaceFsCopy, type SpaceFsCopyState } from "../../s
 import { redisCommandClient } from "../../redis.js";
 import {
   enqueueSandboxUploadFilesJob,
+  startSandboxUploadFilesJob,
+  pollSandboxUpload,
+  type SandboxBashUploadJobData,
   SandboxUploadConflictError,
   SandboxUploadSizeMismatchError,
   SandboxUploadUnsupportedError,
 } from "../../sandbox-bash-queue.js";
+import { getTransfer } from "../../transfer-session.js";
 import { isAllowedPublicAssetDownloadUrl } from "../../public-asset-storage.js";
 import {
+  TRANSFER_MULTIPART_THRESHOLD,
   INLINE_WRITE_MAX_BYTES,
   UPLOAD_ERROR_BATCH_TOO_LARGE,
   UPLOAD_ERROR_FILE_TOO_LARGE,
@@ -650,7 +657,8 @@ router.post("/uploads", async (c) => {
         mimeType: entry.mimeType ?? null,
         ...(downloadUrl
           ? { downloadUrl }
-          : { objectKey: buildSpaceUploadObjectKey({ spaceId, uploadId, entryId: entry.id }) }),
+          : { objectKey: buildSpaceUploadObjectKey({ spaceId, uploadId, entryId: entry.id }),
+              ...(body.resumable === true && entry.size > TRANSFER_MULTIPART_THRESHOLD ? { transferId: randomUUID() } : {}) }),
       });
     }
 
@@ -667,10 +675,24 @@ router.post("/uploads", async (c) => {
       }
     }
 
-    // Charge quota only after full validation so bad requests cannot consume the window.
-    await consumeUploadQuota(redisCommandClient, user.uuid, { entryCount: entries.length, totalBytes });
+    // Only authenticated, exact chat receipts can credit a sandbox import. Never trust a URL alone.
+    let credit = 0;
+    const credited = new Set<string>();
+    if (destination.kind === "sandbox_tmp") {
+      const candidates = body.entries.filter(e => e.downloadUrl && isUuid(e.transferId));
+      await mapWithConcurrency(candidates, UPLOAD_TARGET_STAT_CONCURRENCY, async entry => {
+        if (!entry.transferId) return;
+        const t = await getTransfer(user.uuid, entry.transferId);
+        if (t?.result?.purpose === "chat_attachment" && t.result.publicUrl === entry.downloadUrl && t.size === entry.size && !credited.has(t.id)) {
+          credited.add(t.id);
+          credit += t.size;
+        }
+      });
+    }
+    await consumeUploadQuota(redisCommandClient, user.uuid, { entryCount: entries.length - credited.size, totalBytes: totalBytes - credit });
 
     const planned = entries.map((entry) => {
+      if (entry.transferId) return { id: entry.id, transferId: entry.transferId };
       if (entry.downloadUrl) {
         return { id: entry.id, downloadUrl: entry.downloadUrl };
       }
@@ -699,6 +721,33 @@ router.post("/uploads", async (c) => {
   }
 });
 
+router.get("/uploads/:uploadId/status", async c => {
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  const spaceId = c.req.param("id");
+  const uploadId = c.req.param("uploadId");
+  if (!spaceId || !requireValidId(spaceId) || !isUuid(uploadId)) return c.json({ message: "upload not found" }, 404);
+  if (!(await hasPermission(user, "file.edit", { spaceId }))) return authzDenied(c);
+  const record = await readSpaceImport(spaceId, uploadId, user.uuid);
+  c.header("Cache-Control", "no-store");
+  if (!record) return c.json({ message: "upload not found" }, 404);
+  if ("result" in record) return c.json(record.result);
+  try {
+    const result = await pollSandboxUpload(record.jobId, 5_000);
+    if (!result) return c.json({ code: "upload_expired", message: "upload expired" }, 410);
+    if ("phase" in result) return c.json(result, 202);
+    const response = { ok: true as const, uploaded: result.uploaded };
+    await saveSpaceImport(spaceId, uploadId, { userId: user.uuid, result: response });
+    return c.json(response);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("upload_size_mismatch:")) return c.json({ code: "upload_size_mismatch", message: "uploaded file size does not match" }, 422);
+    if (message.startsWith("upload_conflict:")) return c.json({ code: "upload_conflict", message: "upload target changed while uploading" }, 409);
+    if (message.startsWith("sandbox_unsupported:")) return c.json({ code: "sandbox_unsupported", message: "sandbox upgrade required" }, 503);
+    return c.json({ code: "upload_import_failed", message: "failed to import files" }, 500);
+  }
+});
+
 router.post("/uploads/:uploadId/complete", async (c) => {
   const user = useAuth(c);
   if (user instanceof Response) return user;
@@ -711,17 +760,22 @@ router.post("/uploads/:uploadId/complete", async (c) => {
   const body = await c.req.json<SpaceFsCompleteUploadInput>().catch(() => null);
   if (!body?.entries?.length || !Array.isArray(body.entries)) return c.json({ message: "entries are required" }, 400);
   if (body.entries.some((entry) => typeof entry.id !== "string")) return c.json({ message: "invalid entries" }, 400);
+  const asyncImport = c.req.query("async") === "1";
+  const manifest = await getSpaceUploadManifest(spaceId, uploadId);
+  if (!manifest || manifest.userId !== user.uuid) return c.json({ message: "upload not found" }, 404);
+  if (asyncImport) {
+    const ids = new Set(body.entries.map(entry => entry.id));
+    if (ids.size !== manifest.entries.length || manifest.entries.some(entry => !ids.has(entry.id))) {
+      return c.json({ code: "upload_incomplete", message: "async import requires the full batch" }, 409);
+    }
+  }
   const completeState = await beginSpaceUploadComplete(spaceId, uploadId);
   if (!completeState.acquired) {
-    return c.json({ message: "upload is already being completed" }, 409);
+    if (asyncImport && completeState.started) return c.json({ phase: "queued" }, 202);
+    return c.json({ code: "upload_busy", message: "upload is already being completed" }, 409);
   }
 
   try {
-    const manifest = await getSpaceUploadManifest(spaceId, uploadId);
-    if (!manifest || manifest.userId !== user.uuid) {
-      await cancelSpaceUploadComplete(spaceId, uploadId);
-      return c.json({ message: "upload not found" }, 404);
-    }
     const completedIds = new Set(body.entries.map((entry) => entry.id));
     const entries = manifest.entries.filter((entry) => completedIds.has(entry.id));
     if (entries.length === 0) {
@@ -738,7 +792,15 @@ router.post("/uploads/:uploadId/complete", async (c) => {
       manifest.destination.kind === "sandbox_tmp"
         ? (manifest.destination.sessionId || `upload:${uploadId}`)
         : `upload:${uploadId}`;
-    const result = await enqueueSandboxUploadFilesJob({
+    for (const entry of entries) {
+      if (!entry.transferId) continue;
+      const transfer = await getTransfer(user.uuid, entry.transferId);
+      if (!transfer?.result || transfer.key !== entry.objectKey) {
+        await cancelSpaceUploadComplete(spaceId, uploadId);
+        return c.json({ code: "upload_incomplete", message: "upload incomplete" }, 409);
+      }
+    }
+    const job: SandboxBashUploadJobData = {
       spaceId,
       sessionId,
       uploadId,
@@ -757,8 +819,14 @@ router.post("/uploads/:uploadId/complete", async (c) => {
           targetVersion: entry.targetVersion,
         };
       }),
-    });
-
+    };
+    if (asyncImport) {
+      const started = await startSandboxUploadFilesJob(job);
+      if (!started.id) throw new Error("Missing upload job id");
+      await saveSpaceImport(spaceId, uploadId, { userId: user.uuid, jobId: started.id });
+      return c.json({ phase: "queued" }, 202);
+    }
+    const result = await enqueueSandboxUploadFilesJob(job);
     await deleteSpaceUploadManifest(spaceId, uploadId);
     return c.json({
       ok: true,

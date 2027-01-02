@@ -275,6 +275,8 @@ export type SpaceFsUploadPlanEntryInput = {
    * Must be an allowed public-asset origin.
    */
   downloadUrl?: string;
+  /** Receipt of a committed chat attachment, verified before crediting its quota. */
+  transferId?: string;
 };
 
 export type SpaceFsUploadDestination =
@@ -289,11 +291,13 @@ export type SpaceFsUploadDestination =
     };
 
 export type SpaceFsCreateUploadInput = {
+  resumable?: boolean;
   destination: SpaceFsUploadDestination;
   entries: SpaceFsUploadPlanEntryInput[];
 };
 
 export type SpaceFsUploadPlanEntry = {
+  transferId?: string;
   id: string;
   /** Present for client-PUT entries; omitted for remote downloadUrl entries. */
   objectKey?: string;

@@ -828,6 +828,7 @@ export type SpaceFsUploadPlanEntryInput = {
    * Must be an allowed public-asset origin.
    */
   downloadUrl?: string;
+  transferId?: string;
 };
 export type SpaceFsUploadDestination =
   | {
@@ -840,10 +841,12 @@ export type SpaceFsUploadDestination =
       sessionId?: string;
     };
 export type SpaceFsCreateUploadInput = {
+  resumable?: boolean;
   destination: SpaceFsUploadDestination;
   entries: SpaceFsUploadPlanEntryInput[];
 };
 export type SpaceFsUploadPlanEntry = {
+  transferId?: string;
   id: string;
   /** Present for client-PUT entries; omitted for remote downloadUrl entries. */
   objectKey?: string;

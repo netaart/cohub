@@ -508,7 +508,7 @@ Examples:
         }
         // Validate everything first, so rejected requests never upload files.
         const upload: InputUploader = opts.inline ? null : async (path, mimeType) => {
-          const { url, reused } = await uploadOnce({ spaceId, path, mimeType }, async () => (await client.publicAssets.uploadGenerationInput({
+          const { url, reused } = await uploadOnce({ spaceId, path, mimeType }, async () => (await client.uploads.generationInput({
             spaceId,
             sessionId,
             file: await openAsBlob(path, { type: mimeType }),

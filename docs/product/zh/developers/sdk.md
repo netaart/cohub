@@ -114,6 +114,7 @@ await demo.prompt({
 | `models` | LLM 与多模态模型目录及价格 |
 | `prompts` | prompt 模板 |
 | `skills` | 斜杠命令可用的 skills |
+| `uploads` | 可恢复的直传、草稿附件预上传、进度订阅和取消 |
 | `publicAssets` | 公开资源、App 源码、附件与 Board 预览的上传 |
 | `sessionAccess` | 单个 Chat 的访问策略 |
 | `search` | 搜索 Space、Chat 与标签条目 |
@@ -134,6 +135,20 @@ await demo.prompt({
 | `navigation` | 请求 host 打开某个 App 或路由 |
 | `auth` | 登录辅助方法与 App runtime 的 `authorize()` |
 | `app` | App runtime 表面：实时、可调用方法、窗口状态、外观、composer、商业 |
+
+### 上传大文件
+
+浏览器直接传 `File`，Node.js 可以用 `node:fs` 的 `openAsBlob`。只在发送时上传，用 `await client.uploads.chatAttachment({ file })`。要边写边传，选择文件时就创建任务：
+
+```ts
+const task = client.uploads.prepareChatAttachment({ file });
+const stop = task.subscribe(render);
+// 在发送事件中执行；多个附件可用 client.uploads.commitAll(tasks, { signal })。
+const asset = await task.commit();
+stop();
+```
+
+预上传会立即向存储服务传输文件数据，确认前不合并为公开文件。`commit()` 返回的 `publicUrl` 可由持有链接的人访问。取消订阅不会中止任务；移除附件时调用 `task.cancel()`。`pause()` / `resume()` 保留已确认的分片。跨刷新恢复需要保存 `onCheckpoint` 的结果，并在重新选中原文件后传入 `checkpoint`。上传不会自动发送消息。
 
 Space client 内部：
 

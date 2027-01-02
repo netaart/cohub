@@ -47,6 +47,8 @@ Billing 启用后，Cohub 使用 `usd_micro_cent` credit type：`1 usd_micro_cen
 - `APP_STANDALONE_HOST_TEMPLATE` - App 独立域名模板，`{id}` 为 App ID（如 `{id}.apps.example.com`）；不配置则不提供独立域名
 - `USER_UPLOAD_S3_ENDPOINT` / `USER_UPLOAD_S3_REGION` / `CHAT_ATTACHMENT_S3_BUCKET` / `CHAT_ATTACHMENT_PUBLIC_BASE_URL` / `SPACE_UPLOAD_S3_BUCKET` - R2 用户上传配置；聊天 Bucket 绑定公开域名，Space Bucket 保持私有并为 `uploads/`、`dev/uploads/` 配置 3 天生命周期
 
+部署[可续传上传协议](../../../docs/upload-protocol.md)前，确认 API 与 fs-api 共用 Redis 7+；存储凭据可执行 HEAD 和分片上传的创建、列举分片、合并、取消。两个 R2 Bucket 都要设置 1 天后中止未完成的分片上传，**不要**对已发布的聊天附件设置过期删除。检查所有 Web 客户端来源均可读取 PUT 响应的 `ETag`。
+
 两个 R2 Bucket 都需要为 `WEB_ORIGIN` 配置浏览器直传 CORS：允许 `PUT`，允许 `Content-Type`、`Cache-Control`、`Content-Disposition` 请求头，并暴露 `ETag`。公共文件使用的 OSS Bucket 还需允许 `x-oss-forbid-overwrite` 与 `Content-Length`。聊天附件 Bucket 绑定 `CHAT_ATTACHMENT_PUBLIC_BASE_URL` 对应的 Custom Domain；Space 上传 Bucket 不开放公共访问。
 
 `TURN_OBJECT_CDN_BASE_URL`（Space 文件 CDN，prod 为 `sessions.cohub.live`，dev 为 `sessions.cohub.run`）所在的 Cloudflare zone 需要两条规则，使下载以附件返回，并与预览共用同一份边缘缓存（Free 套餐不支持自定义缓存键，因此改在请求阶段去掉参数）：

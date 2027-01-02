@@ -75,11 +75,12 @@ it("reports browser upload progress without changing the fetch fallback", async 
         publicUrl: "https://uploads.example.com/chat-attachments/user/file.txt",
         uploadMethod: "PUT" as const,
         uploadUrl: "https://bucket.example.com/chat-attachments/user/file.txt",
-        uploadHeaders: { "content-type": "text/plain" },
+        uploadHeaders: { "content-type": "text/plain", "Content-Length": "4" },
       },
     }),
   } as unknown as HttpTransport;
   const progress: Array<{ loadedBytes: number; totalBytes: number; ratio: number }> = [];
+  const headers: string[] = [];
   const originalXhr = globalThis.XMLHttpRequest;
 
   class FakeXMLHttpRequest {
@@ -91,16 +92,16 @@ it("reports browser upload progress without changing the fetch fallback", async 
     onabort: ((event: ProgressEvent) => void) | null = null;
 
     open() {}
-    setRequestHeader() {}
+    setRequestHeader(name: string) { headers.push(name); }
     abort() {
       this.onabort?.({} as ProgressEvent);
     }
     send() {
       queueMicrotask(() => {
         this.upload.onprogress?.({
-          lengthComputable: true,
+          lengthComputable: false,
           loaded: 1,
-          total: 4,
+          total: 0,
         } as ProgressEvent);
         this.status = 204;
         this.onload?.({} as ProgressEvent);
@@ -118,6 +119,7 @@ it("reports browser upload progress without changing the fetch fallback", async 
       onProgress: (event) => progress.push(event),
     });
 
+    assert.deepEqual(headers, ["content-type"], "Content-Length is browser managed");
     assert.deepEqual(progress, [
       { loadedBytes: 1, totalBytes: 4, ratio: 0.25 },
       { loadedBytes: 4, totalBytes: 4, ratio: 1 },

@@ -11,6 +11,7 @@ import type {
 } from "@neta-art/cohub";
 import { Maximize2, Mic, Minimize2, Plus, ScrollText, X } from "lucide-svelte";
 import { flushSync, onDestroy, onMount, type Snippet, untrack } from "svelte";
+import AttachmentChip from "#lib/components/composer/AttachmentChip.svelte";
 import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
 import ComposerPicker from "#lib/components/composer/ComposerPicker.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
@@ -24,7 +25,6 @@ import MentionMenu from "#lib/components/MentionMenu.svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.svelte.ts";
 import SessionChatQuickActions from "#lib/components/SessionChatQuickActions.svelte";
 import SlashCommandMenu from "#lib/components/SlashCommandMenu.svelte";
-import UploadProgress from "#lib/components/UploadProgress.svelte";
 import ViewportContextBlocks from "#lib/components/ViewportContextBlocks.svelte";
 import {
 	COMPOSER_ATTACHMENT_ACCEPT,
@@ -208,6 +208,8 @@ type Props = {
 	mobileAutoFocusOnMount?: boolean;
 	onsubmit: () => void;
 	onabort?: () => void;
+	oncancelsend?: () => void;
+	importing?: boolean;
 	onpickattachment?: (
 		files: FileList | File[] | LocalUploadEntry[] | null,
 	) => void;
@@ -256,6 +258,8 @@ let {
 	mobileAutoFocusOnMount = false,
 	onsubmit,
 	onabort,
+	oncancelsend,
+	importing = false,
 	onpickattachment,
 	onremoveattachment,
 	onremoveviewport,
@@ -405,7 +409,12 @@ const generationEstimate = createGenerationEstimate(() => {
 	};
 });
 const submitDisabled = $derived(
-	disabled || sending || (!hasDraft && !showAbort),
+	disabled ||
+		sending ||
+		attachments.some(
+			(item) => item.kind !== "text" && item.status === "preparing",
+		) ||
+		(!hasDraft && !showAbort),
 );
 const modelControlLabel = $derived(
 	currentModel?.name ?? currentModel?.id ?? m.composer_model({}, { locale }),
@@ -1781,54 +1790,13 @@ const hideQuickActionsForShortViewport = $derived(
 					data-drawer-swipe-ignore
 				>
 					{#each attachments as attachment (attachment.id)}
-						<div class={`group relative shrink-0 overflow-hidden rounded-2xl border border-border-subtle bg-bg-content transition-colors hover:border-border-strong ${attachment.kind === 'image' ? 'h-20 w-20 bg-bg-hover/45' : 'flex h-20 w-40 items-center px-3 py-2'}`}>
-							{#if attachment.kind === 'image'}
-								<button
-									type="button"
-									class="h-full w-full cursor-zoom-in p-0"
-									onclick={() => openComposerImagePreview(attachment)}
-									title={m.composer_preview_image({}, { locale })}
-									aria-label={m.composer_preview_named_image({ name: attachment.name }, { locale })}
-								>
-									<img src={attachment.previewUrl} alt={attachment.name} class="h-full w-full object-contain" />
-								</button>
-							{:else}
-								<div class="min-w-0 flex-1 pr-4">
-									<div class="truncate text-[12px] font-medium leading-4 text-text-primary" title={attachment.kind === 'file' ? attachment.relativePath : attachment.name}>{attachment.kind === 'file' ? attachment.relativePath : attachment.name}</div>
-									<div class="mt-0.5 flex items-center gap-1.5 text-[10px] leading-3 text-text-tertiary">
-										<span>{attachment.kind === 'file' ? m.attach_file({}, { locale }) : m.attach_text({}, { locale })}</span>
-										<span aria-hidden="true">·</span>
-										<span>{Math.ceil(attachment.size / 1024)} KB</span>
-										{#if attachment.kind === 'file'}
-											<span aria-hidden="true">·</span>
-											<span class="min-w-0 truncate">{attachment.status === 'uploading' ? m.attach_status_uploading({ percent: Math.round(attachment.progress ?? 0) }, { locale }) : attachment.status === 'finalizing' ? m.attach_status_finalizing({}, { locale }) : attachment.status === 'failed' ? m.attach_status_failed({}, { locale }) : m.attach_status_ready({}, { locale })}</span>
-										{/if}
-									</div>
-								</div>
-							{/if}
-							{#if (attachment.kind === 'file' || attachment.kind === 'image') && (attachment.status === 'uploading' || attachment.status === 'finalizing')}
-								<UploadProgress class="absolute inset-x-0 bottom-0 z-10" value={attachment.status === 'uploading' ? attachment.progress ?? 0 : null} label={m.attach_upload_named({ name: attachment.name }, { locale })} />
-							{/if}
-							{#if mode === "chat" && onuseassystemprompt && (attachment.kind === 'text' || (attachment.kind === 'file' && isSystemPromptFileName(attachment.name)))}
-								<button
-									type="button"
-									class="absolute right-8.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bg-elevated/90 text-text-tertiary opacity-0 shadow-sm ring-1 ring-border-subtle transition-[color,opacity] hover:text-text-primary group-hover:opacity-100 touch:opacity-100"
-									onclick={() => onuseassystemprompt?.(attachment.id)}
-									title={m.system_prompt_use({}, { locale })}
-									aria-label={m.system_prompt_use({}, { locale })}
-								>
-									<ScrollText class="h-3.5 w-3.5" />
-								</button>
-							{/if}
-							<button
-								type="button"
-								class="absolute right-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bg-elevated/90 text-text-tertiary opacity-0 shadow-sm ring-1 ring-border-subtle transition-[color,opacity] hover:text-text-primary group-hover:opacity-100 touch:opacity-100"
-								onclick={() => onremoveattachment?.(attachment.id)}
-								title={m.composer_remove_attachment({}, { locale })}
-							>
-								<X class="h-3.5 w-3.5" />
-							</button>
-						</div>
+						<AttachmentChip
+							item={attachment}
+							{importing}
+							onpreview={openComposerImagePreview}
+							onremove={sending && !oncancelsend ? undefined : onremoveattachment}
+							onuse={!sending && mode === "chat" && (attachment.kind === "text" || (attachment.kind === "file" && isSystemPromptFileName(attachment.name))) ? onuseassystemprompt : undefined}
+						/>
 					{/each}
 				</div>
 			{/if}
@@ -1867,6 +1835,7 @@ const hideQuickActionsForShortViewport = $derived(
 
 						<textarea
 							bind:this={textareaEl}
+							readonly={!!oncancelsend}
 							bind:value
 							rows="1"
 							placeholder={composerPlaceholder}
@@ -2033,7 +2002,7 @@ const hideQuickActionsForShortViewport = $derived(
 									class="composer-attach icon-key -ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
 									onclick={() => fileInputEl?.click()}
 									disabled={disabled || sending}
-									title={m.composer_add_attachment({}, { locale })}
+									title={`${m.composer_add_attachment({}, { locale })} · ${m.attach_preupload_hint({}, { locale })}`}
 									aria-label={m.composer_add_attachment({}, { locale })}
 								>
 									<Plus class="h-[17px] w-[17px]" />
@@ -2159,12 +2128,12 @@ const hideQuickActionsForShortViewport = $derived(
 								<Mic class="h-4 w-4" />
 							</button>
 							<ComposerSubmitButton
-								label={showAbort ? m.composer_stop_generation({}, { locale }) : m.composer_send({}, { locale })}
+								label={oncancelsend ? m.attach_cancel_send({}, { locale }) : showAbort ? m.composer_stop_generation({}, { locale }) : m.composer_send({}, { locale })}
 								{submission}
-								stop={showAbort}
-								loading={showAbort ? aborting : sending}
-								disabled={showAbort ? disabled || aborting : submitDisabled}
-								onclick={showAbort ? () => onabort?.() : undefined}
+								stop={showAbort || !!oncancelsend}
+								loading={!oncancelsend && (showAbort ? aborting : sending)}
+								disabled={!oncancelsend && (showAbort ? disabled || aborting : submitDisabled)}
+								onclick={oncancelsend ? (event) => { event.preventDefault(); oncancelsend?.(); } : showAbort ? () => onabort?.() : undefined}
 							/>
 						</div>
 					</div>
