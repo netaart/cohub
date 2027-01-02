@@ -133,7 +133,7 @@ export class PublicAssetsApi {
         if (bytes <= last) return;
         last = bytes;
         try { input.onProgress?.({ loadedBytes: bytes, totalBytes: input.file.size, ratio: bytes / input.file.size }); }
-        catch { /* A listener must not interrupt a transfer. */ }
+        catch {}
       }),
     });
     return plan.asset;

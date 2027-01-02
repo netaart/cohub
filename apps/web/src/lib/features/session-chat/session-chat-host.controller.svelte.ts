@@ -3600,20 +3600,27 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	async function attachGenerationReferences(urls: string[]) {
-		const origin = `${spaceId}:${activeSessionId}`;
+		const origin = activeComposerDraftKey;
+		const originSpace = spaceId;
+		const originSession = activeSessionId;
+		const stillHere = () =>
+			!disposed &&
+			activeComposerDraftKey === origin &&
+			spaceId === originSpace &&
+			activeSessionId === originSession;
 		const fetched = await Promise.allSettled(
 			urls.map((src) => fetchMediaFile({ src, type: "image" })),
 		);
-		if (`${spaceId}:${activeSessionId}` !== origin) return;
 		let failed = false;
 		for (const [index, result] of fetched.entries()) {
+			if (!stillHere()) return;
 			if (result.status === "rejected") {
 				failed = true;
 				continue;
 			}
 			await composer.handlePickAttachments([result.value], urls[index]);
 		}
-		if (failed)
+		if (failed && stillHere())
 			composer.setError(m.attach_read_failed({}, { locale: getLocale() }));
 	}
 
@@ -3933,7 +3940,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					);
 				} catch (error) {
 					controller.signal.throwIfAborted();
-					// The confirmed durable URLs remain usable when the Runtime is offline.
 					if (!skip.signal.aborted)
 						console.warn("[composer] sandbox materialize skipped", error);
 				} finally {
@@ -4319,7 +4325,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 			// Restore input and attachments on failure so user doesn't lose their message
 			viewport.restoreAfterFailedSend();
-			// Completed attachment tasks keep their receipts. Do not replace them with temporary paths.
 			const restored =
 				draftCleared && composer.input
 					? joinReturnedDraft([pendingInput], composer.input)

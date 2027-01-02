@@ -2,31 +2,13 @@ import { QueueEvents } from "bullmq";
 import { COHUB_AGENT_TURNS_QUEUE, createBullmqConnectionOptions, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
-import type { SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
+import type { AgentSandboxBashUploadJobData } from "@cohub/infra/agent-queue";
 import { config } from "./config.js";
 
 export const AGENT_SANDBOX_BASH_JOB_NAME = "sandbox_bash";
 export const AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME = "sandbox_bash_atomic";
 
-export type SandboxBashUploadFile = {
-  relativePath: string;
-  name: string;
-  size: number;
-  mimeType: string | null;
-  downloadUrl: string;
-  targetVersion?: SpaceFsUploadTargetVersion;
-};
-
-export type SandboxBashUploadJobData = {
-  spaceId: string;
-  sessionId: string;
-  uploadId: string;
-  destinationRoot: string;
-  materialize?: "atomic";
-  files: SandboxBashUploadFile[];
-  requestId?: string | null;
-  trace?: Record<string, unknown>;
-};
+export type SandboxBashUploadJobData = AgentSandboxBashUploadJobData;
 
 export type SandboxBashUploadJobResult = {
   ok: true;
@@ -94,7 +76,7 @@ export async function pollSandboxUpload(jobId: string, waitMs: number) {
     if (!latest) return null;
     const state = await latest.getState();
     if (state === "completed") return latest.returnvalue;
-    if (state === "failed") throw new Error(latest.failedReason);
+    if (state === "failed") return { failure: latest.failedReason ?? "" };
     return { phase: state === "active" ? "importing" : "queued" } as const;
   }
 }

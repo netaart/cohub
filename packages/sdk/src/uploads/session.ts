@@ -1,4 +1,5 @@
 import {
+  isUuid,
   TRANSFER_SIGN_WINDOW,
   type SignedPart,
   type TransferPlan,
@@ -68,7 +69,7 @@ export class TransferSession {
 
   private async verify(checkpoint: UploadCheckpoint, signal: AbortSignal) {
     const { size, partSize, parts } = checkpoint;
-    if (size !== this.input.file.size || !Number.isSafeInteger(partSize) || partSize <= 0)
+    if (!isUuid(this.id) || size !== this.input.file.size || !Number.isSafeInteger(partSize) || partSize <= 0)
       throw new UploadError("upload_source_changed");
     for (const part of parts) {
       const start = (part.number - 1) * partSize;
@@ -131,7 +132,6 @@ export class TransferSession {
         const start = (number - 1) * partSize;
         const end = Math.min(start + partSize, size);
         let checksum: string | undefined;
-        // Range reads and optional hashes share the network budget, even across many files.
         const body = async () => {
           const blob = await this.read(start, end, signal);
           if (this.input.onCheckpoint) checksum = await digest(blob);
@@ -169,9 +169,7 @@ export class TransferSession {
           const parts = [...this.parts.values()].flatMap((p) => (p.digest ? [{ ...p, digest: p.digest }] : []));
           try {
             this.input.onCheckpoint({ id: this.id, size, partSize, parts });
-          } catch {
-            /* Optional observer. */
-          }
+          } catch {}
         }
       }
     };
@@ -222,9 +220,10 @@ export class TransferSession {
     try {
       await send(plan.request);
     } catch (error) {
-      if (!(error instanceof UploadError) || error.status !== 403) throw error;
+      if (!(error instanceof UploadError) || ![403, 409, 412].includes(error.status)) throw error;
       const renewed = await this.post<TransferPlan>("", this.request, signal);
       if (renewed.mode === "complete") return renewed.result;
+      if (error.status !== 403) throw error;
       if (renewed.mode !== "single") throw new UploadError("invalid_upload_plan");
       await send(renewed.request);
     }
@@ -256,7 +255,7 @@ export class TransferSession {
   }
 
   async cancel() {
-    if (!this.started || this.legacy) return;
+    if (this.legacy || (!this.started && !(this.input.checkpoint && isUuid(this.id)))) return;
     const signal = AbortSignal.timeout(20_000);
     await retryUpload(signal, () => this.http.request(this.path, { method: "DELETE", signal })).catch(() => {});
   }

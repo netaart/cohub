@@ -27,7 +27,6 @@ export type UploadSnapshot = Readonly<{
   error: UploadError | null;
 }>;
 
-/** A checkpoint contains neither file contents nor storage credentials. */
 export type UploadCheckpoint = {
   id: string;
   size: number;
@@ -65,5 +64,6 @@ export interface UploadTask<T = TransferAsset> {
   resume(): void;
   retry(): void;
   cancel(): void;
-  commit(): Promise<T>;
+  /** Abort the pending send without discarding staged parts. Already accepted commits cannot be revoked. */
+  commit(options?: { signal?: AbortSignal }): Promise<T>;
 }

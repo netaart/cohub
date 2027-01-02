@@ -14,6 +14,8 @@ mkdirSync(cwd);
 const input = join(dir, "sample.png");
 writeFileSync(input, "png");
 
+const receipts = new Map<string, string>();
+mock.module("../redis.js", { exports: { redis: { async set(key: string, value: string) { receipts.set(key, value); } } } });
 mock.module("../logger.js", { exports: { logger: { error() {}, warn() {} } } });
 mock.module("../queue.js", { exports: { AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME: "sandbox_bash_atomic" } });
 mock.module("../runtime/space-env.js", { exports: { loadSpaceEnvSnapshot: async () => ({ values: {}, secrets: {} }) } });
@@ -49,13 +51,16 @@ function upload(destinationRoot: string, ...paths: string[]) {
     downloadUrl: pathToFileURL(index === 0 ? input : `${input}.missing`).href,
   }));
   return processSandboxBashJob({
-    name: "sandbox_bash_atomic", data: { spaceId: "space", sessionId: "session", uploadId: "upload", destinationRoot, materialize: "atomic", files },
+    name: "sandbox_bash_atomic", data: { spaceId: "space", sessionId: "session", uploadId: "upload", importUserId: "owner", destinationRoot, materialize: "atomic", files },
     async updateProgress() {}, async log() { return 0; },
   } as unknown as Parameters<typeof processSandboxBashJob>[0]);
 }
 
 test("a root upload writes the downloaded bytes under the bound cwd", async () => {
-  await upload("/workspace", "root.png");
+  const { uploaded } = await upload("/workspace", "root.png");
+  assert.deepEqual(JSON.parse(receipts.get("space:fs:upload:complete:space:upload") ?? "null"), {
+    userId: "owner", result: { ok: true, uploaded },
+  });
   assert.equal(readFileSync(join(cwd, "root.png"), "utf8"), "png");
 });
 

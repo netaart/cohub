@@ -1,4 +1,5 @@
 <script lang="ts">
+import type { SpaceUploadImport } from "@neta-art/cohub";
 import { AlertCircle, Check, RefreshCw, Upload, X } from "lucide-svelte";
 import { onDestroy } from "svelte";
 import UploadProgress from "#lib/components/UploadProgress.svelte";
@@ -65,6 +66,8 @@ let uploadError = $state.raw<unknown>(null);
 const errorMessage = $derived(
 	uploadError == null ? null : describeUploadError(uploadError, locale),
 );
+let pendingImport: SpaceUploadImport | undefined;
+let confirmRestart = $state(false);
 let uploadController = $state<AbortController | null>(null);
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let stage = $state<
@@ -97,6 +100,7 @@ function startBatch(
 	const batchId = crypto.randomUUID();
 	activeBatchId = batchId;
 	activeTargetDir = uploadTargetDir;
+	pendingImport = undefined;
 	previousController?.abort();
 	lastSignature = signature;
 	items = [
@@ -154,11 +158,16 @@ async function uploadAll(batchId: string, uploadTargetDir: string) {
 	const queue = items.filter(
 		(item) => item.status !== "done" && item.status !== "rejected",
 	);
+	for (const item of queue) {
+		item.status = "pending";
+		item.progress = undefined;
+	}
 	const baseBytes = items.reduce(
 		(s, item) => (item.status === "done" ? s + item.file.size : s),
 		0,
 	);
 	uploadError = null;
+	confirmRestart = false;
 	uploadedBytes = baseBytes;
 	if (queue.length === 0) {
 		finishRun(batchId);
@@ -173,9 +182,12 @@ async function uploadAll(batchId: string, uploadTargetDir: string) {
 			spaceId,
 			targetDir: uploadTargetDir,
 			entries: queue.map(({ file, relativePath }) => ({ file, relativePath })),
+			resumeImport: pendingImport,
 			signal: controller.signal,
 			onProgress: (progress) => {
 				if (activeBatchId !== batchId) return;
+				confirmRestart = progress.stage === "error" && !progress.pendingImport;
+				pendingImport = progress.pendingImport;
 				importedFiles = progress.importedFiles;
 				stage = progress.stage;
 				uploadedBytes = baseBytes + progress.uploadedBytes;
@@ -191,8 +203,8 @@ async function uploadAll(batchId: string, uploadTargetDir: string) {
 					queue.forEach((item, index) => {
 						if (index < importedFiles) item.status = "done";
 						else if (
-							progress.stage === "importing" &&
-							item.status === "uploading"
+							pendingImport &&
+							index < importedFiles + pendingImport.entries.length
 						)
 							item.status = "importing";
 					});
@@ -250,6 +262,7 @@ function handleReset() {
 	lastSignature = "";
 	activeBatchId = "";
 	activeTargetDir = "";
+	pendingImport = undefined;
 	queuedBatches = [];
 	stage = "idle";
 	uploadedBytes = 0;
@@ -296,7 +309,7 @@ onDestroy(() => {
       </span>
       {#if stage !== "importing"}
         <div class="header-actions">
-          {#if stage === "error"}
+          {#if stage === "error" && !confirmRestart}
             <button class="close-btn" type="button" onclick={handleRetry} title={m.upload_retry({}, { locale })} aria-label={m.upload_retry({}, { locale })}>
               <RefreshCw class="w-3.5 h-3.5" />
             </button>
@@ -312,9 +325,13 @@ onDestroy(() => {
       <UploadProgress value={stage === "uploading" || stage === "done" ? progressPercent : null} label={stage === "importing" ? m.upload_finalizing_label({}, { locale }) : m.upload_progress_label({}, { locale })} />
     {/if}
 
-    {#if errorMessage || rejected.length > 0}
+    {#if errorMessage || confirmRestart || rejected.length > 0}
       <div class="notice" role="status">
         {#if errorMessage}<p>{errorMessage}</p>{/if}
+        {#if confirmRestart}
+          <p>{m.upload_restart_warning({}, { locale })}</p>
+          <button type="button" class="danger-key mt-1 min-h-8 self-start px-3" onclick={handleRetry}>{m.upload_restart_confirm({}, { locale })}</button>
+        {/if}
         {#if rejected.length > 0}
           <p>
             {rejected.length === 1

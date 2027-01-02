@@ -1,7 +1,7 @@
 import { batchUploadEntries, type TransferReceipt } from "@cohub/protocol";
 import type { SpaceFilesApi } from "../apis/spaces.js";
-import type { HttpTransport } from "../transport.js";
-import type { SpaceFsUploadDestination, SpaceFsUploadEntry } from "../types.js";
+import { HttpError, type HttpTransport } from "../transport.js";
+import type { SpaceFsCreateUploadInput, SpaceFsUploadDestination, SpaceFsUploadEntry } from "../types.js";
 import { createTransferTask } from "./index.js";
 import { uploadPool, UploadError } from "./transport.js";
 
@@ -13,18 +13,22 @@ export type SpaceUploadEntry = {
   lastModified?: number;
 } & ({ file: Blob | (() => Promise<Blob>) } | { downloadUrl: string; transferId?: string });
 
+export type SpaceUploadImport = SpaceFsCreateUploadInput & { spaceId: string; uploadId: string };
+
 export type SpaceUploadProgress = {
-  stage: "preparing" | "uploading" | "importing" | "done";
+  /** Resume this batch after a lost import response without taking a new target version. */
+  pendingImport?: SpaceUploadImport;
+  stage: "preparing" | "uploading" | "importing" | "done" | "error";
   uploadedBytes: number;
   totalBytes: number;
   importedFiles: number;
   totalFiles: number;
-  /** Index and bytes for the changed file only; other files may be active concurrently. */
   activeFileIndex?: number;
   activeFileUploadedBytes: number;
 };
 
 export type SpaceUploadOptions = {
+  resumeImport?: SpaceUploadImport;
   entries: readonly SpaceUploadEntry[];
   destination: SpaceFsUploadDestination;
   signal?: AbortSignal;
@@ -42,9 +46,11 @@ export async function uploadEntries(http: HttpTransport, spaceId: string, files:
   const totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
   let uploadedBytes = 0;
   let importedFiles = 0;
+  let pendingImport = options.resumeImport;
   const report = (stage: SpaceUploadProgress["stage"], activeFileIndex?: number, activeFileUploadedBytes = 0) => {
     options.onProgress?.({
       stage,
+      pendingImport,
       activeFileIndex,
       activeFileUploadedBytes,
       uploadedBytes,
@@ -53,12 +59,31 @@ export async function uploadEntries(http: HttpTransport, spaceId: string, files:
       totalFiles: entries.length,
     });
   };
+  async function finish(batch: SpaceUploadImport, resume: boolean) {
+    pendingImport = batch;
+    report("importing");
+    const result = await files
+      .finishUpload(batch.uploadId, { entries: batch.entries.map(({ id }) => ({ id })) }, { signal, resume })
+      .catch((error) => {
+        if (
+          error instanceof HttpError &&
+          ([400, 404, 410, 422].includes(error.status) ||
+            ["upload_conflict", "upload_incomplete", "upload_import_failed", "sandbox_unsupported"].includes(error.code ?? ""))
+        )
+          pendingImport = undefined;
+        report("error");
+        throw error;
+      });
+    uploadIds.push(batch.uploadId);
+    uploaded.push(...result.uploaded);
+    importedFiles += batch.entries.length;
+    pendingImport = undefined;
+  }
   try {
     for (const batch of batchUploadEntries(entries, (e) => e.size)) {
       signal.throwIfAborted();
-      report("preparing");
-      const metadata = batch.map((e) => ({
-        id: crypto.randomUUID(),
+      const metadata = batch.map((e, i) => ({
+        id: pendingImport?.entries[i]?.id ?? crypto.randomUUID(),
         name: e.name,
         size: e.size,
         relativePath: e.relativePath,
@@ -66,6 +91,18 @@ export async function uploadEntries(http: HttpTransport, spaceId: string, files:
         mimeType: e.mimeType ?? null,
         ...("downloadUrl" in e ? { downloadUrl: e.downloadUrl, transferId: e.transferId } : {}),
       }));
+      if (pendingImport) {
+        if (
+          spaceId !== pendingImport.spaceId ||
+          JSON.stringify(destination) !== JSON.stringify(pendingImport.destination) ||
+          JSON.stringify(metadata) !== JSON.stringify(pendingImport.entries)
+        )
+          throw new UploadError("upload_source_changed");
+        uploadedBytes += batch.reduce((sum, entry) => sum + entry.size, 0);
+        await finish(pendingImport, true);
+        continue;
+      }
+      report("preparing");
       const plan = await files.createUpload(
         { destination, entries: metadata, resumable: true },
         {
@@ -127,11 +164,7 @@ export async function uploadEntries(http: HttpTransport, spaceId: string, files:
         }
       };
       await Promise.all(Array.from({ length: Math.min(pool.concurrency, batch.length) }, worker));
-      report("importing");
-      const result = await files.finishUpload(plan.uploadId, { entries: metadata.map(({ id }) => ({ id })) }, { signal });
-      uploadIds.push(plan.uploadId);
-      uploaded.push(...result.uploaded);
-      importedFiles += batch.length;
+      await finish({ spaceId, uploadId: plan.uploadId, entries: metadata, destination }, false);
     }
     report("done");
     return { uploaded, uploadIds };

@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { UnrecoverableError, type Job } from "bullmq";
 import { recordJobFailure } from "@cohub/infra/bullmq";
+import { spaceUploadImportKey, type SpaceUploadImport } from "@cohub/infra/agent-queue";
+import { TRANSFER_TTL_SECONDS } from "@cohub/protocol";
+import { redis } from "./redis.js";
 import { getAgentTracer, wrapToolCall } from "@cohub/infra/tracing/agent";
 import { SandboxRpcError, type SandboxConnection } from "@cohub/sandbox-client";
 import { createSandboxCodingTools, tracedRpc } from "./sandbox/tools.js";
@@ -359,12 +362,17 @@ export async function processSandboxBashJob(job: Job<AgentSandboxBashUploadJobDa
     const uploaded = data.materialize === "atomic"
       ? await runWithToolExecutionContext(executionContext, () => materializeAtomicUpload(data, latestOutput))
       : parseUploadedLines(latestOutput, data);
+    if (data.importUserId) {
+      const record: SpaceUploadImport = { userId: data.importUserId, result: { ok: true, uploaded } };
+      await redis.set(spaceUploadImportKey(data.spaceId, data.uploadId), JSON.stringify(record), "EX", TRANSFER_TTL_SECONDS)
+        .catch(error => logger.warn("[SandboxBash] failed to cache upload receipt", { uploadId: data.uploadId, error }));
+    }
     await job.updateProgress({
       stage: "completed",
       ...logMeta,
       uploadedCount: uploaded.length,
       firstUploadedPath: uploaded[0]?.path,
-    });
+    }).catch(error => logger.warn("[SandboxBash] failed to publish upload progress", { uploadId: data.uploadId, error }));
     return { ok: true, uploaded, output: latestOutput };
   } catch (error) {
     if (data.materialize === "atomic") {

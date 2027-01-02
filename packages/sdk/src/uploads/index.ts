@@ -28,9 +28,7 @@ export {
 function notify<T>(listener: (value: T) => void, value: T) {
   try {
     listener(value);
-  } catch {
-    /* A view cannot interrupt network work. */
-  }
+  } catch {}
 }
 
 export function createTransferTask<T extends TransferReceipt>(
@@ -229,11 +227,28 @@ export function createTransferTask<T extends TransferReceipt>(
       if (state.phase === "failed") void start();
     },
     cancel,
-    commit() {
+    commit({ signal } = {}) {
+      if (signal?.aborted) return Promise.reject(signal.reason);
       if (state.phase === "cancelled") return Promise.reject(new DOMException("Upload cancelled", "AbortError"));
       if (pending) return pending.promise;
       const result = deferred<T>();
       pending = result;
+      if (signal) {
+        const withdraw = () => {
+          if (pending !== result || terminal()) return;
+          pending = undefined;
+          result.reject(signal.reason);
+          if (committing) {
+            run?.abort();
+            run = undefined;
+            committing = false;
+            publish("staged");
+          }
+        };
+        const cleanup = () => signal.removeEventListener("abort", withdraw);
+        signal.addEventListener("abort", withdraw, { once: true });
+        void result.promise.then(cleanup, cleanup);
+      }
       if (state.phase !== "paused") void start(state.phase === "staged");
       return result.promise;
     },
@@ -276,7 +291,6 @@ export class UploadsApi {
     return this.task("chat_attachment", input, true);
   }
 
-  /** Cancel the send intent without cancelling the draft. No file is published while siblings are staging. */
   async commitAll(tasks: readonly UploadTask[], options: { signal?: AbortSignal } = {}) {
     const { signal } = options;
     signal?.throwIfAborted();
@@ -298,7 +312,7 @@ export class UploadsApi {
       );
       await Promise.race([Promise.all(ready), stopped.promise]);
       signal?.throwIfAborted();
-      return await Promise.race([Promise.all(tasks.map((task) => task.commit())), stopped.promise]);
+      return await Promise.race([Promise.all(tasks.map((task) => task.commit({ signal }))), stopped.promise]);
     } finally {
       signal?.removeEventListener("abort", abort);
       for (const stop of unsubscribe) stop();

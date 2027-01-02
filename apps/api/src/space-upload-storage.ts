@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { SpaceFsCompleteUploadResponse, SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
+import { spaceUploadImportKey as completeKey, type SpaceUploadImport } from "@cohub/infra/agent-queue";
+import { TRANSFER_TTL_SECONDS as UPLOAD_TTL_SECONDS } from "@cohub/protocol";
+import type { SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
 import { config } from "./config.js";
 import { redisCommandClient } from "./redis.js";
 import { createUserUploadGetUrl, createUserUploadPutUrl } from "./user-upload-storage.js";
-
-const UPLOAD_TTL_SECONDS = 24 * 60 * 60;
 
 export type SpaceUploadManifestEntry = {
   id: string;
@@ -43,7 +43,6 @@ export const buildSpaceUploadObjectKey = (input: { spaceId: string; uploadId: st
 };
 
 const manifestKey = (spaceId: string, uploadId: string) => `space:fs:upload:${spaceId}:${uploadId}`;
-const completeKey = (spaceId: string, uploadId: string) => `space:fs:upload:complete:${spaceId}:${uploadId}`;
 
 export const saveSpaceUploadManifest = async (manifest: SpaceUploadManifest) => {
   await redisCommandClient.set(
@@ -63,17 +62,25 @@ export const deleteSpaceUploadManifest = async (spaceId: string, uploadId: strin
   await redisCommandClient.del(manifestKey(spaceId, uploadId));
 };
 
-type ImportRecord = { userId: string } & ({ jobId: string } | { result: SpaceFsCompleteUploadResponse });
-
 export async function readSpaceImport(spaceId: string, uploadId: string, userId: string) {
   const value = await redisCommandClient.get(completeKey(spaceId, uploadId));
   if (!value || value === "pending") return null;
-  const record = JSON.parse(value) as ImportRecord;
+  const record = JSON.parse(value) as SpaceUploadImport;
   return record.userId === userId ? record : null;
 }
 
-export async function saveSpaceImport(spaceId: string, uploadId: string, record: ImportRecord) {
-  await redisCommandClient.set(completeKey(spaceId, uploadId), JSON.stringify(record), "EX", UPLOAD_TTL_SECONDS);
+export async function saveSpaceImport(spaceId: string, uploadId: string, record: SpaceUploadImport) {
+  const key = completeKey(spaceId, uploadId);
+  if ("result" in record) {
+    await redisCommandClient.set(key, JSON.stringify(record), "EX", UPLOAD_TTL_SECONDS);
+    return;
+  }
+  // A fast worker can publish its receipt before queue.add returns.
+  await redisCommandClient.eval(`
+    if redis.call('GET', KEYS[1]) == 'pending' then
+      redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+    end
+  `, 1, key, JSON.stringify(record), UPLOAD_TTL_SECONDS);
 }
 
 export const beginSpaceUploadComplete = async (spaceId: string, uploadId: string) => {

@@ -70,6 +70,29 @@ function discard(draft: AttachmentDraft) {
 	draft.items = [];
 }
 
+function takeParked(key: string) {
+	const saved = parked.get(key);
+	if (!saved) return;
+	clearTimeout(saved.timer);
+	parked.delete(key);
+	return saved.draft;
+}
+
+function parkDraft(key: string, draft: AttachmentDraft) {
+	const stale = takeParked(key);
+	if (stale && stale !== draft) discard(stale);
+	if (!draft.items.length) return;
+	const timer = setTimeout(
+		() => {
+			if (parked.get(key)?.draft !== draft) return;
+			parked.delete(key);
+			discard(draft);
+		},
+		24 * 60 * 60 * 1000,
+	);
+	parked.set(key, { draft, timer });
+}
+
 export function createSessionComposerController() {
 	let input = $state("");
 	let draft = $state<AttachmentDraft>({ items: [] });
@@ -96,29 +119,14 @@ export function createSessionComposerController() {
 		errorHref = href;
 	}
 
-	// Scope keys include user, Space and Session. Leave File handles in memory, not in IndexedDB.
 	function switchDraft(key: string | null, carry = false) {
 		if (scope === key) return;
-		if (!carry) {
-			if (scope && draft.items.length) {
-				const previous = scope;
-				const parkedDraft = draft;
-				const timer = setTimeout(
-					() => {
-						if (parked.get(previous)?.draft === parkedDraft)
-							parked.delete(previous);
-						discard(parkedDraft);
-					},
-					24 * 60 * 60 * 1000,
-				);
-				parked.set(previous, { draft, timer });
-			}
-			const saved = key ? parked.get(key) : null;
-			if (saved && key) {
-				clearTimeout(saved.timer);
-				parked.delete(key);
-			}
-			draft = saved?.draft ?? { items: [] };
+		const saved = key ? takeParked(key) : undefined;
+		if (carry) {
+			if (saved && saved !== draft) discard(saved);
+		} else {
+			if (scope) parkDraft(scope, draft);
+			draft = saved ?? { items: [] };
 			clearError();
 		}
 		scope = key;
@@ -210,7 +218,6 @@ export function createSessionComposerController() {
 			}),
 		);
 		origin.items.push(...placeholders);
-		// Decode one image at a time. A large raster can require many times its file size in RAM.
 		for (const placeholder of placeholders) {
 			if (
 				placeholder.status !== "preparing" ||

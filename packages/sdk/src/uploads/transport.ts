@@ -9,7 +9,6 @@ export type UploadPut = {
 };
 
 export type UploadOptions = {
-  /** Shared by all files and parts in this client. */
   concurrency?: number;
   put?: (request: UploadPut) => Promise<{ etag?: string | null }>;
   idleTimeoutMs?: number;
@@ -126,14 +125,12 @@ export type PutRequest = {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   onProgress?: (bytes: number) => void;
-  /** A lost single PUT response can be reconciled before spending bandwidth again. */
   alreadyStored?: () => Promise<boolean>;
   onRetry?: () => void;
   onStall?: () => void;
   fetch?: typeof fetch;
 };
 
-/** FIFO permits cover single attempts only. Neither backoff nor offline tasks hold a slot. */
 export class UploadPool {
   readonly concurrency: number;
   private limit: number;
@@ -209,7 +206,6 @@ export class UploadPool {
     let last = 0;
     let stamp = Date.now();
     let warned = false;
-    // A fetch-only adapter may not report any bytes until the entire request finishes.
     const timeout = this.options.idleTimeoutMs ?? (xhr ? 45_000 : Math.max(120_000, (body.size / 8192) * 1000));
     let hidden = typeof document !== "undefined" && document.hidden;
     const visibility = () => {
@@ -260,7 +256,6 @@ export class UploadPool {
   }
 }
 
-/** Execute a standalone pre-signed PUT. Conflict and overwrite policies stay with the issuer. */
 export function putSignedUpload(input: PutRequest) {
   return new UploadPool().put(input);
 }

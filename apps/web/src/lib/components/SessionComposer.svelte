@@ -1793,6 +1793,7 @@ const hideQuickActionsForShortViewport = $derived(
 						<AttachmentChip
 							item={attachment}
 							{importing}
+							{sending}
 							onpreview={openComposerImagePreview}
 							onremove={sending && !oncancelsend ? undefined : onremoveattachment}
 							onuse={!sending && mode === "chat" && (attachment.kind === "text" || (attachment.kind === "file" && isSystemPromptFileName(attachment.name))) ? onuseassystemprompt : undefined}

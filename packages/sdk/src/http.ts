@@ -114,7 +114,7 @@ export class CohubHttpClient {
 export const createHttpClient = (options?: CohubClientOptions) =>
   new CohubHttpClient(options);
 
-export type { SpaceUploadOptions, SpaceUploadProgress, SpaceUploadEntry } from "./uploads/space.js";
+export type { SpaceUploadOptions, SpaceUploadProgress, SpaceUploadEntry, SpaceUploadImport } from "./uploads/space.js";
 export { putSignedUpload } from "./uploads/transport.js";
 export { HttpTransport, HttpError };
 export type { CohubClientOptions, Fetch };

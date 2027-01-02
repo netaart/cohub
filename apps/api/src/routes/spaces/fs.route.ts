@@ -68,6 +68,7 @@ import {
   SandboxUploadUnsupportedError,
 } from "../../sandbox-bash-queue.js";
 import { getTransfer } from "../../transfer-session.js";
+import { TransferError } from "../../transfer-storage.js";
 import { isAllowedPublicAssetDownloadUrl } from "../../public-asset-storage.js";
 import {
   TRANSFER_MULTIPART_THRESHOLD,
@@ -675,21 +676,21 @@ router.post("/uploads", async (c) => {
       }
     }
 
-    // Only authenticated, exact chat receipts can credit a sandbox import. Never trust a URL alone.
-    let credit = 0;
-    const credited = new Set<string>();
+    const credits = new Map<string, number>();
     if (destination.kind === "sandbox_tmp") {
       const candidates = body.entries.filter(e => e.downloadUrl && isUuid(e.transferId));
       await mapWithConcurrency(candidates, UPLOAD_TARGET_STAT_CONCURRENCY, async entry => {
         if (!entry.transferId) return;
-        const t = await getTransfer(user.uuid, entry.transferId);
-        if (t?.result?.purpose === "chat_attachment" && t.result.publicUrl === entry.downloadUrl && t.size === entry.size && !credited.has(t.id)) {
-          credited.add(t.id);
-          credit += t.size;
+        const t = await getTransfer(user.uuid, entry.transferId).catch(error => {
+          if (error instanceof TransferError && error.code === "upload_cancelled") return null;
+          throw error;
+        });
+        if (t?.result?.purpose === "chat_attachment" && t.result.publicUrl === entry.downloadUrl && t.size === entry.size) {
+          credits.set(t.id, t.size);
         }
       });
     }
-    await consumeUploadQuota(redisCommandClient, user.uuid, { entryCount: entries.length - credited.size, totalBytes: totalBytes - credit });
+    await consumeUploadQuota(redisCommandClient, user.uuid, { entryCount: entries.length, totalBytes, credits });
 
     const planned = entries.map((entry) => {
       if (entry.transferId) return { id: entry.id, transferId: entry.transferId };
@@ -734,17 +735,27 @@ router.get("/uploads/:uploadId/status", async c => {
   if ("result" in record) return c.json(record.result);
   try {
     const result = await pollSandboxUpload(record.jobId, 5_000);
-    if (!result) return c.json({ code: "upload_expired", message: "upload expired" }, 410);
+    if (!result) {
+      const latest = await readSpaceImport(spaceId, uploadId, user.uuid);
+      if (latest && "result" in latest) return c.json(latest.result);
+      return c.json({ code: "upload_expired", message: "upload expired" }, 410);
+    }
     if ("phase" in result) return c.json(result, 202);
+    if ("failure" in result) {
+      const message = result.failure;
+      if (message.startsWith("upload_size_mismatch:")) return c.json({ code: "upload_size_mismatch", message: "uploaded file size does not match" }, 422);
+      if (message.startsWith("upload_conflict:")) return c.json({ code: "upload_conflict", message: "upload target changed while uploading" }, 409);
+      if (message.startsWith("sandbox_unsupported:")) return c.json({ code: "sandbox_unsupported", message: "sandbox upgrade required" }, 503);
+      return c.json({ code: "upload_import_failed", message: "failed to import files" }, 500);
+    }
     const response = { ok: true as const, uploaded: result.uploaded };
-    await saveSpaceImport(spaceId, uploadId, { userId: user.uuid, result: response });
+    await saveSpaceImport(spaceId, uploadId, { userId: user.uuid, result: response }).catch(error => {
+      logger.warn("[space-fs] failed to cache upload receipt", { spaceId, uploadId, error });
+    });
     return c.json(response);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (message.startsWith("upload_size_mismatch:")) return c.json({ code: "upload_size_mismatch", message: "uploaded file size does not match" }, 422);
-    if (message.startsWith("upload_conflict:")) return c.json({ code: "upload_conflict", message: "upload target changed while uploading" }, 409);
-    if (message.startsWith("sandbox_unsupported:")) return c.json({ code: "sandbox_unsupported", message: "sandbox upgrade required" }, 503);
-    return c.json({ code: "upload_import_failed", message: "failed to import files" }, 500);
+    logger.warn("[space-fs] upload status unavailable", { spaceId, uploadId, error });
+    return c.json({ code: "upload_status_unavailable", message: "upload status unavailable" }, 503);
   }
 });
 
@@ -821,7 +832,7 @@ router.post("/uploads/:uploadId/complete", async (c) => {
       }),
     };
     if (asyncImport) {
-      const started = await startSandboxUploadFilesJob(job);
+      const started = await startSandboxUploadFilesJob({ ...job, importUserId: user.uuid });
       if (!started.id) throw new Error("Missing upload job id");
       await saveSpaceImport(spaceId, uploadId, { userId: user.uuid, jobId: started.id });
       return c.json({ phase: "queued" }, 202);
@@ -834,6 +845,7 @@ router.post("/uploads/:uploadId/complete", async (c) => {
     });
   } catch (error) {
     await cancelSpaceUploadComplete(spaceId, uploadId);
+    if (error instanceof TransferError) return c.json({ code: error.code, message: error.message }, error.status as never);
     if (error instanceof SandboxUploadSizeMismatchError) {
       return c.json({ code: "upload_size_mismatch", message: "uploaded file size does not match" }, 422);
     }

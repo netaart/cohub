@@ -6,7 +6,6 @@ import { UploadRateLimitError } from "./upload-quota.js";
 
 const key = (user: string, id: string) => `transfer:v2:${user}:${id}`;
 
-/** Renewals and aborts don't count as new files, but still cost storage API operations. */
 export async function limitTransferRequests(user: string) {
   const retry = Number(
     await redis.eval(
@@ -29,7 +28,6 @@ export async function getTransfer(user: string, id: string): Promise<Transfer | 
   return value ? JSON.parse(value) : null;
 }
 
-/** Serialize creation, completion and cancellation across API replicas. Signing is read-only. */
 export async function withTransfer<T>(
   user: string,
   id: string,

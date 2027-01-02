@@ -1,5 +1,6 @@
 import type {
 	SpaceFsUploadDestination,
+	SpaceUploadImport,
 	SpaceUploadProgress,
 } from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
@@ -49,6 +50,7 @@ export async function materializeSpaceEntries(
 export async function uploadSpaceEntries(
 	input: Target & {
 		entries: LocalUploadEntry[];
+		resumeImport?: SpaceUploadImport;
 		onProgress?: (progress: SpaceUploadProgress) => void;
 	},
 ) {
@@ -62,6 +64,7 @@ export async function uploadSpaceEntries(
 			mimeType: file.type || null,
 			lastModified: file.lastModified,
 		})),
+		resumeImport: input.resumeImport,
 		onProgress: input.onProgress,
 		signal: input.signal,
 	});

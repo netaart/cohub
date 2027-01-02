@@ -97,7 +97,6 @@ export function signParts(t: Transfer, numbers: number[]) {
   });
 }
 
-// ListParts is authoritative; an ETag is opaque, not a content hash. At 2 GiB / 8 MiB one page suffices.
 export function validateParts(t: Transfer, stored: Part[], expected?: TransferPart[]): TransferPart[] {
   const count = partCount(t);
   if (expected && (!Array.isArray(expected) || expected.length !== count || stored.length !== count)) {
@@ -134,7 +133,6 @@ function receipt(t: Transfer): TransferReceipt {
 
 const missing = (error: unknown) => (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404;
 
-// Each session owns a unique immutable key. HEAD reconciles lost PUT/Complete responses.
 async function probe(t: Transfer) {
   try {
     const head = await s3(t).send(new HeadObjectCommand(object(t)));
@@ -155,6 +153,7 @@ export async function resumeTransfer(t: Transfer, fresh: boolean): Promise<Trans
       mode: "single",
       request: createPresignedPutObjectUrl(storageFor(t), t.key, t.contentType, t.cacheControl, t.contentDisposition, {
         contentLength: t.size,
+        forbidOverwrite: true,
       }),
     };
   }

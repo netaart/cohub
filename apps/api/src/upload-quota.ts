@@ -1,4 +1,4 @@
-import { UPLOAD_ERROR_RATE_LIMITED, UPLOAD_RATE_MAX_BYTES, UPLOAD_RATE_MAX_FILES, UPLOAD_RATE_WINDOW_SECONDS } from "@cohub/protocol";
+import { TRANSFER_TTL_SECONDS, UPLOAD_ERROR_RATE_LIMITED, UPLOAD_RATE_MAX_BYTES, UPLOAD_RATE_MAX_FILES, UPLOAD_RATE_WINDOW_SECONDS } from "@cohub/protocol";
 import type { Context } from "hono";
 import type { redisCommandClient } from "./redis.js";
 
@@ -9,37 +9,43 @@ import type { redisCommandClient } from "./redis.js";
  * from one budget instead of per-feature rate limits.
  */
 const CONSUME_UPLOAD_QUOTA_SCRIPT = `
-if KEYS[3] then
-  local prior = redis.call("GET", KEYS[3])
+local reserve = ARGV[6] == 'reserve'
+local files, bytes = tonumber(ARGV[1]), tonumber(ARGV[2])
+if reserve then
+  local prior = redis.call('GET', KEYS[3])
   if prior then
-    if string.match(prior, "^%d+:(%d+)$") == ARGV[2] then return {1, 0} end
-    return {0, redis.call("TTL", KEYS[3])}
+    if string.match(prior, '^%d+:(%d+)$') == ARGV[2] then return {1, 0} end
+    return {0, redis.call('TTL', KEYS[3])}
+  end
+else
+  for i = 3, #KEYS do
+    if redis.call('EXISTS', KEYS[i]) == 0 then
+      files = files - 1
+      bytes = bytes - tonumber(ARGV[i + 5])
+    end
   end
 end
-local over = 0
-if tonumber(ARGV[1]) > 0 then
-  local next_files = redis.call("INCRBY", KEYS[1], ARGV[1])
-  if next_files == tonumber(ARGV[1]) then redis.call("EXPIRE", KEYS[1], ARGV[5]) end
-  if next_files > tonumber(ARGV[3]) then over = 1 end
-end
-if tonumber(ARGV[2]) > 0 then
-  local next_bytes = redis.call("INCRBY", KEYS[2], ARGV[2])
-  if next_bytes == tonumber(ARGV[2]) then redis.call("EXPIRE", KEYS[2], ARGV[5]) end
-  if next_bytes > tonumber(ARGV[4]) then over = 1 end
-end
-if over == 0 then
-  if KEYS[3] then
-    redis.call("SET", KEYS[3], redis.call("PEXPIRETIME", KEYS[2]) .. ":" .. ARGV[2], "EX", ARGV[5])
+local retry = 0
+local function check(key, delta, limit)
+  if delta > 0 and tonumber(redis.call('GET', key) or 0) + delta > tonumber(limit) then
+    local ttl = redis.call('TTL', key)
+    retry = math.max(retry, ttl < 1 and tonumber(ARGV[5]) or ttl)
   end
-  return {1, 0}
 end
-if tonumber(ARGV[1]) > 0 then redis.call("DECRBY", KEYS[1], ARGV[1]) end
-if tonumber(ARGV[2]) > 0 then redis.call("DECRBY", KEYS[2], ARGV[2]) end
-local retry = redis.call("TTL", KEYS[1])
-local retry_bytes = redis.call("TTL", KEYS[2])
-if retry < 1 or (retry_bytes > 0 and retry_bytes < retry) then retry = retry_bytes end
-if retry < 1 then retry = tonumber(ARGV[5]) end
-return {0, retry}
+check(KEYS[1], files, ARGV[3])
+check(KEYS[2], bytes, ARGV[4])
+if retry > 0 then return {0, retry} end
+local function charge(key, delta)
+  if delta > 0 and redis.call('INCRBY', key, delta) == delta then redis.call('EXPIRE', key, ARGV[5]) end
+end
+charge(KEYS[1], files)
+charge(KEYS[2], bytes)
+if reserve then
+  redis.call('SET', KEYS[3], redis.call('PEXPIRETIME', KEYS[2]) .. ':' .. ARGV[2], 'EX', ARGV[5])
+else
+  for i = 3, #KEYS do redis.call('SET', KEYS[i], 1, 'EX', ARGV[7], 'NX') end
+end
+return {1, 0}
 `;
 
 export class UploadRateLimitError extends Error {
@@ -58,27 +64,32 @@ export type UploadQuotaRedis = Pick<typeof redisCommandClient, "eval">;
 export const consumeUploadQuota = async (
   redis: UploadQuotaRedis,
   userId: string,
-  usage: { entryCount?: number; totalBytes?: number; reservation?: string } = {},
+  usage: { entryCount?: number; totalBytes?: number; reservation?: string; credits?: ReadonlyMap<string, number> } = {},
 ) => {
   const entryCount = Math.max(0, Math.floor(usage.entryCount ?? 0));
   const totalBytes = Math.max(0, Math.floor(usage.totalBytes ?? 0));
   if (entryCount === 0 && totalBytes === 0) return;
+  const credits = [...(usage.credits ?? [])];
+  const keys = usage.reservation ? [`upload:reservation:${userId}:${usage.reservation}`]
+    : credits.map(([id]) => `upload:credited:${userId}:${id}`);
   const result = await redis.eval(
     CONSUME_UPLOAD_QUOTA_SCRIPT,
-    usage.reservation ? 3 : 2,
+    2 + keys.length,
     `upload:rate:${userId}:files`,
     `upload:rate:${userId}:bytes`,
-    ...(usage.reservation ? [`upload:reservation:${userId}:${usage.reservation}`] : []),
+    ...keys,
     entryCount,
     totalBytes,
     UPLOAD_RATE_MAX_FILES,
     UPLOAD_RATE_MAX_BYTES,
     UPLOAD_RATE_WINDOW_SECONDS,
+    usage.reservation ? "reserve" : "charge",
+    TRANSFER_TTL_SECONDS,
+    ...credits.map(([, size]) => size),
   ) as [number, number];
   if (result[0] !== 1) throw new UploadRateLimitError(Math.max(1, result[1]));
 };
 
-/** Cancelled multipart drafts release bytes only in their original window. Starts still cost a file. */
 export const releaseUploadReservation = async (redis: UploadQuotaRedis, userId: string, id: string, size: number) => {
   await redis.eval(`
     local window = redis.call("GET", KEYS[1])

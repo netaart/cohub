@@ -1,6 +1,6 @@
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
 import type { GenerationPolicy } from "@cohub/protocol/generation";
-import type { SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
+import type { SpaceFsCompleteUploadResponse, SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
 import type { LocalHarness } from "@cohub/protocol/runtime";
 import { createHash } from "node:crypto";
 import type { Queue, QueueEvents, JobsOptions, QueueOptions } from "bullmq";
@@ -96,13 +96,16 @@ export function cancelSessionArchiveEviction(queue: Queue, sessionId: string) {
   return queue.remove(sessionArchiveJobId(sessionId));
 }
 
+export const spaceUploadImportKey = (spaceId: string, uploadId: string) => `space:fs:upload:complete:${spaceId}:${uploadId}`;
+export type SpaceUploadImport = { userId: string } & ({ jobId: string } | { result: SpaceFsCompleteUploadResponse });
+
 export type AgentSandboxBashUploadJobData = {
   spaceId: string;
   sessionId: string;
   uploadId: string;
   destinationRoot: string;
   materialize?: "atomic";
-  downloadHost: string;
+  importUserId?: string;
   files: Array<{
     relativePath: string;
     name: string;

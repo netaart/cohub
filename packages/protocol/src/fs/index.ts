@@ -275,7 +275,6 @@ export type SpaceFsUploadPlanEntryInput = {
    * Must be an allowed public-asset origin.
    */
   downloadUrl?: string;
-  /** Receipt of a committed chat attachment, verified before crediting its quota. */
   transferId?: string;
 };
 

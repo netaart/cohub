@@ -15,7 +15,6 @@ type Binary = ComposerFileAttachment | ComposerImageAttachment;
 
 const activeCheckpoints = new Set<string>();
 
-// A tab can recover a large transfer on re-selection, never a File or a signed URL.
 function checkpointStore(scope: string | null, file: File) {
 	if (
 		!scope ||
@@ -37,18 +36,20 @@ function checkpointStore(scope: string | null, file: File) {
 			checkpoint = saved.checkpoint;
 			expiresAt = saved.expiresAt;
 		} else sessionStorage.removeItem(key);
-	} catch {
-		/* Private browsing can disable storage. */
-	}
+	} catch {}
+	let released = false;
 	return {
 		checkpoint,
 		onCheckpoint(value: UploadCheckpoint) {
+			if (released) return;
 			sessionStorage.setItem(
 				key,
 				JSON.stringify({ checkpoint: value, expiresAt }),
 			);
 		},
 		forget(id: string) {
+			if (released) return;
+			released = true;
 			activeCheckpoints.delete(key);
 			try {
 				if (
@@ -56,9 +57,7 @@ function checkpointStore(scope: string | null, file: File) {
 					id
 				)
 					sessionStorage.removeItem(key);
-			} catch {
-				/* Optional cache. */
-			}
+			} catch {}
 		},
 	};
 }
@@ -73,7 +72,12 @@ function prepare(attachment: Binary, scope: string | null) {
 		checkpoint: cache?.checkpoint,
 		onCheckpoint: cache?.onCheckpoint,
 		onProgress(snapshot) {
-			if (snapshot.phase === "completed" || snapshot.phase === "cancelled") {
+			if (
+				snapshot.phase === "completed" ||
+				snapshot.phase === "cancelled" ||
+				snapshot.error?.code === "upload_source_changed" ||
+				snapshot.error?.status === 410
+			) {
 				cache?.forget(snapshot.id);
 			}
 		},
@@ -103,11 +107,13 @@ export async function commitAttachments(
 	const local = attachments.filter(
 		(item) => item.kind !== "image" || !item.uploadedUrl,
 	);
-	const receipts = local.length
-		? await sdk.uploads.commitAll(
-				local.map((item) => prepare(item, scope)),
-				{ signal },
-			)
+	signal.throwIfAborted();
+	const tasks = local.map((item) => prepare(item, scope));
+	for (const task of tasks) {
+		if (task.getSnapshot().phase === "paused") task.resume();
+	}
+	const receipts = tasks.length
+		? await sdk.uploads.commitAll(tasks, { signal })
 		: [];
 	signal.throwIfAborted();
 	const assets = new Map(

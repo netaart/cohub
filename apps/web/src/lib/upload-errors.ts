@@ -39,9 +39,13 @@ export function describeUploadError(
 	const coded = error as CodedError;
 	if (coded.code === "upload_timeout" || coded.code === "upload_network_error")
 		return m.upload_error_network({}, { locale });
+	if (coded.code === "upload_conflict")
+		return m.upload_error_conflict({}, { locale });
+	if (coded.code === "sandbox_unsupported")
+		return m.upload_error_sandbox_upgrade({}, { locale });
 	if (coded.code === "upload_source_changed")
 		return m.upload_error_source_changed({}, { locale });
-	if (coded.code === "upload_expired")
+	if (coded.code === "upload_expired" || coded.code === "upload_cancelled")
 		return m.upload_error_expired({}, { locale });
 	if (coded.code === UPLOAD_ERROR_FILE_TOO_LARGE)
 		return m.upload_error_file_too_large(

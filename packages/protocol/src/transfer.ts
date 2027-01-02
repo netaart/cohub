@@ -1,4 +1,3 @@
-/** Versioned wire contract. Upload credentials are never part of a completed resource. */
 export type TransferPurpose = "chat_attachment" | "generation_input" | "app_source";
 export type TransferRequest =
   | {

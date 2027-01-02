@@ -14,12 +14,14 @@ import { describeUploadError } from "#lib/upload-errors.ts";
 const {
 	item,
 	importing,
+	sending,
 	onpreview,
 	onremove,
 	onuse,
 }: {
 	item: ComposerAttachment;
 	importing: boolean;
+	sending: boolean;
 	onpreview: (image: ComposerImageAttachment) => void;
 	onremove?: (id: string) => void;
 	onuse?: (id: string) => void;
@@ -80,12 +82,11 @@ const status = $derived.by(() => {
 	}
 });
 const action = $derived.by(() => {
-	if (!task || onuse) return;
+	if (!task || onuse || sending) return;
 	if (failed) {
 		if (
-			["upload_source_changed", "upload_expired"].includes(
-				snapshot?.error?.code ?? "",
-			)
+			snapshot?.error?.code === "upload_source_changed" ||
+			snapshot?.error?.status === 410
 		)
 			return;
 		return {

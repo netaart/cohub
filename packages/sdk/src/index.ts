@@ -139,7 +139,7 @@ export type { ConnectionsChangedEvent, ConnectionsHealthChangedEvent, SpaceChann
 export type {
   ViewportAppContext, ViewportBoardContext, ViewportBoardPlayhead, ViewportContext, ViewportFileContext, ViewportMediaContext, ViewportMediaMark, ViewportPortContext, ViewportSelectedNode, ViewportVisibleRect,
 } from "@cohub/protocol";
-export type { SpaceUploadOptions, SpaceUploadProgress, SpaceUploadEntry } from "./uploads/space.js";
+export type { SpaceUploadOptions, SpaceUploadProgress, SpaceUploadEntry, SpaceUploadImport } from "./uploads/space.js";
 export { putSignedUpload } from "./uploads/transport.js";
 export { CohubHttpClient, createHttpClient, UploadsApi, UploadError, type TransferAsset, type UploadInput, type UploadSource, type UploadCheckpoint, type UploadPhase, type UploadSnapshot, type UploadTask, type UploadOptions, type UploadPut } from "./http.js";
 export { BillingApi } from "./apis/billing.js";

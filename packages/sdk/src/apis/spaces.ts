@@ -782,13 +782,17 @@ export class SpaceFilesApi {
     );
   }
 
-  /** Start once; subsequent calls attach to the same import even after a lost response. */
   async finishUpload(uploadId: string, input: SpaceFsCompleteUploadInput, options: {
-    signal?: AbortSignal; onPhase?: (phase: "queued" | "importing") => void;
+    signal?: AbortSignal; resume?: boolean; onPhase?: (phase: "queued" | "importing") => void;
   } = {}) {
     const deadline = AbortSignal.timeout(60 * 60_000);
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
-    let state = await retryUpload(signal, () => this.transport.request<SpaceFsCompleteUploadResponse | { phase: "queued" | "importing" }>(
+    const poll = () => retryUpload(signal, () => this.getUploadStatus(uploadId, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }));
+    const previous = options.resume ? await poll().catch(error => {
+      if (error instanceof HttpError && error.status === 404) return null;
+      throw error;
+    }) : null;
+    let state = previous ?? await retryUpload(signal, () => this.transport.request<SpaceFsCompleteUploadResponse | { phase: "queued" | "importing" }>(
       `/api/spaces/${this.spaceId}/fs/uploads/${encodeURIComponent(uploadId)}/complete?async=1`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
         signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) },
@@ -796,7 +800,7 @@ export class SpaceFilesApi {
     while ("phase" in state) {
       options.onPhase?.(state.phase);
       const before = Date.now();
-      state = await retryUpload(signal, () => this.getUploadStatus(uploadId, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }));
+      state = await poll();
       if ("phase" in state && Date.now() - before < 500) await delay(500, signal);
     }
     return state;
