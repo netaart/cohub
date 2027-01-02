@@ -23,7 +23,7 @@ import { createCohubAgentSession } from "./runtime/session-runtime.js";
 import type { ContextProjectionOptions } from "@cohub/protocol";
 import { loadRequestedContextWindow, loadRequestedThinkingLevel, loadRuntimeContext } from "./runtime/context-store.js";
 import { appendTerminalGenerationMessages } from "./generation-session-sync.js";
-import { syncCloudContext } from "./runtime/cloud-context.js";
+import { cloudContextStatus, syncCloudContext } from "./runtime/cloud-context.js";
 import { resolveSandboxProvider, type createSandboxCodingTools } from "./sandbox/tools.js";
 import { prepareLocalWorkspace } from "./sandbox/local-workspace.js";
 import {
@@ -449,6 +449,7 @@ export async function loadOrCreateSessionHandle(input: {
   model?: { provider: string; id: string };
   beforeTurnSequence?: number | null;
   resumeTurnId?: string | null;
+  resumeAskId?: string;
   sessionHandles: Map<string, SessionHandle>;
 }) {
   const sessionKey = getSessionKey(input.spaceId, input.sessionId);
@@ -465,15 +466,13 @@ export async function loadOrCreateSessionHandle(input: {
     ? { spaceId: input.spaceId, sessionId: input.sessionId, throughTurnId: input.resumeTurnId, resumingTurnId: input.resumeTurnId }
     : { spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence: input.beforeTurnSequence ?? undefined };
   const durableHead = await awaitPreparation(input.signal, () => loadRuntimeContext({ ...contextQuery, headOnly: true }));
-  // The session file's own marker says which durable revision it already holds, in memory or on disk
-  // after a restart; history is read only when syncCloudContext would actually append something.
-  const loadDurableContext = async (manager: SessionManager) => {
-    const marker = manager.getCustomEntries("cohub.context").at(-1)?.data as { revision?: string } | undefined;
-    if (marker?.revision === durableHead.revision) return durableHead;
+  const syncDurableContext = async (manager: SessionManager) => {
+    const { marker, current } = cloudContextStatus(manager, durableHead, input.resumeAskId);
+    if (current) return false;
     const startedAt = performance.now();
     const context = await awaitPreparation(input.signal, () => loadRuntimeContext(contextQuery));
     logger.info("[SessionContext] full load", { sessionId: input.sessionId, reason: marker ? "stale" : "missing", messages: context.messages.length, durationMs: Math.round(performance.now() - startedAt) });
-    return context;
+    return syncCloudContext(manager, context, { ...projectionOptions, resumeAskId: input.resumeAskId });
   };
 
   const [spaceInfo, sandboxProvider] = await awaitPreparation(input.signal, () => Promise.all([
@@ -505,8 +504,8 @@ export async function loadOrCreateSessionHandle(input: {
   if (existing) {
     if (reusableKey === promptWorkspace) {
       existing.spaceOwnerUserId = spaceOwnerUserId;
-      if (!existing.currentUserMessageId && syncCloudContext(existing.sessionManager, await loadDurableContext(existing.sessionManager), projectionOptions)) {
-        await syncGenerationMessagesToSessionFile(input.sessionId, existing.sessionManager, input.beforeTurnSequence);
+      if (!existing.currentUserMessageId && await syncDurableContext(existing.sessionManager)) {
+        if (!input.resumeTurnId) await syncGenerationMessagesToSessionFile(input.sessionId, existing.sessionManager, input.beforeTurnSequence);
         await existing.session.reload();
       }
       logger.debug(`[Session] reuse sessionId=${input.sessionId} spaceId=${input.spaceId}`);
@@ -534,14 +533,15 @@ export async function loadOrCreateSessionHandle(input: {
     sessionManager = tmpManager;
   }
 
-  const durableContext = await loadDurableContext(sessionManager).catch(async (error) => {
+  await syncDurableContext(sessionManager).catch(async (error) => {
     await sessionManager.close();
     throw error;
   });
-  syncCloudContext(sessionManager, durableContext, projectionOptions);
-  await syncGenerationMessagesToSessionFile(input.sessionId, sessionManager, input.beforeTurnSequence).catch((error) => {
-    logger.warn(`[Session] failed to project generation messages sessionId=${input.sessionId}:`, error);
-  });
+  if (!input.resumeTurnId) {
+    await syncGenerationMessagesToSessionFile(input.sessionId, sessionManager, input.beforeTurnSequence).catch((error) => {
+      logger.warn(`[Session] failed to project generation messages sessionId=${input.sessionId}:`, error);
+    });
+  }
 
   const resolvedModel = input.model
     ? input.modelRegistry.find(input.model.provider, input.model.id)
@@ -567,8 +567,6 @@ export async function loadOrCreateSessionHandle(input: {
       return null;
     }),
   });
-
-  await session.reload();
 
   const handle: SessionHandle = {
     spaceId: input.spaceId,

@@ -391,6 +391,15 @@ export class SessionManager {
     return values;
   }
 
+  getLatestCustomEntry(customType: string): CustomEntry | undefined {
+    let entry = this.leafId ? this.byId.get(this.leafId) : undefined;
+    while (entry) {
+      if (entry.type === "custom" && entry.customType === customType) return entry;
+      entry = entry.parentId ? this.byId.get(entry.parentId) : undefined;
+    }
+    return undefined;
+  }
+
   getCustomEntries(customType: string): CustomEntry[] {
     return this.getBranch().filter(
       (entry): entry is CustomEntry => entry.type === "custom" && entry.customType === customType,

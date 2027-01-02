@@ -88,6 +88,7 @@ async function askOf(id: string) {
 test("an answered Ask resumes the same Turn once and counts the pause out of its active time", async () => {
   const suspendedAt = new Date(Date.now() - 40 * 24 * 3600_000).toISOString();
   const { sessionId, turnId } = await suspendedSession({ askStatus: "answered", suspendedAt });
+  assert.equal(await hasPendingAgentTurn({ sessionId }), true);
   const followup = await queue(sessionId, 2, "followup");
   const claim = await claimNextTurnBatch({ sessionId });
   assert.equal(claim.kind, "claimed");
@@ -106,7 +107,10 @@ test("an answered Ask resumes the same Turn once and counts the pause out of its
 
 test("a steer takes the open Ask's place and the Turn resumes to close its batch", async () => {
   const { sessionId, turnId, askId } = await suspendedSession();
-  const steer = await queue(sessionId, 2, "steer");
+  await queue(sessionId, 2, "followup");
+  assert.equal(await hasPendingAgentTurn({ sessionId }), false);
+  const steer = await queue(sessionId, 3, "steer");
+  assert.equal(await hasPendingAgentTurn({ sessionId }), true);
   const claim = await claimNextTurnBatch({ sessionId });
   assert.equal(claim.kind === "claimed" ? claim.batch.ownerTurn.id : null, turnId);
   assert.deepEqual(claim.kind === "claimed" ? [claim.resume?.ask.status, claim.resume?.ask.cancelReason, claim.resume?.steeredByTurnId] : [], ["cancelled", "steered", steer]);
