@@ -69,6 +69,7 @@ const spec = $derived(
 	config ? settings.specs[config.spec ?? "standard"] : undefined,
 );
 const autoDestroy = $derived(config?.autoDestroy);
+const never = $derived(autoDestroy?.mode === "never");
 const idleOptions = $derived(
 	[
 		...new Set([
@@ -220,10 +221,9 @@ function selectSpec(next: SandboxSpecId) {
 }
 
 function selectIdle(value: string) {
-	const policy =
-		value === "never"
-			? ({ mode: "never" } as const)
-			: ({ mode: "idle", ttlSeconds: Number(value) } as const);
+	const ttlSeconds = Number(value);
+	if (!idleOptions.includes(ttlSeconds)) return;
+	const policy = { mode: "idle", ttlSeconds } as const;
 	void save("hibernation", { autoDestroy: policy }, { autoDestroy: policy });
 }
 
@@ -340,18 +340,22 @@ async function restart() {
 			{@render fieldError("spec")}
 		</SettingsRow>
 
-		<SettingsRow label={m.space_hibernation({}, { locale })} hint={m.space_hibernation_desc({}, { locale })} for="sandbox-hibernation">
+		<SettingsRow
+			label={m.space_hibernation({}, { locale })}
+			hint={never && canManage ? m.space_hibernation_never_hint({}, { locale }) : m.space_hibernation_desc({}, { locale })}
+			for="sandbox-hibernation"
+		>
 			{#snippet control()}
 				{#if saving === "hibernation"}<Loader2 class="h-3.5 w-3.5 animate-spin text-text-tertiary" />{/if}
 				<select
 					id="sandbox-hibernation"
 					class={SETTINGS_SELECT}
-					value={autoDestroy?.mode === "idle" ? String(autoDestroy.ttlSeconds) : "never"}
+					value={autoDestroy?.mode === "idle" ? String(autoDestroy.ttlSeconds) : autoDestroy?.mode}
 					disabled={!canManage || saving !== null}
 					onchange={(event) => selectIdle(event.currentTarget.value)}
 				>
 					{#each idleOptions as seconds (seconds)}<option value={String(seconds)}>{idleLabel(seconds)}</option>{/each}
-					<option value="never">{m.space_never({}, { locale })}</option>
+					{#if never}<option value="never" disabled>{m.space_never({}, { locale })}</option>{/if}
 				</select>
 			{/snippet}
 			{@render fieldError("hibernation")}

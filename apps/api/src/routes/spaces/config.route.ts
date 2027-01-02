@@ -1,30 +1,40 @@
-import { SANDBOX_SPECS, getSandboxSpecRank, isSandboxSpecId, type SandboxSpecId } from "@cohub/sandbox-controller";
+import { SANDBOX_SPECS, getIdleBaseAt, getSandboxSpecRank, isSandboxSpecId, resolveSpaceSandboxAutoDestroyPolicy, type SandboxSpecId } from "@cohub/sandbox-controller";
 import { createLogger } from "@cohub/infra/logging";
 import { Hono } from "hono";
 import { db } from "../../db/index.js";
 import { spaces } from "@cohub/db";
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { useAuth, getOptionalAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { getSandboxImageCatalog, resolveSpaceSandboxPreferences } from "../../space-sandbox-preferences.js";
 import { parseSandboxPreferences } from "../../sandbox-preferences.js";
 import { scheduleSandboxAutoDestroy } from "../../sandbox-idle-scheduler.js";
-import type { SpaceSandboxAutoDestroyPolicy } from "../../space-create.js";
+import type { SpaceSandboxAutoDestroyInput } from "../../space-create.js";
 import { getSpaceSandboxBySpaceId, markSandboxSpecPendingRestart, resizeSpaceSandboxToSpec } from "../../space-sandboxes.js";
 import { hasPermission } from "../../permissions.js";
 import { dispatchSpaceListChanged } from "../../space-list-events.js";
 import { parseSpaceGuestInput, readSpaceGuestConfig } from "../../space-guest.js";
-import { type SpaceConfigInput, createSandboxSpecRequiredResponse, getSpaceSandboxAutoDestroyPolicy, getSpaceSandboxProvider, isRecord, mergeSpaceConfig, normalizeSpaceSandboxAutoDestroyPolicy } from "./space-config.js";
+import { type SpaceConfigInput, createSandboxSpecRequiredResponse, getSpaceSandboxProvider, isRecord, normalizeSpaceSandboxAutoDestroyInput } from "./space-config.js";
 import { serializeSpaceForResponse } from "./space-response.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
 
-const updateSpaceConfig = (spaceId: string, meta: { config: unknown }, activity: { lastActivityAt?: Date } = {}) =>
-  db.update(spaces).set({
-    meta: sql`jsonb_set(coalesce(${spaces.meta}, '{}'::jsonb), '{config}', ${JSON.stringify(meta.config)}::jsonb)`,
+const jsonObjectOrEmpty = (value: SQL) => sql`case when jsonb_typeof(${value}) = 'object' then ${value} else '{}'::jsonb end`;
+
+const updateSpaceConfig = (spaceId: string, { sandbox, guest }: SpaceConfigInput) => {
+  let config = jsonObjectOrEmpty(sql`${spaces.meta}->'config'`);
+  if (sandbox) {
+    const current = jsonObjectOrEmpty(sql`${spaces.meta} #> '{config,sandbox}'`);
+    config = sql`jsonb_set(${config}, '{sandbox}', ${current} || ${JSON.stringify(sandbox)}::jsonb)`;
+  }
+  if (guest === null) config = sql`(${config} - 'guest')`;
+  else if (guest) config = sql`jsonb_set(${config}, '{guest}', ${JSON.stringify(guest)}::jsonb)`;
+  return db.update(spaces).set({
+    meta: sql`jsonb_set(coalesce(${spaces.meta}, '{}'::jsonb), '{config}', ${config})`,
     updatedAt: new Date(),
-    ...activity,
+    ...(sandbox ? { lastActivityAt: new Date() } : {}),
   }).where(eq(spaces.id, spaceId)).returning();
+};
 
 router.get("/:id/config", async (c) => {
   const user = getOptionalAuth(c);
@@ -47,7 +57,7 @@ router.get("/:id/config", async (c) => {
     config: {
       sandbox: {
         provider: getSpaceSandboxProvider(space),
-        autoDestroy: getSpaceSandboxAutoDestroyPolicy(space),
+        autoDestroy: resolveSpaceSandboxAutoDestroyPolicy(space.meta),
         spec: resolved.effective.spec,
         image: resolved.effective.image,
         preferences: {
@@ -79,7 +89,7 @@ router.patch("/:id/config", async (c) => {
   if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
   if (!(await hasPermission(user, "space.edit", { spaceId }))) return authzDenied(c);
 
-  const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
+  const [space] = await db.select({ id: spaces.id }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
   if (!space) return c.json({ message: "space not found" }, 404);
 
   const body = await c.req.json<SpaceConfigInput>().catch(() => null);
@@ -90,16 +100,17 @@ router.patch("/:id/config", async (c) => {
     return c.json({ code: "guest_app_invalid", message: "guest page must be a published public App in this Space" }, 400);
   }
   if (!body.sandbox && guest !== undefined) {
-    const [updated] = await updateSpaceConfig(spaceId, mergeSpaceConfig(space, { guest }));
+    const [updated] = await updateSpaceConfig(spaceId, { guest });
     if (!updated) return c.json({ message: "failed to update space config" }, 500);
     await dispatchSpaceListChanged(spaceId);
     return c.json({ space: await serializeSpaceForResponse(updated, user) });
   }
 
-  let nextAutoDestroy: SpaceSandboxAutoDestroyPolicy;
+  let autoDestroy: SpaceSandboxAutoDestroyInput | undefined;
   let nextSpec: SandboxSpecId;
   let resolved: Awaited<ReturnType<typeof resolveSpaceSandboxPreferences>>;
   try {
+    if (body.sandbox?.autoDestroy !== undefined) autoDestroy = normalizeSpaceSandboxAutoDestroyInput(body.sandbox.autoDestroy);
     const image = body.sandbox?.image;
     if (image != null) {
       parseSandboxPreferences({ image });
@@ -109,7 +120,6 @@ router.patch("/:id/config", async (c) => {
       ...(image !== undefined ? { image } : {}),
       ...(body.sandbox?.spec !== undefined ? { spec: body.sandbox.spec } : {}),
     });
-    nextAutoDestroy = body.sandbox?.autoDestroy ? normalizeSpaceSandboxAutoDestroyPolicy(body.sandbox.autoDestroy) : getSpaceSandboxAutoDestroyPolicy(space);
     nextSpec = resolved.effective.spec;
   } catch (error) {
     return c.json({ message: error instanceof Error ? error.message : "invalid space config" }, 400);
@@ -120,18 +130,17 @@ router.patch("/:id/config", async (c) => {
     return createSandboxSpecRequiredResponse(c, body.sandbox.spec);
   }
 
-  const nextMeta = mergeSpaceConfig(space, { sandbox: {
-    autoDestroy: nextAutoDestroy,
-    ...(body.sandbox?.spec !== undefined ? { spec: body.sandbox.spec } : {}),
-    ...(body.sandbox?.image !== undefined ? { image: body.sandbox.image } : {}),
-  }, guest });
-
-  const [updated] = await updateSpaceConfig(spaceId, nextMeta, { lastActivityAt: new Date() });
+  const [updated] = await updateSpaceConfig(spaceId, {
+    sandbox: { autoDestroy, spec: body.sandbox?.spec, image: body.sandbox?.image },
+    guest,
+  });
   if (!updated) return c.json({ message: "failed to update space config" }, 500);
 
   const sandbox = await getSpaceSandboxBySpaceId(spaceId);
-  const baseAt = sandbox?.lastActivityAt ?? sandbox?.lastHeartbeatAt ?? sandbox?.createdAt ?? updated.createdAt ?? new Date();
-  await scheduleSandboxAutoDestroy({ spaceId, policy: nextAutoDestroy, baseAt: baseAt ? new Date(baseAt) : null }).catch((error) => logger.error("[SandboxAutoDestroy] failed to reschedule policy", { spaceId, error }));
+  if (autoDestroy) {
+    const baseAt = (sandbox && getIdleBaseAt(sandbox)) ?? updated.createdAt;
+    await scheduleSandboxAutoDestroy({ spaceId, policy: autoDestroy, baseAt }).catch((error) => logger.error("[SandboxAutoDestroy] failed to reschedule policy", { spaceId, error }));
+  }
 
   const imageChanged = Boolean(sandbox) && sandbox?.desiredImage !== resolved.imageRef.split("/").pop();
   const specResult = body.sandbox?.spec !== undefined && !imageChanged ? await resizeSpaceSandboxToSpec({ spaceId, specId: nextSpec }).catch(async (error) => {

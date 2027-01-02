@@ -1172,6 +1172,7 @@
 	"space_compute_spec": "计算规格",
 	"space_hibernation": "休眠",
 	"space_hibernation_desc": "空闲时暂停 Sandbox 以释放算力。",
+	"space_hibernation_never_hint": "设置空闲时长后，无法改回「从不」。",
 	"space_storage": "工作区占用",
 	"space_storage_measured": "统计于 {time}",
 	"space_storage_pending": "统计中",

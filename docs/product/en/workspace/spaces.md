@@ -26,10 +26,10 @@ A Space is a project container. It brings together:
 ```bash
 cohub spaces create -n "docs-site" -d "Product docs workspace"
 cohub spaces create -n "docs-fork" --checkpoint <checkpointId>
-cohub spaces create -n "game-proto" --image game --spec boost --auto-destroy idle --idle-ttl 3600
+cohub spaces create -n "game-proto" --image game --spec boost --idle-ttl 3600
 ```
 
-`--image` accepts `default` or `game`; `--spec` accepts `standard`, `boost`, or `ultra`; `--auto-destroy` accepts `idle` or `never`; `--idle-ttl` accepts seconds up to `2592000` (30 days).
+`--image` accepts `default` or `game`; `--spec` accepts `standard`, `boost`, or `ultra`. Use `--idle-ttl` to set the Sandbox idle timeout from `60` to `2592000` seconds (30 days).
 
 ### Name, slug, avatar, and like sticker
 
@@ -98,7 +98,7 @@ Open `/spaces/:id/settings` from **Settings** in the Space sidebar.
 | **Access** | `#access` | Default role for signed-in users and anonymous visitors, custom guest App (`--guest-app`), members and roles (`host`, `builder`, `guest`), invite links, and App access — see [Members, invites & access](/docs/collaborate/members-and-access) |
 | **Environment** | `#environment` | Sandbox environment variables, each a **Secret** (hidden from the output of commands the Agent runs) or **Plain**, and mounted Spaces (Mods under `/mods/<slug>`) — see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts) |
 | **Channels** | `#channels` | Bots connected in **Library → Connections** (Discord, Feishu/Lark, WeChat, QQ) added as channels, the chats each one answers, per-channel default model, and mention requirements in Discord guilds or Feishu groups — see [Channels](/docs/collaborate/channels) |
-| **Sandbox** | `#sandbox` | Sandbox status, compute spec, hibernation/auto-destroy policy, workspace storage usage, image, and startup setup status — see [Files & Sandbox](/docs/workspace/files-and-sandbox) |
+| **Sandbox** | `#sandbox` | Sandbox status, compute spec, idle timeout, workspace storage usage, image, and startup setup status — see [Files & Sandbox](/docs/workspace/files-and-sandbox) |
 
 ## Activity and usage
 
@@ -121,12 +121,12 @@ Key Space management commands and verified flags:
 ```bash
 cohub spaces ls [--mine] [--pinned] [--archived] [--json]
 cohub spaces get [space] [--json]
-cohub spaces create -n <name> [-d <desc>] [--checkpoint <id>] [--image <default|game>] [--spec <standard|boost|ultra>] [--auto-destroy <idle|never>] [--idle-ttl <seconds>] [--json]
+cohub spaces create -n <name> [-d <desc>] [--checkpoint <id>] [--image <default|game>] [--spec <standard|boost|ultra>] [--idle-ttl <seconds>] [--json]
 cohub spaces update <space> [--name <name>] [--slug <slug>] [--json]
 cohub spaces rename <space> <name>
 cohub -s <space> spaces avatar <path> [--json]
 cohub -s <space> spaces like-sticker [path] [--clear] [--json]
-cohub spaces config <space> [--auto-destroy <idle|never>] [--idle-ttl <seconds>] [--spec <standard|boost|ultra|auto>] [--image <default|game|auto>] [--guest-app <id|slug|none>] [--json]
+cohub spaces config <space> [--idle-ttl <seconds>] [--spec <standard|boost|ultra|auto>] [--image <default|game|auto>] [--guest-app <id|slug|none>] [--json]
 cohub -s <space> spaces setup [space] [--json]
 cohub spaces pin <space>
 cohub spaces unpin <space>

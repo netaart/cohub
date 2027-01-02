@@ -116,7 +116,7 @@ Important behavior:
 
 ### Hibernation, storage, and restart
 
-- **Hibernation:** Configure under **Space settings → Sandbox → Hibernation** or via `cohub spaces config <space> --auto-destroy <idle|never> --idle-ttl <seconds>`. UI presets are 5 min, 15 min, 1 h (production default: 3600 s), 6 h, 24 h, and **Never**. The CLI accepts `--idle-ttl` up to `2592000` seconds (30 days).
+- **Hibernation:** Under **Space settings → Sandbox → Hibernation**, choose an idle timeout of 5 min, 15 min, 1 h (production default), 6 h, or 24 h. Use `cohub spaces config <space> --idle-ttl <seconds>` for any value from `60` to `2592000` seconds (30 days). Spaces already set to **Never** keep that setting. Once you set a timeout, you can’t switch back to **Never**.
 - **Workspace storage:** **Space settings → Sandbox → Workspace storage** displays measured `/workspace` usage and measurement age. Files written outside `/workspace` (in the container's writable layer) are temporary and disappear when the Sandbox is replaced.
 - **Restart sandbox:** Click **Restart sandbox** in **Space settings → Sandbox** to recreate the container. Running processes and active Agent turns stop immediately, while `/workspace` files are kept.
 

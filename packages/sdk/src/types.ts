@@ -902,9 +902,8 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
 export type JsonObject = { [key: string]: JsonValue };
 
-export type SpaceSandboxAutoDestroyPolicy =
-  | { mode: "idle"; ttlSeconds: number }
-  | { mode: "never" };
+export type SpaceSandboxAutoDestroyInput = { mode: "idle"; ttlSeconds: number };
+export type SpaceSandboxAutoDestroyPolicy = SpaceSandboxAutoDestroyInput | { mode: "never" };
 
 export type SpaceSandboxProvider = "cloud" | "local";
 export type SandboxSpecId = "standard" | "boost" | "ultra";
@@ -1030,7 +1029,7 @@ export type SpaceListPage = {
 export type SpaceConfigInput = {
   sandbox?: {
     provider?: SpaceSandboxProvider;
-    autoDestroy?: SpaceSandboxAutoDestroyPolicy;
+    autoDestroy?: SpaceSandboxAutoDestroyInput;
     spec?: SandboxSpecId | null;
     image?: import("@cohub/protocol/sandbox").SandboxImageId | null;
   };

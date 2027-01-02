@@ -17,7 +17,7 @@ A Space can have at most **one active Local Runtime connection** at a time. Coll
 | Available Harnesses | Built-in `cohub` Harness plus locally installed Harnesses (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) | Built-in `cohub` Harness |
 | `.cohub/sandbox.json` (image, compute spec) | Ignored | Applied on create/resume/restart |
 | `.cohub/setup.sh` startup scripts | **Never runs automatically** (including user and Mod scripts) | Runs on each new Sandbox process |
-| Hibernation (`--auto-destroy`, `--idle-ttl`) | Controlled by your local Runtime process | Managed by cloud Sandbox lifecycle |
+| Hibernation (`--idle-ttl`) | Controlled by your local Runtime process | Managed by cloud Sandbox lifecycle |
 
 ## Start and bind a directory (`cohub runtime up`)
 

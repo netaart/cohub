@@ -17,7 +17,7 @@ seoDescription: 用 cohub runtime up 将本机目录与 Pi、Codex、Claude Code
 | 可用 Harness | 内置 `cohub` Harness，以及本机已安装的 Harness（`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`） | 内置 `cohub` Harness |
 | `.cohub/sandbox.json`（镜像、算力规格） | 不生效 | 在创建、恢复或重启时生效 |
 | `.cohub/setup.sh` 启动脚本 | **永不自动执行**（含用户与 Mod 的脚本） | 每个新 Sandbox 进程启动时自动执行 |
-| 休眠策略（`--auto-destroy`、`--idle-ttl`） | 由本机 Runtime 进程控制 | 由云端 Sandbox 生命周期控制 |
+| 休眠策略（`--idle-ttl`） | 由本机 Runtime 进程控制 | 由云端 Sandbox 生命周期控制 |
 
 ## 启动并绑定目录（`cohub runtime up`）
 

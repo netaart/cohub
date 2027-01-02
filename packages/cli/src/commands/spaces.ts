@@ -12,8 +12,9 @@ import type {
   SessionTurnRecord,
   SessionTurnResponse,
   SpaceRecord,
+  SpaceSandboxAutoDestroyPolicy,
 } from "@neta-art/cohub";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { uploadAvatarAsset, uploadChatImageAsset, uploadLikeStickerAsset } from "../avatar.js";
 import { createClient, createRealtimeClient } from "../client.js";
 import { collectOption, readPromptContent } from "../command-input.js";
@@ -122,8 +123,7 @@ type UploadOptions = {
   json?: boolean;
 };
 
-const cliEnv = resolveCohubEnvironment();
-const defaultIdleTtlSeconds = cliEnv === "prod" ? 60 * 60 : 5 * 60;
+const defaultIdleTtlSeconds = resolveCohubEnvironment() === "prod" ? 60 * 60 : 5 * 60;
 const SPACE_ROLES = ["host", "builder", "guest"] as const;
 const SANDBOX_SPEC_IDS = ["standard", "boost", "ultra"] as const;
 const LABEL_RESOURCE_TYPES = ["session", "checkpoint", "file"] as const;
@@ -176,10 +176,10 @@ function parseNullableRole(value: string | undefined, name: string): "host" | "b
 }
 
 const parseAutoDestroy = (opts: { autoDestroy?: string; idleTtl?: string }) => {
-  const mode = opts.autoDestroy ?? (opts.idleTtl ? "idle" : undefined);
-  if (!mode) return undefined;
-  if (mode === "never") return { mode: "never" as const };
-  if (mode !== "idle") return error("Invalid auto destroy mode", "Use --auto-destroy idle or --auto-destroy never");
+  if (opts.autoDestroy === undefined && opts.idleTtl === undefined) return undefined;
+  if (opts.autoDestroy !== undefined && opts.autoDestroy !== "idle") {
+    return error("Sandbox auto destroy mode must be idle", "Use --idle-ttl <seconds> to set the idle timeout");
+  }
   const ttlSeconds = parseInteger(opts.idleTtl ?? String(defaultIdleTtlSeconds), "idle TTL", { min: 60, max: 30 * 24 * 60 * 60 });
   return { mode: "idle" as const, ttlSeconds };
 };
@@ -223,13 +223,16 @@ export function buildSpaceCreateInput(opts: SpaceCreateOptions): CreateSpaceInpu
   };
 }
 
-const formatAutoDestroy = (policy: { mode: "idle"; ttlSeconds: number } | { mode: "never" } | undefined) => {
-  if (!policy) return `${cliEnv === "prod" ? "12h" : "10m"} (default)`;
-  if (policy.mode === "never") return "never";
-  if (policy.ttlSeconds % 86400 === 0) return `${policy.ttlSeconds / 86400}d`;
-  if (policy.ttlSeconds % 3600 === 0) return `${policy.ttlSeconds / 3600}h`;
-  if (policy.ttlSeconds % 60 === 0) return `${policy.ttlSeconds / 60}m`;
-  return `${policy.ttlSeconds}s`;
+const formatIdleTtl = (seconds: number) => {
+  if (seconds % 86400 === 0) return `${seconds / 86400}d`;
+  if (seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+};
+
+const formatAutoDestroy = (policy: SpaceSandboxAutoDestroyPolicy | undefined) => {
+  if (!policy) return `${formatIdleTtl(defaultIdleTtlSeconds)} (default)`;
+  return policy.mode === "never" ? "never" : formatIdleTtl(policy.ttlSeconds);
 };
 
 const slashPath = (value: string) => value.split(sep).join("/");
@@ -783,8 +786,8 @@ export function registerSpaceCreate(
     .option("-d, --description <desc>", "Space description")
     .option("--checkpoint <id>", "Create from a checkpoint")
     .option("--image <image>", "Sandbox image: default or game")
-    .option("--auto-destroy <mode>", "Sandbox auto destroy mode: idle or never")
-    .option("--idle-ttl <seconds>", "Idle auto destroy TTL in seconds, max 2592000 (30d)")
+    .addOption(new Option("--auto-destroy <mode>").hideHelp())
+    .option("--idle-ttl <seconds>", "Sandbox idle timeout in seconds, 60–2592000 (30d)")
     .option("--spec <spec>", "Sandbox spec: standard, boost, or ultra")
     .option("--json", "Output as JSON")
     .action(async (opts: SpaceCreateOptions) => {
@@ -1054,8 +1057,8 @@ export function registerSpaces(program: Command): void {
   spacesCmd
     .command("config <space>")
     .description("Show or update space configuration")
-    .option("--auto-destroy <mode>", "Sandbox auto destroy mode: idle or never")
-    .option("--idle-ttl <seconds>", "Idle auto destroy TTL in seconds, max 2592000 (30d)")
+    .addOption(new Option("--auto-destroy <mode>").hideHelp())
+    .option("--idle-ttl <seconds>", "Sandbox idle timeout in seconds, 60–2592000 (30d)")
     .option("--spec <spec>", "Sandbox spec: standard, boost, ultra, or auto")
     .option("--image <image>", "Sandbox image: default, game, or auto")
     .option("--guest-app <app>", "Published public App shown to visitors without access: id, slug, or none")

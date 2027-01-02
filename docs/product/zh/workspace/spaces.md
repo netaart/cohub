@@ -26,10 +26,10 @@ Space 是 Cohub 中承载项目的容器，包含以下部分：
 ```bash
 cohub spaces create -n "docs-site" -d "Product docs workspace"
 cohub spaces create -n "docs-fork" --checkpoint <checkpointId>
-cohub spaces create -n "game-proto" --image game --spec boost --auto-destroy idle --idle-ttl 3600
+cohub spaces create -n "game-proto" --image game --spec boost --idle-ttl 3600
 ```
 
-其中 `--image` 支持 `default` 或 `game`；`--spec` 支持 `standard`、`boost` 或 `ultra`；`--auto-destroy` 支持 `idle` 或 `never`；`--idle-ttl` 单位为秒，上限 `2592000`（30 天）。
+其中 `--image` 支持 `default` 或 `game`；`--spec` 支持 `standard`、`boost` 或 `ultra`；`--idle-ttl` 设置 Sandbox 休眠前的空闲时长，范围为 `60` 至 `2592000` 秒（30 天）。
 
 ### 名称、Slug、头像与点赞贴纸
 
@@ -98,7 +98,7 @@ Home Space 是每个用户的个人配置 Space，固定使用 slug `home`。可
 | **访问权限**（Access） | `#access` | 已登录用户与匿名访客的默认角色、自定义访客 App（`--guest-app`）、成员与角色（`host`、`builder`、`guest`）、邀请链接以及 App 访问授权，详见 [成员、邀请与权限](/zh/docs/collaborate/members-and-access) |
 | **环境**（Environment） | `#environment` | Sandbox 环境变量（可设为**密钥**或**普通变量**，密钥会在 Agent 所运行命令的输出中隐藏）与挂载的 Space（Mods，挂载于 `/mods/<slug>`），详见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts) |
 | **渠道**（Channels） | `#channels` | 把 **资源库 → 连接** 中接入的机器人（Discord、飞书/Lark、微信、QQ）添加为渠道、指定各渠道应答的外部会话、配置渠道默认模型，以及 Discord 频道 / 飞书群聊的 @提及 开关，详见 [外部消息渠道](/zh/docs/collaborate/channels) |
-| **Sandbox** | `#sandbox` | Sandbox 运行状态、算力规格、休眠与自动销毁策略、工作区存储用量、镜像与启动脚本状态，详见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) |
+| **Sandbox** | `#sandbox` | Sandbox 运行状态、算力规格、休眠前的空闲时长、工作区存储用量、镜像与启动脚本状态，详见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) |
 
 ## 活动与用量
 
@@ -121,12 +121,12 @@ cohub -s <space> spaces usage 90 --json
 ```bash
 cohub spaces ls [--mine] [--pinned] [--archived] [--json]
 cohub spaces get [space] [--json]
-cohub spaces create -n <name> [-d <desc>] [--checkpoint <id>] [--image <default|game>] [--spec <standard|boost|ultra>] [--auto-destroy <idle|never>] [--idle-ttl <seconds>] [--json]
+cohub spaces create -n <name> [-d <desc>] [--checkpoint <id>] [--image <default|game>] [--spec <standard|boost|ultra>] [--idle-ttl <seconds>] [--json]
 cohub spaces update <space> [--name <name>] [--slug <slug>] [--json]
 cohub spaces rename <space> <name>
 cohub -s <space> spaces avatar <path> [--json]
 cohub -s <space> spaces like-sticker [path] [--clear] [--json]
-cohub spaces config <space> [--auto-destroy <idle|never>] [--idle-ttl <seconds>] [--spec <standard|boost|ultra|auto>] [--image <default|game|auto>] [--guest-app <id|slug|none>] [--json]
+cohub spaces config <space> [--idle-ttl <seconds>] [--spec <standard|boost|ultra|auto>] [--image <default|game|auto>] [--guest-app <id|slug|none>] [--json]
 cohub -s <space> spaces setup [space] [--json]
 cohub spaces pin <space>
 cohub spaces unpin <space>

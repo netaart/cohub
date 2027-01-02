@@ -5,7 +5,7 @@ import { resolveSessionInitiatorLabelId } from "@cohub/core/labels/session-attri
 import { syncSpaceEnvRows, toLegacySpaceEnv, type SpaceEnvEntry } from "@cohub/core/space-env";
 import { createLogger } from "@cohub/infra/logging";
 import { DEFAULT_SESSION_INITIATOR } from "@cohub/protocol/model";
-import type { SandboxSpecId } from "@cohub/sandbox-controller";
+import type { SandboxSpecId, SpaceSandboxAutoDestroyPolicy } from "@cohub/sandbox-controller";
 import { spaceMembers, spaceMods, spaceSandboxes, spaces } from "@cohub/db";
 import { eq, sql } from "drizzle-orm";
 import { db } from "./db/index.js";
@@ -33,9 +33,7 @@ export type SpaceBootstrapSource =
   | { type: "git_repo"; repoUrl: string; ref: string | null }
   | { type: "checkpoint"; checkpointId: string };
 
-export type SpaceSandboxAutoDestroyPolicy =
-  | { mode: "never" }
-  | { mode: "idle"; ttlSeconds: number };
+export type SpaceSandboxAutoDestroyInput = Extract<SpaceSandboxAutoDestroyPolicy, { mode: "idle" }>;
 
 export type SpaceSandboxProvider = "cloud" | "local";
 
@@ -54,7 +52,7 @@ export type CreateOwnedSpaceInput = {
   bootstrapSource: SpaceBootstrapSource;
   sandbox: {
     provider: SpaceSandboxProvider;
-    autoDestroy: SpaceSandboxAutoDestroyPolicy;
+    autoDestroy: SpaceSandboxAutoDestroyInput;
     spec?: SandboxSpecId | null;
     image?: "default" | "game" | null;
   };
@@ -80,7 +78,7 @@ export type ProvisionCreatedSpaceInput = {
   extraEnv?: SpaceEnvEntry[];
   sandbox: {
     provider: SpaceSandboxProvider;
-    autoDestroy: SpaceSandboxAutoDestroyPolicy;
+    autoDestroy: SpaceSandboxAutoDestroyInput;
   };
   gitToken?: string | null;
   /**

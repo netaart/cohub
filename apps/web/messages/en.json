@@ -1172,6 +1172,7 @@
 	"space_compute_spec": "Compute spec",
 	"space_hibernation": "Hibernation",
 	"space_hibernation_desc": "Pause the sandbox when idle to free compute.",
+	"space_hibernation_never_hint": "Once you set an idle timeout, you can’t switch back to Never.",
 	"space_storage": "Workspace storage",
 	"space_storage_measured": "Measured {time}",
 	"space_storage_pending": "Measuring",

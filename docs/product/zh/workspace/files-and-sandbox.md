@@ -116,7 +116,7 @@ Sandbox 生命周期状态包括 `pending`、`provisioning`、`ready`、`running
 
 ### 休眠、工作区占用与重启
 
-- **休眠：** 在 **Space 设置 → Sandbox → 休眠** 或通过 `cohub spaces config <space> --auto-destroy <idle|never> --idle-ttl <seconds>` 设置。Web 预设包含 5 分钟、15 分钟、1 小时（生产默认 3600 秒）、6 小时、24 小时与 **从不**；CLI 的 `--idle-ttl` 上限为 `2592000` 秒（30 天）。
+- **休眠：** 在 **Space 设置 → Sandbox → 休眠** 中选择空闲时长：5 分钟、15 分钟、1 小时（生产环境默认）、6 小时或 24 小时。也可用 `cohub spaces config <space> --idle-ttl <seconds>` 设置 `60` 至 `2592000` 秒（30 天）。已设为 **从不** 的 Space 保持不变；设置空闲时长后无法改回 **从不**。
 - **工作区占用：** **Space 设置 → Sandbox → 工作区占用** 展示 `/workspace` 的空间占用与统计时间。写入 `/workspace` 之外（容器可写层）的软件与文件是临时的，容器重建后会丢失。
 - **重启 Sandbox：** 在 **Space 设置 → Sandbox** 点击 **重启 Sandbox** 可重建容器。运行中的进程与正在执行的 Agent 轮次会停止，`/workspace` 文件保持不变。
 
