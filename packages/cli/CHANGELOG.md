@@ -1,5 +1,22 @@
 # @neta-art/cohub-cli
 
+## 11.0.0
+
+### Major Changes
+
+- 5100ef7: Sandbox hibernation no longer accepts `never` on Space creation or update. Set `autoDestroy` to `{ mode: "idle", ttlSeconds }` or use `--idle-ttl <seconds>` instead. Existing Spaces keep `never` until you set an idle timeout. Omit `autoDestroy` when updating other settings.
+
+### Minor Changes
+
+- 75a4171: Add resumable direct uploads, cancellable draft attachment staging, shared concurrency limits and recoverable Space file imports to the SDK and CLI. Existing single-PUT clients remain supported.
+
+### Patch Changes
+
+- Updated dependencies [ec1d945]
+- Updated dependencies [75a4171]
+- Updated dependencies [5100ef7]
+  - @neta-art/cohub@14.0.0
+
 ## 10.64.0
 
 ### Minor Changes
