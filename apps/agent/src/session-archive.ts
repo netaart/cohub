@@ -15,7 +15,7 @@ type EvictionResult = { evicted: boolean; reason?: "restored" | "unsynced" };
 async function isDurablyMirrored(data: AgentSessionArchiveJobData, file: string, sessionsDir: string) {
   if (!(await stat(file).then(() => true, () => false))) return true;
   const manager = await SessionManager.open(file, sessionsDir);
-  const marker = manager.getCustomEntries("cohub.context").at(-1)?.data as { revision?: string } | undefined;
+  const marker = manager.getLatestCustomEntry("cohub.context")?.data as { revision?: string } | undefined;
   await manager.close();
   const head = await loadRuntimeContext({ spaceId: data.spaceId, sessionId: data.sessionId, headOnly: true });
   return marker?.revision === head.revision;

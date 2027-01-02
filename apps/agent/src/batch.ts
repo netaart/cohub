@@ -322,11 +322,19 @@ export async function loadClaimedTurnBatch(owner: TurnRow, database: Pick<typeof
   return { ownerTurn: owner, turns, mergedTurns: turns.slice(0, -1), executionBatch: createExecutionBatch(turns) };
 }
 
-export async function hasPendingAgentTurn({ sessionId }: AgentTurnJobData) {
+export async function hasPendingAgentTurn({ sessionId }: Pick<AgentTurnJobData, "sessionId">) {
   const [turn] = await db.execute(sql`
     select 1 from v2.session_turns
-    where session_id = ${sessionId} and execution_kind = 'agent'
-      and (status in ('running', 'abort_requested') or (status = 'queued' and intent in ('steer', 'followup')))
+    where session_id = ${sessionId} and execution_kind = 'agent' and status in ('queued', 'running', 'abort_requested')
+      and (status <> 'queued' or intent = 'steer' or (intent = 'followup' and not exists (
+        select 1 from v2.session_turns where session_id = ${sessionId} and status = 'suspended'
+      )))
+    union all
+    select 1 from v2.session_turns t
+    where t.session_id = ${sessionId} and t.execution_kind = 'agent' and t.status = 'suspended'
+      and (t.meta #>> '{suspension,stopRequested}' = 'true' or (
+        select status from v2.session_asks where id = (t.meta #>> '{suspension,askId}')::uuid
+      ) is distinct from 'pending')
     limit 1
   `);
   return Boolean(turn);

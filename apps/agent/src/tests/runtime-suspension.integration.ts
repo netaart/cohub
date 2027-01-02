@@ -35,7 +35,7 @@ const redis = { async eval(_script: string, _keys: number, key: string, by: stri
   return claims.get(key);
 } };
 mock.module("../redis.js", { exports: { redis, publishRealtimeEnvelope: async () => {} } });
-const { claimNextTurnBatch } = await import("../batch.js");
+const { claimNextTurnBatch, hasPendingAgentTurn } = await import("../batch.js");
 const { withAskSuspension } = await import("../ask-suspension.js");
 const { getCurrentToolExecutionContext, runWithToolExecutionContext } = await import("../tool-context.js");
 const { claimAskCall } = await import("@cohub/core/asks");
@@ -88,6 +88,7 @@ async function askOf(id: string) {
 test("an answered Ask resumes the same Turn once and counts the pause out of its active time", async () => {
   const suspendedAt = new Date(Date.now() - 40 * 24 * 3600_000).toISOString();
   const { sessionId, turnId } = await suspendedSession({ askStatus: "answered", suspendedAt });
+  assert.equal(await hasPendingAgentTurn({ sessionId }), true);
   const followup = await queue(sessionId, 2, "followup");
   const claim = await claimNextTurnBatch({ sessionId });
   assert.equal(claim.kind, "claimed");
@@ -106,7 +107,10 @@ test("an answered Ask resumes the same Turn once and counts the pause out of its
 
 test("a steer takes the open Ask's place and the Turn resumes to close its batch", async () => {
   const { sessionId, turnId, askId } = await suspendedSession();
-  const steer = await queue(sessionId, 2, "steer");
+  await queue(sessionId, 2, "followup");
+  assert.equal(await hasPendingAgentTurn({ sessionId }), false);
+  const steer = await queue(sessionId, 3, "steer");
+  assert.equal(await hasPendingAgentTurn({ sessionId }), true);
   const claim = await claimNextTurnBatch({ sessionId });
   assert.equal(claim.kind === "claimed" ? claim.batch.ownerTurn.id : null, turnId);
   assert.deepEqual(claim.kind === "claimed" ? [claim.resume?.ask.status, claim.resume?.ask.cancelReason, claim.resume?.steeredByTurnId] : [], ["cancelled", "steered", steer]);
@@ -117,6 +121,7 @@ test("a steer takes the open Ask's place and the Turn resumes to close its batch
 
 test("a Stop wins over an answer that arrived before the Turn resumed", async () => {
   const { sessionId } = await suspendedSession({ askStatus: "answered", stopRequested: true });
+  assert.equal(await hasPendingAgentTurn({ sessionId }), true, "a deferred wake must retry without a new prompt");
   const claim = await claimNextTurnBatch({ sessionId });
   assert.deepEqual(claim.kind === "claimed" ? [claim.resume?.ask.status, claim.resume?.ask.cancelReason] : [], ["cancelled", "stopped"]);
 });

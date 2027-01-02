@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig, type ModelsConfig } from "@cohub/infra/config-runtime/models";
 import {
@@ -88,6 +89,14 @@ async function createSession(modelId: string, user?: ModelsConfig) {
   const { session } = await createCohubAgentSession({ cwd: root, sessionManager, modelRegistry, tools: [echoTool], model });
   return { session, sessionManager };
 }
+
+test("reloading a cached session exposes the suspended call to resume", async (t) => {
+  const { session, sessionManager } = await createSession("claude-opus-5-5");
+  t.after(() => session.dispose());
+  sessionManager.appendMessage(fauxAssistantMessage([fauxToolCall("bash", { command: "cohub generate" }, { id: "c1" })], { stopReason: "toolUse" }));
+  await session.reload();
+  assert.deepEqual(session.agent.state.messages, sessionManager.buildSessionContext().messages);
+});
 
 function systemTexts(request: CapturedRequest | undefined): string[] {
   const system = request?.body.system;

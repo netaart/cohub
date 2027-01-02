@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { contextToPiMessages, type ContextProjectionOptions, type RuntimeContext, type RuntimeContextMessage } from "@cohub/protocol";
-import type { SessionManager } from "./local-session-manager.js";
+import type { SessionEntry, SessionManager } from "./local-session-manager.js";
 import { projectGenerationSessionMessage } from "../generation-message-projection.js";
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -38,58 +38,84 @@ const projectRow = (row: RuntimeContextMessage, options: ContextProjectionOption
     : contextToPiMessages([row], options) as unknown as AgentMessage[];
 };
 
+function openToolBatch(entries: SessionEntry[]) {
+  const done = new Set<string>();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry?.type === "custom_message") break;
+    if (entry?.type !== "message") continue;
+    const { message } = entry;
+    if (message.role === "toolResult") {
+      done.add(message.toolCallId);
+      continue;
+    }
+    if (message.role === "assistant" && Array.isArray(message.content)
+      && message.content.some((block) => block.type === "toolCall" && !done.has(block.id))) {
+      return { entryId: entry.id, done };
+    }
+    break;
+  }
+}
+
+export function cloudContextStatus(manager: SessionManager, head: RuntimeContext, resumeAskId?: string) {
+  const marker = manager.getLatestCustomEntry("cohub.context")?.data as
+    { revision?: string; throughTurnId?: string | null; compactionKey?: string | null; suspendedAskId?: string } | undefined;
+  // Claiming changes updatedAt, but not the transcript at this exact Ask.
+  const current = resumeAskId
+    ? marker?.suspendedAskId === resumeAskId && marker.throughTurnId === head.throughTurnId
+    : marker?.revision === head.revision;
+  return { marker, current };
+}
+
 /**
  * Append only the missing durable tail; compacted history must never re-enter context.
  * A durable compaction always becomes a native compaction boundary, never a message.
  */
-export function syncCloudContext(manager: SessionManager, context: RuntimeContext, options: ContextProjectionOptions = {}): boolean {
-  const marker = manager.getCustomEntries("cohub.context").at(-1)?.data as
-    { revision?: string; throughTurnId?: string | null; compactionKey?: string | null } | undefined;
-  if (marker?.revision === context.revision) return false;
+export function syncCloudContext(manager: SessionManager, context: RuntimeContext, options: ContextProjectionOptions & { resumeAskId?: string } = {}): boolean {
+  const { marker, current } = cloudContextStatus(manager, context, options.resumeAskId);
+  if (current) return false;
 
-  // The durable reader already trimmed history to `[newest compaction, ...retained]`.
   let compactionIndex = -1;
   context.messages.forEach((message, index) => { if (isCompaction(message)) compactionIndex = index; });
   const compaction = compactionIndex >= 0 ? context.messages[compactionIndex] : undefined;
   const region = compaction ? context.messages.slice(compactionIndex + 1) : context.messages;
 
-  // Match durable rows against what the native file already holds so a resume never
-  // re-appends history the harness has already seen.
-  const entries = manager.getEntries();
-  const entryIds = new Set(entries.map((entry) => entry.id));
-  const messageIds = new Set<string>();
+  const entries = manager.getBranchEntries();
+  const open = openToolBatch(entries);
+  const entryIds = new Set<string>();
   const entryIdByMessageId = new Map<string, string>();
   for (const entry of entries) {
+    entryIds.add(entry.id);
     if (entry.type !== "message") continue;
     const message = entry.message as unknown as { meta?: { messageId?: string }; id?: string };
     for (const id of [message.meta?.messageId, message.id]) {
       if (typeof id !== "string" || !id) continue;
-      messageIds.add(id);
       if (!entryIdByMessageId.has(id)) entryIdByMessageId.set(id, entry.id);
     }
   }
+  const completeThrough = open || marker?.suspendedAskId ? null : marker?.throughTurnId;
   let after = -1;
+  let anchor: string | null = null;
   region.forEach((message, index) => {
-    const agentSessionEntryId = typeof message.meta?.agentSessionEntryId === "string" ? message.meta.agentSessionEntryId : null;
-    const knownEntryId = agentSessionEntryId && entryIds.has(agentSessionEntryId) ? agentSessionEntryId : null;
-    if (knownEntryId && !entryIdByMessageId.has(message.id)) entryIdByMessageId.set(message.id, knownEntryId);
-    if (marker?.throughTurnId && message.turnId === marker.throughTurnId) after = index;
-    if (knownEntryId || messageIds.has(message.id)) after = Math.max(after, index);
+    const nativeId = message.meta?.agentSessionEntryId;
+    if (typeof nativeId === "string" && entryIds.has(nativeId)) entryIdByMessageId.set(message.id, nativeId);
+    const entryId = entryIdByMessageId.get(message.id);
+    anchor ??= entryId ?? null;
+    if (entryId || (completeThrough && message.turnId === completeThrough)) after = index;
   });
 
-  // Project and validate the whole missing tail before touching the live projection.
-  const pending = region.slice(after + 1).map((row) => ({ row, messages: projectRow(row, options) }));
-  // Anchor the boundary at the first kept row that has (or will have) a native entry. A first row
-  // without one (a system note) simply does not become the anchor, so a boundary can
-  // never be missing, fail late, or leave a half-written tail behind.
-  let anchor = region.slice(0, after + 1).map((row) => entryIdByMessageId.get(row.id)).find((id): id is string => Boolean(id)) ?? null;
+  const pending = region.slice(after + 1).map((row) => projectRow(row, options));
+  const last = region[after];
+  if (open && last && entryIdByMessageId.get(last.id) === open.entryId) {
+    const results = projectRow(last, options).filter((m) => m.role === "toolResult" && !open.done.has(m.toolCallId));
+    pending.unshift(results);
+  }
   let changed = false;
-  for (const { row, messages } of pending) {
+  for (const messages of pending) {
     for (const agentMessage of messages) {
       const meta = asRecord((agentMessage as unknown as Record<string, unknown>).meta);
       const id = typeof meta.messageId === "string" ? meta.messageId : undefined;
       const appendedId = manager.appendMessage(agentMessage, { id });
-      if (!entryIdByMessageId.has(row.id)) entryIdByMessageId.set(row.id, appendedId);
       anchor ??= appendedId;
       changed = true;
     }

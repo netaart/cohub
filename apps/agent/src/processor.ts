@@ -173,6 +173,7 @@ async function prepareHandle(input: {
   requestedContextWindow?: number | null;
   beforeTurnSequence?: number | null;
   resumeTurnId?: string | null;
+  resumeAskId?: string;
 }) {
   const [modelRegistry, imageToTextConfig] = await awaitPreparation(input.signal, () => Promise.all([
     getModelRegistryForUser(input.actorUserId, input.spaceId),
@@ -192,6 +193,7 @@ async function prepareHandle(input: {
     model: input.requestedModel,
     beforeTurnSequence: input.beforeTurnSequence,
     resumeTurnId: input.resumeTurnId,
+    resumeAskId: input.resumeAskId,
     sessionHandles,
   });
 
@@ -287,7 +289,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
     let terminalHandled = false;
     let caughtError: unknown = null;
     let drainReason: string | undefined;
-    let suspended = false;
+    let suspendedAskId: string | undefined;
 
     try {
       lock.signal.throwIfAborted();
@@ -379,6 +381,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         requestedContextWindow: resolveBatchContextWindow(batch.turns),
         beforeTurnSequence: batch.turns[0]?.sequence ?? batch.ownerTurn.sequence,
         resumeTurnId: resume ? batch.ownerTurn.id : null,
+        resumeAskId: resume?.suspension.askId,
       });
       signal.throwIfAborted();
       const activeHandle = handle;
@@ -689,7 +692,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           const replays = resume?.suspension.toolCallId === toolCallId ? (resume.suspension.replays ?? 0) + 1 : 0;
           const suspension = { askId, toolCallId, output, messageId, ordinal, suspendedAt: new Date().toISOString(), ...(replays ? { replays } : {}) };
           if (await suspendSessionTurn({ ...target, suspension })) {
-            suspended = true;
+            suspendedAskId = askId;
             return { ownerTurnId: batch.ownerTurn.id, suspended: true };
           }
           await closeTurnAsks(data.sessionId, batch.ownerTurn.id, "stopped");
@@ -777,7 +780,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         lock.signal.removeEventListener("abort", onLeaseLost);
         await lock.release();
         if (drainReason) await drainNextQueuedTurn(data, drainReason);
-        if (suspended) await enqueueAgentTurnJob({ spaceId: data.spaceId, sessionId: data.sessionId, reason: "ask" });
+        if (suspendedAskId) await enqueueAgentTurnJob({ spaceId: data.spaceId, sessionId: data.sessionId, reason: "ask" });
       }
     }
 
@@ -824,8 +827,8 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           // Cloud sessions rebuild from durable platform data, so only the resume marker
           // is persisted alongside the native log — no native snapshot is archived.
           const completedContext = await loadRuntimeContext({ spaceId: data.spaceId, sessionId: data.sessionId, throughTurnId: claimedBatch.ownerTurn.id, headOnly: true });
-          const previousMarker = handle.sessionManager.getCustomEntries("cohub.context").at(-1)?.data as Record<string, unknown> | undefined;
-          handle.sessionManager.appendCustomEntry("cohub.context", { ...previousMarker, revision: completedContext.revision, throughTurnId: completedContext.throughTurnId });
+          const previousMarker = handle.sessionManager.getLatestCustomEntry("cohub.context")?.data as Record<string, unknown> | undefined;
+          handle.sessionManager.appendCustomEntry("cohub.context", { ...previousMarker, revision: completedContext.revision, throughTurnId: completedContext.throughTurnId, suspendedAskId });
           await handle.sessionManager.close();
           await refreshSessionHandleFileSignature(handle);
         } catch (error) { logger.warn("[SessionContext] failed to record the resume marker", error); }
